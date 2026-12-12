@@ -54,10 +54,29 @@ export interface EntityDef {
   collisionCells: number[];
   sprite?: EntitySpriteAnim;
   /**
+   * Per-facing shadow footprints for directional spritesheets (`sprite` set). `shadowCells` / `shadowDepth`
+   * are the `down` footprint and the fallback for any direction missing here.
+   */
+  shadowByDir?: Partial<Record<FacingDir, DirShadow>>;
+  /**
    * The player can lift it (E, facing it), carry it overhead and throw it (E / Space). It lands as a prop again
    * and knocks out any creature (animal / walking character) it falls on, like a punch.
    */
   throwable?: boolean;
+}
+
+/** Shadow footprint for one facing direction: same (w*2 x h*2) mask layout as `shadowCells`. */
+export interface DirShadow {
+  cells: number[];
+  depth: number;
+}
+
+export const FACING_DIRS: readonly FacingDir[] = ['down', 'left', 'right', 'up'];
+
+/** Shadow footprint for `dir`: its own override if authored, otherwise the base (`down`) footprint. */
+export function getDirShadow(def: EntityDef, dir: FacingDir = 'down'): DirShadow {
+  const own = dir === 'down' ? undefined : def.shadowByDir?.[dir];
+  return own ?? { cells: def.shadowCells, depth: def.shadowDepth };
 }
 
 const ENTITIES_JSON_URL = '/data/entities.json';
@@ -136,11 +155,30 @@ export function deriveShadowDepthFromMask(shadowCells: number[], wTiles: number,
   return Math.max(0.08, Math.min(0.78, spanRows / gh));
 }
 
-/** Auto-generates collision or shadow sub-tile mask directly from the sprite's opaque alpha pixels. */
+/**
+ * Distance in sprite px (at the entity's native `h * ENTITY_TILE` height) from the sprite's bottom edge up to the
+ * bottom of the lowest active shadow cell. 0 when the mask is empty or already touches the bottom edge.
+ */
+export function shadowBaseFromMask(shadowCells: number[], wTiles: number, hTiles: number): number {
+  const gw = Math.max(1, wTiles * ENTITY_SUBDIV);
+  const gh = Math.max(1, hTiles * ENTITY_SUBDIV);
+  for (let r = gh - 1; r >= 0; r--) {
+    for (let c = 0; c < gw; c++) {
+      if (shadowCells[r * gw + c]) return (gh - 1 - r) * ENTITY_CELL_PX;
+    }
+  }
+  return 0;
+}
+
+/**
+ * Auto-generates collision or shadow sub-tile mask directly from the sprite's opaque alpha pixels.
+ * `srcRect` (px) overrides the `col/row/w/h` source area, e.g. one animation frame; it is scaled to `w x h` tiles.
+ */
 export function autoGenerateMaskFromImage(
   img: HTMLImageElement,
   ent: Pick<EntityDef, 'col' | 'row' | 'w' | 'h'>,
   kind: 'collision' | 'shadow',
+  srcRect?: { x: number; y: number; w: number; h: number },
 ): { mask: number[]; depth: number } {
   const pxW = Math.max(1, ent.w * ENTITY_TILE);
   const pxH = Math.max(1, ent.h * ENTITY_TILE);
@@ -152,7 +190,8 @@ export function autoGenerateMaskFromImage(
   canvas.height = pxH;
   const ctx = canvas.getContext('2d')!;
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(img, ent.col * ENTITY_TILE, ent.row * ENTITY_TILE, pxW, pxH, 0, 0, pxW, pxH);
+  const src = srcRect ?? { x: ent.col * ENTITY_TILE, y: ent.row * ENTITY_TILE, w: pxW, h: pxH };
+  ctx.drawImage(img, src.x, src.y, src.w, src.h, 0, 0, pxW, pxH);
   const data = ctx.getImageData(0, 0, pxW, pxH).data;
 
   // Compute opacity fraction for every 8x8 sub-tile cell
@@ -285,11 +324,19 @@ export const DEFAULT_ENTITIES: EntityDef[] = [
 ];
 
 export function cloneEntity(e: EntityDef): EntityDef {
-  return {
+  const out: EntityDef = {
     ...e,
     shadowCells: [...e.shadowCells],
     collisionCells: [...e.collisionCells],
   };
+  if (e.shadowByDir) {
+    out.shadowByDir = {};
+    for (const d of FACING_DIRS) {
+      const s = e.shadowByDir[d];
+      if (s) out.shadowByDir[d] = { cells: [...s.cells], depth: s.depth };
+    }
+  }
+  return out;
 }
 
 function normalizeEntities(parsed: unknown): EntityDef[] {
@@ -315,9 +362,29 @@ function normalizeEntities(parsed: unknown): EntityDef[] {
       collisionCells: Array.isArray(item.collisionCells) && item.collisionCells.length === expectedLen
         ? item.collisionCells.map((v: number) => (v ? 1 : 0))
         : resizeMask(base.collisionCells, base.w, base.h, w, h),
+      shadowByDir: normalizeShadowByDir(item.shadowByDir, expectedLen),
     });
   }
   return [...byId.values()];
+}
+
+/** Keeps only well-formed per-direction shadow overrides (mask length must match the entity's grid). */
+function normalizeShadowByDir(raw: unknown, expectedLen: number): EntityDef['shadowByDir'] {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const src = raw as Record<string, { cells?: unknown; depth?: unknown } | undefined>;
+  const out: NonNullable<EntityDef['shadowByDir']> = {};
+  let any = false;
+  for (const d of FACING_DIRS) {
+    if (d === 'down') continue; // down always uses the base shadowCells / shadowDepth
+    const s = src[d];
+    if (!s || !Array.isArray(s.cells) || s.cells.length !== expectedLen) continue;
+    out[d] = {
+      cells: s.cells.map((v: number) => (v ? 1 : 0)),
+      depth: Math.max(0.04, Math.min(0.78, Number(s.depth) || 0.32)),
+    };
+    any = true;
+  }
+  return any ? out : undefined;
 }
 
 /** Loads entities from public/data/entities.json (falling back to built-in defaults if absent). */

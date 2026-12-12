@@ -48,6 +48,11 @@ export interface SpriteCommand {
   upright?: boolean;
   volumeDepth?: number;        // 0..0.78: fraction of sprite height representing ground footprint depth (-Y)
   volumeShape?: VolumeShape;    // 'box' (buildings/walls) or 'cylinder' (trees/characters)
+  /**
+   * World px from the sprite's bottom edge up to the base of its shadow footprint (the lowest shadow cell).
+   * Lets sprites with empty transparent margins below the drawn object cast from where the object stands.
+   */
+  shadowBase?: number;
   ySort?: boolean;
   sortY?: number;
   x: number;
@@ -170,6 +175,7 @@ interface InternalCommand {
   upright: boolean;
   volumeShape: VolumeShape;
   volumeDepth: number;
+  shadowBase: number;
   ySort: boolean;
   resolvedSortY: number;
   x: number;
@@ -746,6 +752,7 @@ export class SpriteBatcher {
         upright: false,
         volumeShape: 'cylinder',
         volumeDepth: 0.32,
+        shadowBase: 0,
         ySort: false,
         resolvedSortY: 0,
         x: 0,
@@ -769,6 +776,7 @@ export class SpriteBatcher {
     slot.upright = cmd.upright === true;
     slot.volumeShape = cmd.volumeShape ?? 'cylinder';
     slot.volumeDepth = cmd.volumeDepth ?? 0.32;
+    slot.shadowBase = Math.max(0, Math.min(cmd.height, cmd.shadowBase ?? 0));
     slot.ySort = cmd.ySort === true;
     slot.resolvedSortY = cmd.ySort ? (cmd.sortY ?? cmd.y) : 0;
     slot.x = cmd.x;
@@ -1075,7 +1083,7 @@ export class SpriteBatcher {
       data[o + 14] = c.rotation;
       data[o + 15] = signedVolume;
       data[o + 16] = zDepth;
-      data[o + 17] = 0;
+      data[o + 17] = c.shadowBase;
       data[o + 18] = 0;
       data[o + 19] = 0;
     }

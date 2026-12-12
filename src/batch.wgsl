@@ -35,7 +35,7 @@ struct SpriteInstance {
   rotation    : f32,
   volumeParam : f32,
   depth       : f32,
-  _pad0       : f32,
+  shadowBase  : f32, // world px from sprite bottom edge to shadow footprint base
   _pad1       : f32,
   _pad2       : f32,
 };

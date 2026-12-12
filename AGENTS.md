@@ -56,7 +56,7 @@ npx.cmd vite build                      # Production build (__DEBUG__ = false, s
 | `src/camera.ts` | 2D camera with smooth follow, pixel-perfect snap, middle-mouse free pan (`C` re-locks). |
 | `src/input.ts` | Keyboard state tracker (`WASD`, arrows, `Space`). |
 | `src/collision.ts` | `TileCollisionGrid` (`Uint8Array` flags + `Int32Array` occupantId) & axis-separated AABB `moveAabb()` resolver. |
-| `src/entities.ts` | Shared `EntityDef` registry (`public/data/entities.json`), sub-tile `8×8px` shadow & collision masks, alpha-based `autoGenerateMaskFromImage()`. |
+| `src/entities.ts` | Shared `EntityDef` registry (`public/data/entities.json`), sub-tile `8×8px` shadow & collision masks (shadow optionally per facing direction via `shadowByDir` / `getDirShadow()` for directional spritesheets), alpha-based `autoGenerateMaskFromImage()`. |
 | `src/level.ts` | `VillageLevel` with 2 selectable levels (`Abandoned Village` & `Preview (3 Props)`), wind-drifting Z-oscillating firefly lights, stress-test walkers, prop hit-testing (`pickPropAt`). |
 | `src/lightingPresets.ts` | Built-in (`Default`, `Golden Hour`, `Moonlight`, `Overcast`, `Torchlight`) + `localStorage` custom lighting presets. |
 | `src/debugPanel.ts` | `__DEBUG__` in-game Inspector (`F1`): `Lighting`, `Scene`, `Draw Calls` scrubber, live `WGSL` editor, level selector, left-click prop dragging (`Shift` snaps 8px). |

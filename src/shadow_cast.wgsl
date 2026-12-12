@@ -35,7 +35,7 @@ struct SpriteInstance {
   rotation    : f32,
   volumeParam : f32,
   depth       : f32,
-  _pad0       : f32,
+  shadowBase  : f32, // world px from sprite bottom edge to shadow footprint base
   _pad1       : f32,
   _pad2       : f32,
 };
@@ -100,7 +100,11 @@ fn vs_main(
 
   let boxMinX = s.pos.x - s.pivot.x * s.size.x;
   let boxMaxX = boxMinX + s.size.x;
-  let frontY = s.pos.y + (1.0 - s.pivot.y) * s.size.y;
+  // The footprint front edge sits on the lowest authored shadow cell, not on the sprite's bottom edge,
+  // so empty transparent margins below the drawn object don't push the shadow down.
+  let baseOffset = clamp(s.shadowBase, 0.0, s.size.y - 2.0);
+  let frontY = s.pos.y + (1.0 - s.pivot.y) * s.size.y - baseOffset;
+  let visibleH = s.size.y - baseOffset;
 
   let absVol = abs(s.volumeParam);
   let rawDepth = select(absVol, absVol - 2.0, absVol >= 1.5);
@@ -108,7 +112,7 @@ fn vs_main(
   let footprintDepth = max(2.0, s.size.y * depthRatio);
   let boxMinY = frontY - footprintDepth;
   let boxMaxY = frontY;
-  let verticalH = max(2.0, s.size.y * (1.0 - depthRatio * 0.55));
+  let verticalH = max(2.0, visibleH * (1.0 - depthRatio * 0.55));
 
   let p0 = projectTopCorner(vec2f(boxMinX, boxMinY), verticalH, lt);
   let p1 = projectTopCorner(vec2f(boxMaxX, boxMinY), verticalH, lt);
@@ -134,7 +138,9 @@ fn vs_main(
   out.screenUv = screenUv;
   out.boxMin = vec2f(boxMinX, boxMinY);
   out.boxSizeH = vec4f(s.size.x, footprintDepth, verticalH, s.volumeParam);
-  out.uvRect = s.uvRect;
+  // Crop the silhouette's UV rect to the part above the footprint base (h = 0 samples the base row)
+  let vBase = mix(s.uvRect.y, s.uvRect.w, visibleH / s.size.y);
+  out.uvRect = vec4f(s.uvRect.xy, s.uvRect.z, vBase);
   out.lightIdx = lightIdx;
   return out;
 }

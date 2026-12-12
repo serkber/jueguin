@@ -13,7 +13,9 @@ import {
   ENTITY_CELL_PX,
   ENTITY_SUBDIV,
   ENTITY_TILE,
+  getDirShadow,
   loadEntityMapAsync,
+  shadowBaseFromMask,
   type EntityDef,
 } from './entities';
 
@@ -1105,6 +1107,7 @@ export class VillageLevel {
   ): void {
     const tex = this.getEntityTexture(p.stamp);
     const dir = p.roam?.dir ?? 'down';
+    const shadow = getDirShadow(p.stamp, dir); // per-facing footprint (falls back to the base one)
     let col = s.idle.cols[dir];
     let row = s.idle.row;
     if (p.roam?.moving && s.walk) {
@@ -1124,7 +1127,9 @@ export class VillageLevel {
       receiveSpriteAo: p.stamp.receiveSpriteAo,
       upright: p.stamp.category !== 'decal',
       volumeShape: p.stamp.shadowShape,
-      volumeDepth: p.stamp.shadowDepth,
+      volumeDepth: shadow.depth,
+      // Mask is authored at the entity's w x h tiles; scale it to the rendered frame height
+      shadowBase: shadowBaseFromMask(shadow.cells, p.stamp.w, p.stamp.h) * (s.frameH / (p.stamp.h * TILE)),
       ySort: useYSort,
       sortY: p.y,
       x: p.x,
@@ -1206,6 +1211,7 @@ export class VillageLevel {
         upright: p.stamp.category !== 'decal',
         volumeShape: p.stamp.shadowShape,
         volumeDepth: p.stamp.shadowDepth,
+        shadowBase: shadowBaseFromMask(p.stamp.shadowCells, p.stamp.w, p.stamp.h),
         ySort: useYSort,
         sortY: p.y,
         x: p.x,

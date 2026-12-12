@@ -10,13 +10,17 @@ import {
   ENTITY_CELL_PX,
   ENTITY_SUBDIV,
   ENTITY_TILE,
+  FACING_DIRS,
   getDefaultEntities,
+  getDirShadow,
   loadEntitiesAsync,
   makeBottomRectMask,
   resizeMask,
   saveEntitiesToDisk,
+  shadowBaseFromMask,
   type EntityCategory,
   type EntityDef,
+  type FacingDir,
 } from './entities';
 
 import batchShader from './batch.wgsl?raw';
@@ -36,6 +40,21 @@ function uvFromTiles(tex: TextureInfo, col: number, row: number, wTiles: number,
     ((row + hTiles) * ENTITY_TILE) / tex.height - epsY,
   ];
 }
+
+/** Source rect (px) of the idle frame facing `dir` for entities with a directional spritesheet. */
+function idleFrameRect(ent: EntityDef, dir: FacingDir): { x: number; y: number; w: number; h: number } | null {
+  const s = ent.sprite;
+  if (!s) return null;
+  return { x: s.idle.cols[dir] * s.frameW, y: s.idle.row * s.frameH, w: s.frameW, h: s.frameH };
+}
+
+function uvFromPxRect(tex: TextureInfo, r: { x: number; y: number; w: number; h: number }): [number, number, number, number] {
+  const epsX = 0.02 / tex.width;
+  const epsY = 0.02 / tex.height;
+  return [r.x / tex.width + epsX, r.y / tex.height + epsY, (r.x + r.w) / tex.width - epsX, (r.y + r.h) / tex.height - epsY];
+}
+
+const DIR_LABEL: Record<FacingDir, string> = { down: 'Down', left: 'Left', right: 'Right', up: 'Up' };
 
 async function main() {
   const canvas = document.querySelector<HTMLCanvasElement>('#preview-canvas')!;
@@ -89,6 +108,8 @@ async function main() {
   let hasUnsavedChanges = false;
   let currentAlbedoTex: TextureInfo | null = null;
   let currentAlbedoImg: HTMLImageElement | null = null;
+  // Facing direction whose shadow footprint is shown / edited (only for entities with a directional `sprite`)
+  let shadowDir: FacingDir = 'down';
 
   // Preview stage origin: entity bottom-center sits at (0, 14) in world px
   const ENT_WORLD_X = 0;
@@ -155,6 +176,66 @@ async function main() {
     return entities.find((e) => e.id === selectedId) ?? entities[0];
   }
 
+  /** Direction being edited; always `down` (the base footprint) for entities without a directional sprite. */
+  function editDir(ent: EntityDef): FacingDir {
+    return ent.sprite ? shadowDir : 'down';
+  }
+
+  /** Shadow mask shown for the edited direction (read-only use: may be the inherited `down` mask). */
+  function shownShadowCells(ent: EntityDef): number[] {
+    return getDirShadow(ent, editDir(ent)).cells;
+  }
+
+  /** Writable shadow mask for the edited direction; creates the override from the `down` mask on first edit. */
+  function ownShadowCells(ent: EntityDef): number[] {
+    const dir = editDir(ent);
+    if (dir === 'down') return ent.shadowCells;
+    ent.shadowByDir ??= {};
+    let own = ent.shadowByDir[dir];
+    if (!own) {
+      own = { cells: [...ent.shadowCells], depth: ent.shadowDepth };
+      ent.shadowByDir[dir] = own;
+    }
+    return own.cells;
+  }
+
+  function setShadowFootprint(ent: EntityDef, cells: number[], depth: number): void {
+    const dir = editDir(ent);
+    if (dir === 'down') {
+      ent.shadowCells = cells;
+      ent.shadowDepth = depth;
+      return;
+    }
+    ent.shadowByDir ??= {};
+    ent.shadowByDir[dir] = { cells, depth };
+  }
+
+  function setShadowDepth(ent: EntityDef, depth: number): void {
+    const dir = editDir(ent);
+    if (dir === 'down') {
+      ent.shadowDepth = depth;
+      return;
+    }
+    ownShadowCells(ent);
+    ent.shadowByDir![dir]!.depth = depth;
+  }
+
+  /** Drops the edited direction's override so it inherits the `down` footprint again. */
+  function resetDirToDown(ent: EntityDef): void {
+    const dir = editDir(ent);
+    if (dir === 'down' || !ent.shadowByDir) return;
+    delete ent.shadowByDir[dir];
+    if (Object.keys(ent.shadowByDir).length === 0) delete ent.shadowByDir;
+  }
+
+  function resizeShadowOverrides(ent: EntityDef, nextW: number, nextH: number): void {
+    if (!ent.shadowByDir) return;
+    for (const d of FACING_DIRS) {
+      const s = ent.shadowByDir[d];
+      if (s) s.cells = resizeMask(s.cells, ent.w, ent.h, nextW, nextH);
+    }
+  }
+
   function setDirty(dirty: boolean, msg?: string): void {
     hasUnsavedChanges = dirty;
     elBtnSave.classList.toggle('dirty', dirty);
@@ -219,6 +300,7 @@ async function main() {
       row.className = `ent-item${e.id === selectedId ? ' active' : ''}`;
       row.innerHTML = `<span>${e.name}</span><span class="ent-meta">${e.w}&times;${e.h}</span>`;
       row.addEventListener('click', () => {
+        if (e.id !== selectedId) shadowDir = 'down';
         selectedId = e.id;
         renderList();
         renderInspector();
@@ -245,19 +327,33 @@ async function main() {
     ctx.clearRect(0, 0, sc.width, sc.height);
     ctx.drawImage(currentAlbedoImg, 0, 0);
 
-    // Highlight selected entity tile rectangle
+    // Highlight selected entity tile rectangle (or the idle frame of the edited direction)
+    const r = idleFrameRect(ent, editDir(ent))
+      ?? { x: ent.col * ENTITY_TILE, y: ent.row * ENTITY_TILE, w: ent.w * ENTITY_TILE, h: ent.h * ENTITY_TILE };
     ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
-    ctx.fillRect(ent.col * ENTITY_TILE, ent.row * ENTITY_TILE, ent.w * ENTITY_TILE, ent.h * ENTITY_TILE);
+    ctx.fillRect(r.x, r.y, r.w, r.h);
     ctx.strokeStyle = '#ff6b57';
     ctx.lineWidth = 2;
-    ctx.strokeRect(ent.col * ENTITY_TILE + 1, ent.row * ENTITY_TILE + 1, ent.w * ENTITY_TILE - 2, ent.h * ENTITY_TILE - 2);
+    ctx.strokeRect(r.x + 1, r.y + 1, r.w - 2, r.h - 2);
   }
 
   function renderInspector(): void {
     const ent = getSelected();
     const totalCells = ent.w * ENTITY_SUBDIV * ent.h * ENTITY_SUBDIV;
     const colCount = countMask(ent.collisionCells);
-    const shCount = countMask(ent.shadowCells);
+    const dir = editDir(ent);
+    const dirShadow = getDirShadow(ent, dir);
+    const shCount = countMask(dirShadow.cells);
+    const hasOwn = dir !== 'down' && !!ent.shadowByDir?.[dir];
+    const dirRow = ent.sprite
+      ? `<div class="btn-row" title="Each facing direction of the spritesheet can have its own shadow footprint">
+          ${FACING_DIRS.map((d) => `<button class="btn mini${d === dir ? ' sh-active' : ''}" data-dir="${d}">${DIR_LABEL[d]}${d !== 'down' && ent.shadowByDir?.[d] ? ' *' : ''}</button>`).join('')}
+        </div>
+        <div class="muted" style="font-size:11px;display:flex;align-items:center;justify-content:space-between;gap:6px;">
+          <span>${dir === 'down' ? 'Base footprint (used by directions without their own)' : hasOwn ? 'Own footprint' : 'Same as Down · edit to override'}</span>
+          ${hasOwn ? '<button id="btn-sh-use-down" class="btn mini">Use Down</button>' : ''}
+        </div>`
+      : '';
 
     elInspector.innerHTML = `
       <div class="sec">
@@ -307,6 +403,7 @@ async function main() {
           <span>Shadow Footprint</span>
           <span id="sh-count" class="mono">${shCount}/${totalCells}</span>
         </div>
+        ${dirRow}
         <div class="btn-row" style="justify-content:space-between;">
           <label class="chk-row"><input id="f-cast" type="checkbox" ${ent.castShadow ? 'checked' : ''} /><span>Cast shadow</span></label>
           <label class="chk-row"><input id="f-sao" type="checkbox" ${ent.receiveSpriteAo ? 'checked' : ''} /><span>Sprite AO</span></label>
@@ -320,8 +417,8 @@ async function main() {
         </div>
         <div class="field-row">
           <span class="field-lbl">Depth</span>
-          <input id="f-depth" type="range" min="0.06" max="0.78" step="0.02" value="${ent.shadowDepth}" />
-          <span id="f-depth-val" class="mono" style="min-width:34px;text-align:right;">${ent.shadowDepth.toFixed(2)}</span>
+          <input id="f-depth" type="range" min="0.06" max="0.78" step="0.02" value="${dirShadow.depth}" />
+          <span id="f-depth-val" class="mono" style="min-width:34px;text-align:right;">${dirShadow.depth.toFixed(2)}</span>
         </div>
         <div class="btn-row">
           <button id="btn-sh-edit" class="btn mini${editMode === 'shadow' ? ' sh-active' : ''}">${editMode === 'shadow' ? 'Done Editing' : 'Edit Grid'}</button>
@@ -389,6 +486,7 @@ async function main() {
     wireInt('f-w', (n) => {
       const nextW = Math.max(1, Math.min(12, n));
       ent.shadowCells = resizeMask(ent.shadowCells, ent.w, ent.h, nextW, ent.h);
+      resizeShadowOverrides(ent, nextW, ent.h);
       ent.collisionCells = resizeMask(ent.collisionCells, ent.w, ent.h, nextW, ent.h);
       ent.w = nextW;
       renderList();
@@ -397,6 +495,7 @@ async function main() {
     wireInt('f-h', (n) => {
       const nextH = Math.max(1, Math.min(12, n));
       ent.shadowCells = resizeMask(ent.shadowCells, ent.w, ent.h, ent.w, nextH);
+      resizeShadowOverrides(ent, ent.w, nextH);
       ent.collisionCells = resizeMask(ent.collisionCells, ent.w, ent.h, ent.w, nextH);
       ent.h = nextH;
       renderList();
@@ -432,23 +531,35 @@ async function main() {
     const elDepth = byId<HTMLInputElement>('f-depth');
     const elDepthVal = byId<HTMLElement>('f-depth-val');
     elDepth.addEventListener('input', () => {
-      ent.shadowDepth = Number(elDepth.value);
-      elDepthVal.textContent = ent.shadowDepth.toFixed(2);
+      setShadowDepth(ent, Number(elDepth.value));
+      elDepthVal.textContent = Number(elDepth.value).toFixed(2);
       persist();
+    });
+
+    for (const btn of elInspector.querySelectorAll<HTMLButtonElement>('[data-dir]')) {
+      btn.addEventListener('click', () => {
+        shadowDir = btn.dataset.dir as FacingDir;
+        renderInspector();
+      });
+    }
+    elInspector.querySelector('#btn-sh-use-down')?.addEventListener('click', () => {
+      resetDirToDown(ent);
+      persist(`${DIR_LABEL[dir]} uses Down`);
+      renderInspector();
     });
 
     byId('btn-sh-edit').addEventListener('click', () => setEditMode('shadow'));
     byId('btn-sh-auto').addEventListener('click', () => {
       if (!currentAlbedoImg) return;
-      const res = autoGenerateMaskFromImage(currentAlbedoImg, ent, 'shadow');
-      ent.shadowCells = res.mask;
-      ent.shadowDepth = res.depth;
-      ent.castShadow = countMask(res.mask) > 0;
+      const res = autoGenerateMaskFromImage(currentAlbedoImg, ent, 'shadow', idleFrameRect(ent, dir) ?? undefined);
+      setShadowFootprint(ent, res.mask, res.depth);
+      if (countMask(res.mask) > 0) ent.castShadow = true;
+      else if (dir === 'down' && !ent.shadowByDir) ent.castShadow = false;
       persist('Auto shadow');
       renderInspector();
     });
     byId('btn-sh-clear').addEventListener('click', () => {
-      ent.shadowCells.fill(0);
+      ownShadowCells(ent).fill(0);
       persist('Cleared');
       renderInspector();
     });
@@ -456,7 +567,7 @@ async function main() {
     byId('btn-col-edit').addEventListener('click', () => setEditMode('collision'));
     byId('btn-col-auto').addEventListener('click', () => {
       if (!currentAlbedoImg) return;
-      const res = autoGenerateMaskFromImage(currentAlbedoImg, ent, 'collision');
+      const res = autoGenerateMaskFromImage(currentAlbedoImg, ent, 'collision', idleFrameRect(ent, 'down') ?? undefined);
       ent.collisionCells = res.mask;
       persist('Auto collision');
       renderInspector();
@@ -496,17 +607,21 @@ async function main() {
     const hit = pickSubTileCell(clientX, clientY);
     if (!hit) return;
     const ent = getSelected();
-    const mask = editMode === 'collision' ? ent.collisionCells : ent.shadowCells;
     const idx = hit.r * hit.gw + hit.c;
-    if (mask[idx] === value) return;
+    const shown = editMode === 'collision' ? ent.collisionCells : shownShadowCells(ent);
+    if (shown[idx] === value) return;
+    const hadOwn = editDir(ent) === 'down' || !!ent.shadowByDir?.[editDir(ent)];
+    const mask = editMode === 'collision' ? ent.collisionCells : ownShadowCells(ent);
     mask[idx] = value;
 
     if (editMode === 'shadow') {
-      ent.shadowDepth = deriveShadowDepthFromMask(ent.shadowCells, ent.w, ent.h);
+      const depth = deriveShadowDepthFromMask(mask, ent.w, ent.h);
+      setShadowDepth(ent, depth);
+      if (!hadOwn) renderInspector(); // first edit of this direction: show it as overridden
       const dEl = elInspector.querySelector<HTMLInputElement>('#f-depth');
       const dVal = elInspector.querySelector<HTMLElement>('#f-depth-val');
-      if (dEl) dEl.value = String(ent.shadowDepth);
-      if (dVal) dVal.textContent = ent.shadowDepth.toFixed(2);
+      if (dEl) dEl.value = String(depth);
+      if (dVal) dVal.textContent = depth.toFixed(2);
       const cnt = elInspector.querySelector<HTMLElement>('#sh-count');
       if (cnt) cnt.textContent = `${countMask(mask)}/${mask.length}`;
     } else {
@@ -526,7 +641,7 @@ async function main() {
     if (!hit) return;
     e.preventDefault();
     const ent = getSelected();
-    const mask = editMode === 'collision' ? ent.collisionCells : ent.shadowCells;
+    const mask = editMode === 'collision' ? ent.collisionCells : shownShadowCells(ent);
     painting = true;
     paintValue = e.button === 2 ? 0 : (mask[hit.r * hit.gw + hit.c] ? 0 : 1);
     paintCellAt(e.clientX, e.clientY, paintValue);
@@ -675,6 +790,8 @@ async function main() {
 
     // 2. Selected Entity with real shadows, normal maps & Sprite Ground AO
     const ent = getSelected();
+    const previewShadow = getDirShadow(ent, editDir(ent));
+    const previewFrame = idleFrameRect(ent, editDir(ent));
     if (currentAlbedoTex) {
       batcher.submit({
         texture: currentAlbedoTex,
@@ -684,7 +801,8 @@ async function main() {
         receiveSpriteAo: ent.receiveSpriteAo,
         upright: ent.category !== 'decal',
         volumeShape: ent.shadowShape,
-        volumeDepth: ent.shadowDepth,
+        volumeDepth: previewShadow.depth,
+        shadowBase: shadowBaseFromMask(previewShadow.cells, ent.w, ent.h),
         ySort: true,
         sortY: ENT_WORLD_Y,
         x: ENT_WORLD_X,
@@ -693,7 +811,10 @@ async function main() {
         height: ent.h * ENTITY_TILE,
         pivotX: 0.5,
         pivotY: 1.0,
-        uv: uvFromTiles(currentAlbedoTex, ent.col, ent.row, ent.w, ent.h),
+        // Directional spritesheets preview the idle frame of the edited direction, fitted to the w x h grid
+        uv: previewFrame
+          ? uvFromPxRect(currentAlbedoTex, previewFrame)
+          : uvFromTiles(currentAlbedoTex, ent.col, ent.row, ent.w, ent.h),
       });
     }
 
@@ -703,7 +824,7 @@ async function main() {
       const gh = ent.h * ENTITY_SUBDIV;
       const leftX = ENT_WORLD_X - (ent.w * ENTITY_TILE) * 0.5;
       const topY = ENT_WORLD_Y - ent.h * ENTITY_TILE;
-      const mask = editMode === 'collision' ? ent.collisionCells : ent.shadowCells;
+      const mask = editMode === 'collision' ? ent.collisionCells : previewShadow.cells;
       const activeTint: [number, number, number, number] = editMode === 'collision'
         ? [0.96, 0.30, 0.26, 0.92]
         : [0.46, 0.58, 1.00, 0.92];

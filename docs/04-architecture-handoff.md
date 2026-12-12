@@ -64,7 +64,8 @@ flowchart LR
   - `pos: vec2f`, `size: vec2f`, `uvRect: vec4f`, `tint: vec4f`, `pivot: vec2f`, `rotation: f32`
   - `volumeParam: f32`: `0` = flat ground (samples cast shadows); `> 0` = box volume; `< 0` = cylinder volume; `abs >= 1.5` = skip vertical Sprite Ground AO (true depth = `abs - 2.0`).
   - `depth: f32`: NDC Z in `[0..1]` (`0` = front, `1` = back) computed from `(layer, sortY)` for Pass 3 `depth24plus` Z-Test.
-  - `_pad0.._pad2: f32`
+  - `shadowBase: f32`: world px from the sprite's bottom edge up to the lowest authored shadow cell (`shadowBaseFromMask()` in `src/entities.ts`). `shadow_cast.wgsl` puts the footprint front edge there and crops the silhouette UVs above it, so transparent margins below the drawn object don't offset the shadow.
+  - `_pad1.._pad2: f32`
 
 - **`LightData` (64 bytes):**
   - `lightVec: vec2f` (directional ground shadow vector OR point-light world `(Lx, Ly)`)
