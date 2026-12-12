@@ -8,6 +8,7 @@
 import { loadTextureInfo, type TextureInfo } from './gpu';
 import type { SpriteBatcher } from './spriteBatcher';
 import { isDown } from './input';
+import { playVowelO } from './sfx';
 import { TileCollisionGrid, type TileCell } from './collision';
 import { clearCollisionReport, renderCollisionDebug } from './collisionDebug';
 import {
@@ -1121,7 +1122,11 @@ export class VillageLevel {
 
       if (r.hopTimer > 0) {
         // Hopping in place in front of the player, still facing them; wander resumes once done
+        const total = HOP_COUNT * HOP_TIME;
+        const hopBefore = Math.floor((total - r.hopTimer) / HOP_TIME);
         r.hopTimer = Math.max(0, r.hopTimer - dt);
+        const hopAfter = Math.floor((total - r.hopTimer) / HOP_TIME);
+        if (hopAfter !== hopBefore && hopAfter < HOP_COUNT) this.sayHop(hopAfter);
         this.faceToward(r, this.player.x - p.x, this.player.y - p.y);
         continue;
       }
@@ -1165,6 +1170,11 @@ export class VillageLevel {
     }
   }
 
+  /** "O!" voiced at the start of each hop, slightly higher every hop. */
+  private sayHop(hop: number): void {
+    playVowelO(110 * (1 + hop * 0.06));
+  }
+
   /** Points a roamer's facing along (dx, dy). */
   private faceToward(r: RoamState, dx: number, dy: number): void {
     r.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
@@ -1185,7 +1195,10 @@ export class VillageLevel {
     const arrived = dist <= SEEK_ARRIVE_DIST;
     if (arrived || r.timer <= 0) {
       facePlayer();
-      if (arrived) r.hopTimer = HOP_COUNT * HOP_TIME; // celebrate in front of the player
+      if (arrived) {
+        r.hopTimer = HOP_COUNT * HOP_TIME; // celebrate in front of the player
+        this.sayHop(0);
+      }
       r.seekPlayer = false;
       r.moving = false;
       r.homeX = p.x;
