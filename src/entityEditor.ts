@@ -276,6 +276,9 @@ async function main() {
             <option value="decal"${ent.category === 'decal' ? ' selected' : ''}>Ground Decal</option>
           </select>
         </div>
+        <label class="chk-row" title="In game: E lifts it when facing it, E / Space throws it (it shatters on landing)">
+          <input id="f-throwable" type="checkbox" ${ent.throwable ? 'checked' : ''} /><span>Throwable</span>
+        </label>
       </div>
 
       <div class="sec">
@@ -354,6 +357,12 @@ async function main() {
     byId<HTMLSelectElement>('f-cat').addEventListener('change', (ev) => {
       ent.category = (ev.target as HTMLSelectElement).value as EntityCategory;
       renderList();
+      persist();
+    });
+    byId<HTMLInputElement>('f-throwable').addEventListener('change', (ev) => {
+      // Only store the flag when set, so other entities stay unchanged in entities.json
+      if ((ev.target as HTMLInputElement).checked) ent.throwable = true;
+      else delete ent.throwable;
       persist();
     });
     byId<HTMLInputElement>('f-albedo').addEventListener('change', (ev) => {

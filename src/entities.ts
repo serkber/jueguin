@@ -53,6 +53,8 @@ export interface EntityDef {
   shadowCells: number[];
   collisionCells: number[];
   sprite?: EntitySpriteAnim;
+  /** The player can lift it (E, facing it), carry it overhead and throw it (E / Space); it shatters on landing. */
+  throwable?: boolean;
 }
 
 const ENTITIES_JSON_URL = '/data/entities.json';

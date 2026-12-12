@@ -72,6 +72,24 @@ const SMOKE_LIFETIME = SMOKE_FRAMES / SMOKE_FPS;
 const ATTACK_REACH = 10;
 const ATTACK_BOX_HALF = 6;
 
+/** Lift & throw (entities with `throwable: true`). */
+const CARRY_HEIGHT = 12;        // px between the player's feet and the bottom of the carried object
+const CARRY_SPEED_SCALE = 0.75; // walking slows down while carrying
+const THROW_SPEED = 150;        // horizontal px/sec
+const THROW_UP_SPEED = 70;      // initial upward px/sec
+const THROW_GRAVITY = 420;      // px/sec^2  (~0.45 s flight, ~4 tiles)
+
+/** An object in flight after being thrown: (x, y) is its ground position, z its height above it. */
+interface ThrownObject {
+  stamp: EntityDef;
+  x: number;
+  y: number;
+  z: number;
+  vx: number;
+  vy: number;
+  vz: number;
+}
+
 /** "Build placed" animation (characters/7.png): row 5 = jump pose per direction, row 6 col 1 = arms-raised pose. */
 const PLACE_ANIM_TIME = 0.55;
 const PLACE_JUMP_TIME = 0.18;
@@ -212,6 +230,10 @@ export class VillageLevel {
   private fireflies: Firefly[] = [];
   private smokePuffs: SmokePuff[] = [];
   private attackHeld = false;
+  private liftHeld = false;
+  /** Entity the player is holding overhead (lifted with E), or null. */
+  carried: EntityDef | null = null;
+  private thrown: ThrownObject[] = [];
   /** Called after a prop is destroyed by a player hit (e.g. for HUD feedback). */
   onPropDestroyed: ((p: PlacedProp) => void) | null = null;
   private readonly heroUvs: [number, number, number, number][][] = [];
@@ -270,6 +292,8 @@ export class VillageLevel {
     this.player.dir = 'down';
     this.player.moving = false;
     this.player.animTime = 0;
+    this.carried = null;
+    this.thrown.length = 0;
 
     // Keep any active stress-test walkers inside the new level bounds
     for (const w of this.stressWalkers) {
@@ -459,8 +483,11 @@ export class VillageLevel {
     this.onPropDestroyed?.(prop);
   }
 
-  /** Finds the prop hit by a melee swing from the player's feet in the facing direction. */
-  findPropInAttackRange(): PlacedProp | null {
+  /**
+   * Finds the prop hit by a melee swing from the player's feet in the facing direction
+   * (optionally only props passing `accept`, e.g. throwable ones for lifting).
+   */
+  findPropInAttackRange(accept?: (p: PlacedProp) => boolean): PlacedProp | null {
     const pl = this.player;
     const feetX = pl.x;
     const feetY = pl.y - pl.halfH;
@@ -478,27 +505,26 @@ export class VillageLevel {
 
     // 1. Collision footprint hits (exact, via the sub-tile occupant grid)
     const g = this.collisionGrid;
-    let bestId = -1;
+    let best: PlacedProp | null = null;
     let bestDist = Infinity;
     for (let r = Math.floor(y0 / COLLISION_CELL); r <= Math.floor((y1 - 0.001) / COLLISION_CELL); r++) {
       for (let c = Math.floor(x0 / COLLISION_CELL); c <= Math.floor((x1 - 0.001) / COLLISION_CELL); c++) {
         const id = g.getOccupantAt(c, r);
         if (id < 0) continue;
         const d = Math.hypot((c + 0.5) * COLLISION_CELL - feetX, (r + 0.5) * COLLISION_CELL - feetY);
-        if (d < bestDist) {
-          bestDist = d;
-          bestId = id;
-        }
+        if (d >= bestDist) continue;
+        const p = this.props.find((q) => q.id === id);
+        if (!p || (accept && !accept(p))) continue;
+        bestDist = d;
+        best = p;
       }
     }
-    if (bestId >= 0) {
-      for (const p of this.props) if (p.id === bestId) return p;
-    }
+    if (best) return best;
 
     // 2. Fallback for props without collision cells: overlap with the bottom tile of the sprite
-    let best: PlacedProp | null = null;
     bestDist = Infinity;
     for (const p of this.props) {
+      if (accept && !accept(p)) continue;
       const halfW = (p.stamp.w * TILE) * 0.5;
       if (x1 < p.x - halfW || x0 > p.x + halfW || y1 < p.y - TILE || y0 > p.y) continue;
       const d = Math.hypot(p.x - feetX, p.y - feetY);
@@ -508,6 +534,58 @@ export class VillageLevel {
       }
     }
     return best;
+  }
+
+  // ---------------------------------------------------------------------------
+  // Lift & throw (entities with `throwable: true`)
+  // ---------------------------------------------------------------------------
+
+  /** Picks the prop up over the player's head: removes it from the world and frees its collision cells. */
+  private liftProp(prop: PlacedProp): void {
+    const idx = this.props.indexOf(prop);
+    if (idx < 0) return;
+    this.props.splice(idx, 1);
+    this.collisionGrid.clearProp(prop.id, this.getPropCells(prop));
+    this.carried = prop.stamp;
+    this.player.attackTimer = 0;
+  }
+
+  /** Throws the carried object in the facing direction (a short arc that shatters where it lands). */
+  private throwCarried(): void {
+    const stamp = this.carried;
+    if (!stamp) return;
+    const pl = this.player;
+    const dx = pl.dir === 'left' ? -1 : pl.dir === 'right' ? 1 : 0;
+    const dy = pl.dir === 'up' ? -1 : pl.dir === 'down' ? 1 : 0;
+    this.thrown.push({
+      stamp,
+      x: pl.x,
+      y: pl.y,
+      z: CARRY_HEIGHT,
+      vx: dx * THROW_SPEED,
+      vy: dy * THROW_SPEED,
+      vz: THROW_UP_SPEED,
+    });
+    this.carried = null;
+    this.player.attackTimer = 0.22; // reuse the swing pose as the throw pose
+  }
+
+  /** Moves thrown objects along their arc; they shatter on landing, on a solid cell or at the world edge. */
+  private updateThrown(dt: number): void {
+    for (let i = this.thrown.length - 1; i >= 0; i--) {
+      const t = this.thrown[i];
+      t.x += t.vx * dt;
+      t.y += t.vy * dt;
+      t.vz -= THROW_GRAVITY * dt;
+      t.z += t.vz * dt;
+
+      const hitWall = this.collisionGrid.isBlocked(Math.floor(t.x / COLLISION_CELL), Math.floor((t.y - 1) / COLLISION_CELL));
+      const outside = t.x < 0 || t.x > this.worldWidth || t.y < 0 || t.y > this.worldHeight;
+      if (t.z <= 0 || hitWall || outside) {
+        this.thrown.splice(i, 1);
+        this.spawnSmokeCloud({ id: -1, stamp: t.stamp, x: t.x, y: t.y });
+      }
+    }
   }
 
   /** Smoke cloud over a prop; `dust` = small puffs along the base only (used when a prop is placed). */
@@ -792,15 +870,30 @@ export class VillageLevel {
     }
 
     const attackDown = this.attackEnabled && isDown('Space');
-    if (attackDown) {
-      this.player.attackTimer = 0.22;
-    }
-    // Only a fresh press hits (holding Space doesn't keep destroying things)
-    if (attackDown && !this.attackHeld) {
-      const target = this.findPropInAttackRange();
-      if (target) this.destroyProp(target);
-    }
+    const liftDown = this.attackEnabled && isDown('KeyE');
+    const attackPressed = attackDown && !this.attackHeld;
+    const liftPressed = liftDown && !this.liftHeld;
     this.attackHeld = attackDown;
+    this.liftHeld = liftDown;
+
+    if (this.carried) {
+      // While carrying, E or Space throws (no attacking with a boulder overhead)
+      if (attackPressed || liftPressed) this.throwCarried();
+    } else {
+      if (attackDown) {
+        this.player.attackTimer = 0.22;
+      }
+      // Only a fresh press hits (holding Space doesn't keep destroying things)
+      if (attackPressed) {
+        const target = this.findPropInAttackRange();
+        if (target) this.destroyProp(target);
+      }
+      if (liftPressed) {
+        const target = this.findPropInAttackRange((p) => p.stamp.throwable === true);
+        if (target) this.liftProp(target);
+      }
+    }
+    this.updateThrown(dt);
     this.updateSmoke(dt);
     this.updateRoamers(dt);
     if (this.player.attackTimer > 0) {
@@ -810,8 +903,9 @@ export class VillageLevel {
     this.player.moving = mx !== 0 || my !== 0;
     if (this.player.moving) {
       const len = Math.hypot(mx, my);
-      const dx = (mx / len) * this.player.speed * dt;
-      const dy = (my / len) * this.player.speed * dt;
+      const speed = this.player.speed * (this.carried ? CARRY_SPEED_SCALE : 1);
+      const dx = (mx / len) * speed * dt;
+      const dy = (my / len) * speed * dt;
       if (this.collisionsEnabled) {
         const res = this.collisionGrid.moveAabb(
           {
@@ -1107,6 +1201,62 @@ export class VillageLevel {
       pivotY: 1.0,
       uv: uvFromTiles(this.texHero, heroCol, heroRow, 1, 1),
     });
+
+    // Lifted object held over the player's head (sorted just in front of the player)
+    if (this.carried) {
+      const spr = this.getEntityStaticSprite(this.carried);
+      batcher.submit({
+        texture: spr.tex,
+        layer: 3,
+        layerName: '3 · Y-Sorted World',
+        upright: true,
+        receiveSpriteAo: false,
+        ySort: useYSort,
+        sortY: this.player.y + 0.5,
+        x: this.player.x,
+        y: this.player.y - heroLift - CARRY_HEIGHT + spr.offsetY,
+        width: spr.width,
+        height: spr.height,
+        pivotX: 0.5,
+        pivotY: 1.0,
+        uv: spr.uv,
+      });
+    }
+
+    // Thrown objects: soft blob shadow on the ground (shrinks with height) + the object raised by z
+    for (const t of this.thrown) {
+      const spr = this.getEntityStaticSprite(t.stamp);
+      const k = Math.max(0.4, 1 - t.z / 60);
+      batcher.submit({
+        texture: this.texShadow,
+        layer: 2,
+        layerName: '2 · Blob Shadows',
+        x: t.x,
+        y: t.y,
+        width: spr.width * 0.8 * k,
+        height: spr.width * 0.35 * k,
+        pivotX: 0.5,
+        pivotY: 0.5,
+        tint: [1, 1, 1, 0.55 * k],
+        uv: [0, 0, 1, 1],
+      });
+      batcher.submit({
+        texture: spr.tex,
+        layer: 3,
+        layerName: '3 · Y-Sorted World',
+        upright: true,
+        receiveSpriteAo: false,
+        ySort: useYSort,
+        sortY: t.y,
+        x: t.x,
+        y: t.y - t.z + spr.offsetY,
+        width: spr.width,
+        height: spr.height,
+        pivotX: 0.5,
+        pivotY: 1.0,
+        uv: spr.uv,
+      });
+    }
 
     // --- Layer 4: Additive VFX Fireflies + Point-Light Torch Orb ---
     if (batcher.lighting.enabled && batcher.lighting.mode === 'point') {
