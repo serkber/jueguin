@@ -1,22 +1,26 @@
-// __DEBUG__-only Scene → Inspector → Entities tab: edits the selected entity instance (the player is one too) and
-// owns the editor selection (the Outliner and the viewport select through it). Shows the instance's Transform and its
-// Behaviours (src/behaviours.ts), like Unity's Inspector. Edits apply to that instance only: on its first edit the
-// instance gets its own copy of the base entity definition (saved inline in the scene file); "Revert to base" drops
-// the copy and "Overwrite base" writes it into entities.json for every instance of the base. Behaviour edits apply
-// live, even while playing (Stop reverts them unless the base was overwritten). Sprite, shadow, collision and lights
-// are authored on the base entity in the Entity Editor.
+// __DEBUG__-only Scene → Inspector → Entities tab: owns the editor selection (the Outliner, the viewport and the
+// Entity browser select through it) and shows what is selected, like Unity's Inspector:
+//   - an entity INSTANCE (the player is one too): its Transform and Behaviours (src/behaviours.ts). Edits apply to
+//     that instance only: on its first edit it gets its own copy of the base definition (saved inline in the scene
+//     file); "Revert to base" drops the copy and "Overwrite base" copies it into the base entity. Behaviour edits
+//     apply live, even while playing (Stop reverts them).
+//   - a BASE entity (clicked in the Entity browser, or "Edit base" on an instance): sprite, rendering, collision,
+//     lights and behaviours of the shared definition (src/baseEntityInspector.ts), saved to entities.json.
 
 import { Wander } from './actor';
+import { BaseEntityInspector } from './baseEntityInspector';
 import { behavioursHtml, wireBehaviours } from './behaviourInspector';
 import { addBehaviour, removeBehaviour } from './behaviours';
 import type { Camera2D } from './camera';
-import { ENTITY_TILE } from './entities';
+import { ENTITY_TILE, type EntityDef } from './entities';
 import type { PlacedProp, VillageLevel } from './level';
 import type { SpriteBatcher } from './spriteBatcher';
 
-export type SceneSelection = { kind: 'prop'; prop: PlacedProp } | null;
+export type SceneSelection = { kind: 'prop'; prop: PlacedProp } | { kind: 'base'; def: EntityDef } | null;
 
 const OUTLINE_TINT: [number, number, number, number] = [1.0, 0.82, 0.25, 0.95];
+/** Instances of the selected base entity. */
+const BASE_OUTLINE_TINT: [number, number, number, number] = [0.55, 0.75, 1.0, 0.75];
 
 function esc(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -36,21 +40,38 @@ export class SceneEntityInspector {
   private readonly elDetail: HTMLElement;
   /** Called after anything the Outliner shows changed (selection, positions, names, instances added / removed). */
   private readonly listeners: (() => void)[] = [];
+  private readonly base: BaseEntityInspector;
 
   constructor(
     private readonly root: HTMLElement,
     private readonly level: VillageLevel,
     private readonly camera: Camera2D,
     private readonly hooks: { onEdited: () => void; isEditing: () => boolean },
+    sceneBatcher: SpriteBatcher,
+    signal?: AbortSignal,
   ) {
     this.root.innerHTML = '<div id="ei-detail"></div>';
     this.elDetail = this.root.querySelector('#ei-detail')!;
+    this.base = new BaseEntityInspector(level, sceneBatcher, {
+      onEdited: () => this.hooks.onEdited(),
+      changed: () => this.changed(),
+    }, signal);
     this.render();
   }
 
   select(sel: SceneSelection): void {
     this.selection = sel;
     this.render();
+  }
+
+  /** Selected instance, if the selection is one. */
+  get selectedProp(): PlacedProp | null {
+    return this.selection?.kind === 'prop' ? this.selection.prop : null;
+  }
+
+  /** Selected base entity, if the selection is one. */
+  get selectedBase(): EntityDef | null {
+    return this.selection?.kind === 'base' ? this.selection.def : null;
   }
 
   /** Subscribes to selection / instance list changes (the Outliner). */
@@ -81,9 +102,9 @@ export class SceneEntityInspector {
 
   /** Re-validates the selection after the scene was reloaded (Stop / Reset / Discard / scene switch). */
   onSceneReloaded(): void {
-    if (this.selection && !this.level.getProps().includes(this.selection.prop)) {
-      this.selection = null;
-    }
+    const sel = this.selection;
+    if (sel?.kind === 'prop' && !this.level.getProps().includes(sel.prop)) this.selection = null;
+    if (sel?.kind === 'base' && !this.level.getEntityDefs().includes(sel.def)) this.selection = null;
     this.render();
   }
 
@@ -104,38 +125,47 @@ export class SceneEntityInspector {
   renderOverlay(batcher: SpriteBatcher): void {
     const sel = this.selection;
     if (!sel) return;
-    const r = propSpriteRect(sel.prop);
     const t = Math.max(0.5, 1.5 / this.camera.zoom);
-    const rect = (x: number, y: number, w: number, h: number) => batcher.submit({
-      texture: this.level.texShadow,
-      pipelineId: 'debug-rect',
-      layer: 5,
-      layerName: '5 · Selection',
-      x, y, width: w, height: h,
-      pivotX: 0,
-      pivotY: 0,
-      tint: OUTLINE_TINT,
-      uv: [0, 0, 1, 1],
-    });
-    rect(r.x - t, r.y - t, r.w + 2 * t, t);
-    rect(r.x - t, r.y + r.h, r.w + 2 * t, t);
-    rect(r.x - t, r.y, t, r.h);
-    rect(r.x + r.w, r.y, t, r.h);
-    // Anchor (bottom-center / feet) marker
-    rect(sel.prop.x - 1.5, sel.prop.y - 1.5, 3, 3);
+    const outline = (p: PlacedProp, tint: [number, number, number, number]) => {
+      const r = propSpriteRect(p);
+      const rect = (x: number, y: number, w: number, h: number) => batcher.submit({
+        texture: this.level.texShadow,
+        pipelineId: 'debug-rect',
+        layer: 5,
+        layerName: '5 · Selection',
+        x, y, width: w, height: h,
+        pivotX: 0,
+        pivotY: 0,
+        tint,
+        uv: [0, 0, 1, 1],
+      });
+      rect(r.x - t, r.y - t, r.w + 2 * t, t);
+      rect(r.x - t, r.y + r.h, r.w + 2 * t, t);
+      rect(r.x - t, r.y, t, r.h);
+      rect(r.x + r.w, r.y, t, r.h);
+      // Anchor (bottom-center / feet) marker
+      rect(p.x - 1.5, p.y - 1.5, 3, 3);
+    };
+    if (sel.kind === 'prop') {
+      outline(sel.prop, OUTLINE_TINT);
+    } else {
+      // Every instance that follows the selected base
+      for (const p of this.level.getProps()) if (p.stamp === sel.def) outline(p, BASE_OUTLINE_TINT);
+    }
   }
 
   /** Deletes the selected instance (Delete key in the viewport). */
   deleteSelected(): void {
-    if (!this.selection) return;
-    this.level.removeEntityInstance(this.selection.prop);
+    const prop = this.selectedProp;
+    if (!prop) return;
+    this.level.removeEntityInstance(prop);
     this.selection = null;
     this.hooks.onEdited();
     this.render();
   }
 
   selectionPos(): { x: number; y: number } | null {
-    return this.selection?.prop ?? null;
+    return this.selectedProp;
   }
 
   render(): void {
@@ -145,8 +175,13 @@ export class SceneEntityInspector {
 
   private renderDetail(): void {
     const sel = this.selection;
+    if (sel?.kind === 'base') {
+      this.base.show(this.elDetail, sel.def);
+      return;
+    }
+    this.base.hide();
     if (!sel) {
-      this.elDetail.innerHTML = `<div class="dbg-sec"><span class="muted">Nothing selected. Pick an instance in the Outliner or click a sprite in the scene; add new ones from the Entities browser below.</span></div>`;
+      this.elDetail.innerHTML = `<div class="dbg-sec"><span class="muted">Nothing selected. Pick an instance in the Outliner or click a sprite in the scene; click an entity in the Entities browser below to edit its base, or drag it into the scene to add one.</span></div>`;
       return;
     }
 
@@ -163,7 +198,7 @@ export class SceneEntityInspector {
         </div>
         <div class="row-between">
           <span class="muted">Base <code class="mono">${esc(p.baseId)}</code></span>
-          ${hasBase ? `<a class="dbg-link" href="/entities.html?entity=${encodeURIComponent(p.baseId)}" title="Open the base entity in the Entity Editor (sprite, shadow, collision, lights)">Edit base &rarr;</a>` : '<span class="muted">(base missing)</span>'}
+          ${hasBase ? `<button id="ei-edit-base" class="dbg-btn mini" title="Show the base entity in the Inspector (sprite, rendering, collision, lights, behaviours)">Edit base &rarr;</button>` : '<span class="muted">(base missing)</span>'}
         </div>
         <div id="ei-local-note" class="muted${p.local ? '' : ' hidden'}" style="font-size:10.5px;">
           This instance has its own copy of the entity: edits to the base don't reach it.
@@ -209,11 +244,11 @@ export class SceneEntityInspector {
   private wireTransform(): void {
     const q = <T extends HTMLElement>(id: string) => this.elDetail.querySelector<T>(`#${id}`)!;
     const setPos = (x: number, y: number) => {
-      const sel = this.selection;
-      if (!sel) return;
-      sel.prop.x = x;
-      sel.prop.y = y;
-      sel.prop.actor?.get(Wander)?.setHome(x, y);
+      const prop = this.selectedProp;
+      if (!prop) return;
+      prop.x = x;
+      prop.y = y;
+      prop.actor?.get(Wander)?.setHome(x, y);
       this.level.rebuildCollisionGrid();
       this.hooks.onEdited();
       this.refreshTransform();
@@ -244,6 +279,10 @@ export class SceneEntityInspector {
       this.select({ kind: 'prop', prop: copy });
     });
     q('ei-del').addEventListener('click', () => this.deleteSelected());
+    this.elDetail.querySelector('#ei-edit-base')?.addEventListener('click', () => {
+      const def = this.level.getEntityDef(p.baseId);
+      if (def) this.select({ kind: 'base', def });
+    });
     q('ei-revert').addEventListener('click', () => {
       if (!this.level.revertInstanceToBase(p)) return;
       this.hooks.onEdited();
@@ -251,23 +290,12 @@ export class SceneEntityInspector {
     });
 
     q('ei-overwrite').addEventListener('click', () => {
-      if (!window.confirm(`Overwrite the base entity '${p.baseId}' in entities.json with this instance's copy?\n\nEvery instance using the base changes too. Unsaved edits to it in an open Entity Editor tab would overwrite this when saved.`)) return;
-      const status = q('ei-status');
-      status.textContent = 'Saving entities.json...';
-      void this.level.overwriteBaseWith(p).then((res) => {
-        if (!res.ok) {
-          status.textContent = `Overwrite failed: ${res.error ?? 'unknown'}`;
-          return;
-        }
-        this.hooks.onEdited();
-        this.render();
-        const st = this.elDetail.querySelector<HTMLElement>('#ei-status');
-        if (st) {
-          st.textContent = this.hooks.isEditing()
-            ? `Base '${p.baseId}' saved to entities.json. This instance now uses it: save the scene to keep that.`
-            : `Base '${p.baseId}' saved to entities.json.`;
-        }
-      });
+      if (!window.confirm(`Overwrite the base entity '${p.baseId}' with this instance's copy?\n\nEvery instance using the base changes too. Save writes it to entities.json.`)) return;
+      if (!this.level.overwriteBaseWith(p)) return;
+      this.hooks.onEdited();
+      this.render();
+      const st = this.elDetail.querySelector<HTMLElement>('#ei-status');
+      if (st) st.textContent = `Base '${p.baseId}' updated: this instance uses it again.`;
     });
 
     /** The first edit gives the instance its own copy of the entity. */

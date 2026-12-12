@@ -1,6 +1,7 @@
 // __DEBUG__-only Scene → Entity browser (bottom dock between the Outliner and the Inspector, F4): thumbnails of every
-// base entity, filtered by text and category. Drag one onto the viewport to place it there (Shift snaps to the
-// 8px grid); clicking does nothing. The new instance is selected.
+// base entity, filtered by text and category, like Unity's Project window. Click one to edit the base entity in the
+// Inspector; drag one onto the viewport to place an instance there (Shift snaps to the 8px grid), which gets
+// selected.
 
 import type { Camera2D } from './camera';
 import type { EntityCategory, EntityDef } from './entities';
@@ -25,7 +26,7 @@ export class EntityBrowser {
   private filter = '';
   private category: EntityCategory | 'all' = 'all';
   private readonly elGrid: HTMLElement;
-  private readonly tiles: { def: EntityDef; el: HTMLElement }[] = [];
+  private readonly tiles: { def: EntityDef; el: HTMLElement; thumb: HTMLElement; name: HTMLElement; url: string }[] = [];
 
   constructor(
     private readonly root: HTMLElement,
@@ -62,7 +63,7 @@ export class EntityBrowser {
       const el = document.createElement('div');
       el.className = 'eb-tile';
       el.draggable = true;
-      el.title = `${def.name} (${def.id}) · ${def.category}\nDrag into the scene to place it`;
+      el.title = `${def.name} (${def.id}) · ${def.category}\nClick: edit the base entity · Drag into the scene to place it`;
       const thumb = document.createElement('div');
       thumb.className = 'eb-thumb';
       thumb.appendChild(createEntityThumb(def, level.getEntityTexture(def).url));
@@ -74,9 +75,12 @@ export class EntityBrowser {
         e.dataTransfer?.setData(DRAG_TYPE, def.id);
         if (e.dataTransfer) e.dataTransfer.effectAllowed = 'copy';
       });
+      el.addEventListener('click', () => this.inspector.select({ kind: 'base', def }));
       this.elGrid.appendChild(el);
-      this.tiles.push({ def, el });
+      this.tiles.push({ def, el, thumb, name, url: def.albedoUrl });
     }
+    // Follow the selection and base edits (name, category, spritesheet)
+    inspector.onChange(() => this.refresh());
 
     const elFilter = root.querySelector<HTMLInputElement>('#eb-filter')!;
     elFilter.addEventListener('input', () => {
@@ -123,6 +127,28 @@ export class EntityBrowser {
   private toggleCollapse(): void {
     const collapsed = this.root.classList.toggle('collapsed');
     this.onCollapsedChange(collapsed);
+  }
+
+  /** Highlights the selected base entity and picks up edits to the bases. */
+  private refresh(): void {
+    const selected = this.inspector.selectedBase;
+    let categoryChanged = false;
+    for (const t of this.tiles) {
+      t.el.classList.toggle('active', t.def === selected);
+      if (t.name.textContent !== t.def.name) {
+        t.name.textContent = t.def.name;
+        t.el.title = `${t.def.name} (${t.def.id}) · ${t.def.category}\nClick: edit the base entity · Drag into the scene to place it`;
+      }
+      if (t.url !== t.def.albedoUrl) {
+        t.url = t.def.albedoUrl;
+        t.thumb.replaceChildren(createEntityThumb(t.def));
+      }
+      if (t.el.dataset.cat !== t.def.category) {
+        t.el.dataset.cat = t.def.category;
+        categoryChanged = true;
+      }
+    }
+    if (categoryChanged) this.applyFilter();
   }
 
   private applyFilter(): void {

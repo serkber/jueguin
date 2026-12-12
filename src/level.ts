@@ -25,7 +25,6 @@ import {
   loadEntityMapAsync,
   shadowBaseFromMask,
   shadowSpanXFromMask,
-  saveEntitiesToDisk,
   upgradeEntityDef,
   type EntityDef,
 } from './entities';
@@ -435,24 +434,46 @@ export class VillageLevel implements ActorWorld {
   }
 
   /**
-   * Overwrites the base entity with this instance's own copy and saves entities.json (dev API). On success the
-   * instance uses the base again, and so do the changes for every other instance of the base without its own copy.
+   * Overwrites the base entity with this instance's own copy (in memory; the Scene editor's Save writes
+   * entities.json). The instance uses the base again, and every other instance of the base without its own copy
+   * gets the changes. Returns false if the base is gone.
    */
-  async overwriteBaseWith(prop: PlacedProp): Promise<{ ok: boolean; error?: string }> {
+  overwriteBaseWith(prop: PlacedProp): boolean {
     const base = this.entityDefs.get(prop.baseId);
-    if (!base) return { ok: false, error: `Base entity '${prop.baseId}' not found` };
+    if (!base) return false;
     const next = cloneEntity(prop.stamp);
     next.id = base.id;
-    const res = await saveEntitiesToDisk(this.getEntityDefs().map((d) => (d === base ? next : d)));
-    if (!res.ok) return res;
-    // Update the shared base object in place so every instance pointing at it sees the new values
-    for (const k of Object.keys(base) as (keyof EntityDef)[]) delete base[k];
-    Object.assign(base, next);
+    replaceInPlace(base, next);
     this.revertInstanceToBase(prop);
-    for (const p of this.props) if (p.stamp === base) this.syncActor(p);
-    void this.ensureEntityTexture(base);
+    this.baseDefChanged(base);
+    return true;
+  }
+
+  /**
+   * Call after a base entity definition was edited in place (Scene Inspector): instances using it pick up new
+   * behaviours, the collision grid follows its collision mask, and a new spritesheet gets loaded.
+   */
+  baseDefChanged(def: EntityDef): void {
+    for (const p of this.props) if (p.stamp === def) this.syncActor(p);
+    void this.ensureEntityTexture(def);
     this.rebuildCollisionGrid();
-    return { ok: true };
+  }
+
+  /**
+   * Replaces every base entity definition (undo / redo, Discard). Definitions that keep their id are updated in
+   * place, so instances, browser tiles and the Inspector keep pointing at the same objects.
+   */
+  replaceEntityDefs(defs: readonly EntityDef[]): void {
+    const next = new Map<string, EntityDef>();
+    for (const d of defs) {
+      const cur = this.entityDefs.get(d.id);
+      if (cur) replaceInPlace(cur, d);
+      next.set(d.id, cur ?? d);
+      void this.ensureEntityTexture(d);
+    }
+    this.entityDefs = next;
+    for (const p of this.props) if (!p.local) this.syncActor(p);
+    this.rebuildCollisionGrid();
   }
 
   /** Albedo texture used to draw an entity (falls back to the village tileset). */
@@ -1315,4 +1336,11 @@ export class VillageLevel implements ActorWorld {
 
 function round2(n: number): number {
   return Math.round(n * 100) / 100;
+}
+
+/** Turns `target` into a copy of `source` while keeping the object (everything holding it sees the new values). */
+function replaceInPlace(target: EntityDef, source: EntityDef): void {
+  const next = cloneEntity(source);
+  for (const k of Object.keys(target) as (keyof EntityDef)[]) delete target[k];
+  Object.assign(target, next);
 }

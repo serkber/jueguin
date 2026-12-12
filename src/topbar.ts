@@ -1,14 +1,13 @@
-// Shared top bar for the dev tools: Scene · Entities · Catalog navigation on the left, a centered slot
+// Shared top bar for the dev tools: Scene · Catalog navigation on the left, a centered slot
 // (e.g. the Scene's Play / Pause / Reset / Stop toolbar) and a right slot for page actions (Save, Discard...).
 //
 // Usage: put `<header id="app-topbar"></header>` (optionally with `.tb-center` / `.tb-right` children holding
 // the page's own controls) at the top of <body>, then call `mountTopbar('<page>')`.
 
-export type TopbarPage = 'scene' | 'entities' | 'catalog';
+export type TopbarPage = 'scene' | 'catalog';
 
 const NAV: { page: TopbarPage; label: string; href: string }[] = [
   { page: 'scene', label: 'Scene', href: '/' },
-  { page: 'entities', label: 'Entities', href: '/entities.html' },
   { page: 'catalog', label: 'Catalog', href: '/catalog.html' },
 ];
 

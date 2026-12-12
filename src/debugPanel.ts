@@ -145,6 +145,8 @@ export class DebugPanel {
       level,
       camera,
       { onEdited: () => this.hooks.onSceneEdited(), isEditing: () => this.hooks.isEditing() },
+      batcher,
+      signal,
     );
     // Left dock (instances) and bottom dock (entity thumbnails to add), each collapsible like this panel
     new SceneOutliner(
@@ -165,6 +167,15 @@ export class DebugPanel {
     );
     installDockResizers(signal);
     this.loadPipelineIntoEditor(this.elPipelineSelect.value);
+    // A new selection (e.g. a base entity clicked in the browser) brings the Entities tab forward
+    let lastSel: unknown = null;
+    this.entities.onChange(() => {
+      const sel = this.entities.selection;
+      const key = sel ? (sel.kind === 'prop' ? sel.prop : sel.def) : null;
+      if (key === lastSel) return;
+      lastSel = key;
+      if (key && this.activeTab !== 'entities' && this.isOpen) this.switchTab('entities');
+    });
 
     window.addEventListener('keydown', (e) => {
       if (e.code === 'F1') {

@@ -74,8 +74,8 @@ export class SceneOutliner {
   render(): void {
     const props = this.level.getProps();
     this.elCount.textContent = String(props.length);
-    const sel = this.inspector.selection;
-    const selKey = sel ? String(sel.prop.id) : '';
+    const sel = this.inspector.selectedProp;
+    const selKey = sel ? String(sel.id) : '';
     const rows: string[] = [];
     for (const p of props) {
       const name = p.stamp.name;

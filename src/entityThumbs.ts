@@ -5,6 +5,11 @@ import { ENTITY_TILE, type EntityDef } from './entities';
 /** One <img> per spritesheet URL (village tileset, animal sheets, ...), shared by every thumbnail. */
 const images = new Map<string, HTMLImageElement>();
 
+/** Shared <img> for a spritesheet URL (may still be loading: check `complete` / listen for `load`). */
+export function sheetImage(url: string): HTMLImageElement {
+  return imageFor(url);
+}
+
 function imageFor(url: string): HTMLImageElement {
   let img = images.get(url);
   if (!img) {

@@ -111,5 +111,5 @@ flowchart LR
   - Ready for Base Builder placement (`canPlace()`, `stampProp()`, `clearProp()`, `getOccupantAt()`) and future Web Worker A* pathfinding (via shared `flags`).
 - **`src/entities.ts` & `public/data/entities.json`:**
   - Single source of truth for all 25 map entities (albedo/normal URLs, tile coords, shadow shape/depth/mask, and `8×8px` binary `collisionCells` mask).
-  - Loaded asynchronously by both `VillageLevel.load()` and `Entity Editor` (`entities.html`).
-  - Edited in `entities.html` with interactive `8×8px` sub-tile painting, alpha-based `Auto` footprint generation, live WebGPU lighting-preset preview, and explicit **`Save` (`Ctrl+S`)** writing to `public/data/entities.json` via Vite's dev middleware (`POST /__api/entities`).
+  - Loaded asynchronously by `VillageLevel.load()`.
+  - Edited in the Scene editor's Inspector (click an entity in the Entity browser: `src/baseEntityInspector.ts`), with a live lit WebGPU preview (`src/entityPreviewViewport.ts`) where the `8×8px` sub-tiles are painted and lights placed, alpha-based `Auto` footprint generation, and the Scene editor's explicit **`Save` (`Ctrl+S`)** writing `public/data/entities.json` via Vite's dev middleware (`POST /__api/entities`).

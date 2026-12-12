@@ -1,6 +1,6 @@
-// Shared Entity Registry used by BOTH the live game (VillageLevel) and the Entity Editor (entities.html).
+// Shared Entity Registry used by the game (VillageLevel) and the Scene editor's base entity Inspector.
 // Stores spritesheet (albedo + normal), tile coordinates, shadow footprint, and sub-tile (8x8px) collision mask.
-// Edits made in entities.html persist to localStorage and load automatically in the game.
+// Base entities live in public/data/entities.json, written by the Scene editor's Save (dev API).
 
 import type { VolumeShape } from './spriteBatcher';
 import {
@@ -22,7 +22,7 @@ export type FacingDir = 'down' | 'left' | 'right' | 'up';
 /**
  * Optional animated-sprite description for entities whose albedo is a character-style spritesheet
  * (e.g. animals). When present, the game renders frames of `frameW x frameH` instead of the static
- * col/row/w/h tile rect (which is still used as the static preview in the Entity Editor).
+ * col/row/w/h tile rect (which is still the still frame masks and lights are authored on).
  */
 export interface EntitySpriteAnim {
   frameW: number;
@@ -81,7 +81,7 @@ export interface EntityDef {
    * mask may replace this later.
    */
   unlit?: boolean;
-  /** Point lights attached to the entity (torches, lamps, fires...), edited in the Entity Editor's Lights section. */
+  /** Point lights attached to the entity (torches, lamps, fires...), edited in the Scene Inspector's base entity Lights section. */
   lights?: EntityLight[];
   /**
    * Behaviours (Unity-style components: locomotion, attack, lift & throw...) with their parameters, see
@@ -92,7 +92,7 @@ export interface EntityDef {
 
 /**
  * A point light attached to an entity. `x` / `y` place the light source (the glowing spot) in sprite px from the
- * top-left of the entity's `w x h` tile rect, exactly as shown in the Entity Editor; animated entities map it onto
+ * top-left of the entity's `w x h` tile rect, as placed in the Inspector's entity preview; animated entities map it onto
  * their drawn frame. `height` lifts the source above the ground: the light sits on the ground `height * LIGHT_Z_TO_Y`
  * px below the source, like the fireflies.
  */
@@ -225,6 +225,123 @@ export const FACING_DIRS: readonly FacingDir[] = ['down', 'left', 'right', 'up']
 export function getDirShadow(def: EntityDef, dir: FacingDir = 'down'): DirShadow {
   const own = dir === 'down' ? undefined : def.shadowByDir?.[dir];
   return own ?? { cells: def.shadowCells, depth: def.shadowDepth };
+}
+
+/** Direction whose shadow footprint is edited: `dir` for directional spritesheets, always `down` otherwise. */
+export function shadowEditDir(def: EntityDef, dir: FacingDir): FacingDir {
+  return def.sprite ? dir : 'down';
+}
+
+/** True when `dir` has its own shadow footprint (`down` always does: it is the base one). */
+export function hasOwnDirShadow(def: EntityDef, dir: FacingDir): boolean {
+  return shadowEditDir(def, dir) === 'down' || !!def.shadowByDir?.[dir];
+}
+
+/** Writable shadow mask for `dir`; creates the direction's override from the `down` mask on first edit. */
+export function ownDirShadowCells(def: EntityDef, dir: FacingDir): number[] {
+  const d = shadowEditDir(def, dir);
+  if (d === 'down') return def.shadowCells;
+  def.shadowByDir ??= {};
+  let own = def.shadowByDir[d];
+  if (!own) {
+    own = { cells: [...def.shadowCells], depth: def.shadowDepth };
+    def.shadowByDir[d] = own;
+  }
+  return own.cells;
+}
+
+/** Sets the whole shadow footprint (mask + depth) of `dir`. */
+export function setDirShadow(def: EntityDef, dir: FacingDir, cells: number[], depth: number): void {
+  const d = shadowEditDir(def, dir);
+  if (d === 'down') {
+    def.shadowCells = cells;
+    def.shadowDepth = depth;
+    return;
+  }
+  def.shadowByDir ??= {};
+  def.shadowByDir[d] = { cells, depth };
+}
+
+/** Sets the shadow depth of `dir` (creating its override from `down` first if needed). */
+export function setDirShadowDepth(def: EntityDef, dir: FacingDir, depth: number): void {
+  const d = shadowEditDir(def, dir);
+  if (d === 'down') {
+    def.shadowDepth = depth;
+    return;
+  }
+  ownDirShadowCells(def, d);
+  def.shadowByDir![d]!.depth = depth;
+}
+
+/** Drops `dir`'s own footprint so it inherits the `down` one again. */
+export function resetDirShadowToDown(def: EntityDef, dir: FacingDir): void {
+  if (dir === 'down' || !def.shadowByDir) return;
+  delete def.shadowByDir[dir];
+  if (Object.keys(def.shadowByDir).length === 0) delete def.shadowByDir;
+}
+
+/**
+ * Source rect (spritesheet px) of the entity's still frame: the idle frame facing `dir` for directional
+ * spritesheets, the `col / row / w / h` tile rect otherwise. Masks and light positions are authored on this frame
+ * fitted to `w x h` tiles.
+ */
+export function staticFrameRect(def: EntityDef, dir: FacingDir = 'down'): { x: number; y: number; w: number; h: number } {
+  const s = def.sprite;
+  if (s) return { x: s.idle.cols[dir] * s.frameW, y: s.idle.row * s.frameH, w: s.frameW, h: s.frameH };
+  return { x: def.col * ENTITY_TILE, y: def.row * ENTITY_TILE, w: def.w * ENTITY_TILE, h: def.h * ENTITY_TILE };
+}
+
+/** Animation clips an entity's spritesheet offers (preview in the Scene Inspector). */
+export type EntityAnimId = 'static' | 'idle' | 'loop' | 'walk' | 'jump';
+
+export interface EntityAnimClip {
+  id: EntityAnimId;
+  label: string;
+  frames: number;
+  fps: number;
+}
+
+/** Clips available for `def`; the first one is what the entity shows when standing still. */
+export function entityAnimClips(def: EntityDef): EntityAnimClip[] {
+  const s = def.sprite;
+  if (!s) return [{ id: 'static', label: 'Static', frames: 1, fps: 0 }];
+  const out: EntityAnimClip[] = [];
+  if (s.loop && s.loop.frames > 1 && s.loop.fps > 0) out.push({ id: 'loop', label: 'Idle loop', frames: s.loop.frames, fps: s.loop.fps });
+  out.push({ id: 'idle', label: 'Idle', frames: 1, fps: 0 });
+  if (s.walk) out.push({ id: 'walk', label: 'Walk', frames: s.walk.frames, fps: s.walk.fps });
+  if (s.jumpRow !== undefined) out.push({ id: 'jump', label: 'Jump', frames: 1, fps: 0 });
+  return out;
+}
+
+/** Source rect (px) of frame `i` of clip `anim` facing `dir`, laid out like the game draws it (src/level.ts). */
+export function entityAnimFrameRect(
+  def: EntityDef,
+  anim: EntityAnimId,
+  dir: FacingDir,
+  i: number,
+): { x: number; y: number; w: number; h: number; mirror: boolean } {
+  const s = def.sprite;
+  if (!s || anim === 'static') return { ...staticFrameRect(def, dir), mirror: false };
+  let col = s.idle.cols[dir];
+  let row = s.idle.row;
+  if (anim === 'walk' && s.walk) {
+    const f = i % Math.max(1, s.walk.frames);
+    if (s.walk.cols) {
+      col = s.walk.cols[dir];
+      row = f;
+    } else {
+      row = s.walk.rows?.[dir] ?? row;
+      col = f;
+    }
+  } else if (anim === 'jump' && s.jumpRow !== undefined) {
+    row = s.jumpRow;
+    col = s.walk?.cols?.[dir] ?? col;
+  } else if (anim === 'loop' && s.loop) {
+    const f = i % Math.max(1, s.loop.frames);
+    if (s.loop.axis === 'col') row += f;
+    else col += f;
+  }
+  return { x: col * s.frameW, y: row * s.frameH, w: s.frameW, h: s.frameH, mirror: s.mirrorRight === true && dir === 'right' };
 }
 
 const ENTITIES_JSON_URL = '/data/entities.json';

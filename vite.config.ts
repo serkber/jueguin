@@ -9,7 +9,7 @@ const crossOriginIsolation = {
   'Cross-Origin-Embedder-Policy': 'require-corp',
 };
 
-/** Dev-only middleware allowing Entity Editor to explicitly save to public/data/entities.json. */
+/** Dev-only middleware letting the Scene editor's Save write public/data/entities.json (base entities). */
 function entitiesSavePlugin(): Plugin {
   return {
     name: 'jueguin-entities-save',
@@ -267,7 +267,7 @@ export default defineConfig(({ mode }) => {
     build: {
       rollupOptions: {
         input: isDebug
-          ? { main: 'index.html', catalog: 'catalog.html', entities: 'entities.html', text: 'text.html' }
+          ? { main: 'index.html', catalog: 'catalog.html', text: 'text.html' }
           : { main: 'index.html' },
       },
     },

@@ -739,6 +739,15 @@ export class SpriteBatcher {
     return ord;
   }
 
+  /** Device and target format this batcher renders with (to create sibling batchers, e.g. the entity preview). */
+  get gpuDevice(): GPUDevice {
+    return this.device;
+  }
+
+  get format(): GPUTextureFormat {
+    return this.targetFormat;
+  }
+
   begin(): void {
     this.commandCount = 0;
     this.extraLights.length = 0;

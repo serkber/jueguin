@@ -1,23 +1,57 @@
 // __DEBUG__-only Scene editor session: which scene is open, Unity-style Play / Pause / Reset / Stop, and explicit
-// Save (Ctrl+S) / Discard of the scene file (public/data/scenes/<id>.json).
+// Save (Ctrl+S) / Discard of the scene file (public/data/scenes/<id>.json) and of the base entities edited in the
+// Inspector (public/data/entities.json).
 //
 //   Edit (stopped): the world is frozen; select / move / add entities (the player is one of them), tune the lighting.
 //   Play:  snapshots the scene, then runs it with the camera following the player (if the scene has one).
 //   Pause: freezes the simulation while playing (rendering, camera and inspector keep working).
 //   Reset: restarts the play session from the snapshot.
-//   Stop:  restores the snapshot, so whatever happened (or was edited) while playing is reverted.
+//   Stop:  restores the snapshot, so whatever happened (or was edited) in the scene while playing is reverted.
+//          Base entity edits made while playing are kept (they are assets, not game state).
 //
-// Shortcuts: Ctrl+P play / stop, Ctrl+Shift+P pause, Ctrl+S save.
+// Undo / redo (edit mode only) keeps whole snapshots of the scene and the base entities (src/undoHistory.ts). Every
+// edit already reports itself through markDirty(); the session turns a burst of those into one step once the edit
+// is finished: when the mouse button is released (viewport drags, sliders, painting) or after a short quiet time
+// (typing, colour pickers, buttons).
+//
+// Shortcuts: Ctrl+P play / stop, Ctrl+Shift+P pause, Ctrl+S save, Ctrl+Z undo, Ctrl+Y / Ctrl+Shift+Z redo.
 
 import type { Camera2D } from './camera';
 import type { DebugPanel } from './debugPanel';
+import { cloneEntity, loadEntitiesAsync, saveEntitiesToDisk, type EntityDef } from './entities';
 import type { VillageLevel } from './level';
 import { normalizeLightingSettings, storableLightingSettings } from './lightingPresets';
 import { cloneSceneData, loadSceneData, saveSceneData, type SceneData, type SceneIndexEntry } from './scene';
 import type { SpriteBatcher } from './spriteBatcher';
 import type { TopbarSlots } from './topbar';
+import { UndoHistory } from './undoHistory';
 
 export type SceneMode = 'edit' | 'play' | 'pause';
+
+/** One undo step: the scene and the base entities, their comparison keys, and the selected instance (index). */
+interface HistoryEntry {
+  data: SceneData;
+  entities: EntityDef[];
+  sceneKey: string;
+  entitiesKey: string;
+  sel: number;
+}
+
+function sameState(a: HistoryEntry, b: HistoryEntry): boolean {
+  return a.sceneKey === b.sceneKey && a.entitiesKey === b.entitiesKey;
+}
+
+/** Quiet time after the last edit before it becomes an undo step (when no mouse button is held). */
+const COMMIT_DELAY_MS = 400;
+
+const NON_TEXT_INPUTS = new Set(['range', 'checkbox', 'radio', 'color', 'button', 'submit', 'reset', 'file']);
+
+/** Focus is in something with its own text undo (text / number input, textarea, contenteditable). */
+function isTextEditing(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable || target.tagName === 'TEXTAREA') return true;
+  return target instanceof HTMLInputElement && !NON_TEXT_INPUTS.has(target.type);
+}
 
 const TOOLBAR_CSS = `
 #app-topbar .play-group { display: flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid rgba(255,255,255,0.08); border-radius: 4px; background: #141417; }
@@ -58,8 +92,19 @@ export class SceneSession {
 
   private sceneId = '';
   private snapshot: SceneData | null = null;
-  private dirtyBeforePlay = false;
   private editCamera = { x: 0, y: 0, follow: false };
+
+  private history: UndoHistory<HistoryEntry> | null = null;
+  /** Comparison keys of the scene file and entities.json as they are on disk (dirty = the current state differs). */
+  private savedSceneKey = '';
+  private savedEntitiesKey = '';
+  private commitTimer = 0;
+  /** An edit happened since the last undo step. */
+  private commitPending = false;
+  private pointerHeld = false;
+  /** Index of the selected instance, as of the last selection change (the selection an edit started from). */
+  private liveSel = -1;
+  private selectionWatched = false;
 
   private elPlay!: HTMLButtonElement;
   private elPause!: HTMLButtonElement;
@@ -70,6 +115,8 @@ export class SceneSession {
   private elStatus!: HTMLElement;
   private elSave!: HTMLButtonElement;
   private elDiscard!: HTMLButtonElement;
+  private elUndo!: HTMLButtonElement;
+  private elRedo!: HTMLButtonElement;
 
   constructor(
     private readonly level: VillageLevel,
@@ -85,6 +132,17 @@ export class SceneSession {
     window.addEventListener('beforeunload', (e) => {
       if (this.dirty) e.preventDefault();
     }, { signal });
+    // Edits made while a mouse button is held (drags, sliders) become one undo step on release
+    window.addEventListener('pointerdown', () => { this.pointerHeld = true; }, { capture: true, signal });
+    const release = () => {
+      this.pointerHeld = false;
+      // Let the release's own 'change' events land first
+      if (this.commitPending) this.scheduleCommit(0);
+    };
+    window.addEventListener('pointerup', release, { capture: true, signal });
+    window.addEventListener('pointercancel', release, { capture: true, signal });
+    window.addEventListener('blur', release, { signal });
+    signal.addEventListener('abort', () => window.clearTimeout(this.commitTimer));
   }
 
   get isEditing(): boolean {
@@ -99,11 +157,20 @@ export class SceneSession {
   /** Loads a scene file from disk and opens it in edit mode. */
   async open(id: string): Promise<void> {
     const data = await loadSceneData(id);
+    // Unsaved base entity edits are dropped too (scene switch / Discard confirmed losing them)
+    const entities = this.savedEntitiesKey && this.entitiesKey() !== this.savedEntitiesKey ? await loadEntitiesAsync() : null;
     if (this.mode !== 'edit') this.hooks.onPlayStopped();
     this.sceneId = id;
     this.mode = 'edit';
     this.snapshot = null;
+    if (entities) this.level.replaceEntityDefs(entities);
     this.apply(data);
+    this.watchSelection();
+    this.cancelCommit();
+    const entry = this.captureEntry();
+    this.history = new UndoHistory(entry);
+    this.savedSceneKey = entry.sceneKey;
+    this.savedEntitiesKey = entry.entitiesKey;
     this.camera.followPlayer = false;
     const pl = this.level.player;
     this.camera.snapImmediate(pl ? pl.x : this.level.worldWidth * 0.5, pl ? pl.y - 6 : this.level.worldHeight * 0.5);
@@ -116,10 +183,36 @@ export class SceneSession {
     this.syncToolbar();
   }
 
-  /** Something saved in the scene file was edited (ignored while playing: Stop reverts it). */
+  /**
+   * Something saved in the scene file or entities.json was edited. Ignored while playing: Stop reverts scene edits
+   * and turns kept base entity edits into an undo step.
+   */
   markDirty(): void {
-    if (this.mode !== 'edit' || this.dirty) return;
-    this.setDirty(true);
+    if (this.mode !== 'edit') return;
+    if (!this.dirty) this.setDirty(true);
+    if (!this.commitPending) {
+      // First edit of a new step: the state being left had the selection the edit started from
+      this.commitPending = true;
+      if (this.history) this.history.present.sel = this.liveSel;
+      this.syncToolbar();
+    }
+    this.scheduleCommit(COMMIT_DELAY_MS);
+  }
+
+  /** Steps back to the previous undo step (edit mode only). */
+  undo(): void {
+    if (this.mode !== 'edit' || !this.history) return;
+    this.flushCommit();
+    const entry = this.history.undo();
+    if (entry) this.applyHistoryEntry(entry, 'Undo');
+  }
+
+  /** Re-applies the step undone last (edit mode only). */
+  redo(): void {
+    if (this.mode !== 'edit' || !this.history) return;
+    this.flushCommit();
+    const entry = this.history.redo();
+    if (entry) this.applyHistoryEntry(entry, 'Redo');
   }
 
   /** Current scene as a scene file (world from the level, lighting from the batcher). */
@@ -140,8 +233,8 @@ export class SceneSession {
       return;
     }
     if (this.mode === 'play') return;
+    this.flushCommit();
     this.snapshot = cloneSceneData(this.serialize());
-    this.dirtyBeforePlay = this.dirty;
     this.editCamera = { x: this.camera.x, y: this.camera.y, follow: this.camera.followPlayer };
     this.startPlaying();
   }
@@ -167,21 +260,44 @@ export class SceneSession {
     this.camera.x = this.editCamera.x;
     this.camera.y = this.editCamera.y;
     this.panel?.setFollowPlayer(this.editCamera.follow);
-    this.setDirty(this.dirtyBeforePlay);
+    // Base entity edits made while playing are kept: they become one undo step
+    if (this.history) {
+      const entry = this.captureEntry();
+      if (!sameState(entry, this.history.present)) this.history.push(entry);
+      this.setDirty(this.isDirty(entry));
+    }
     this.syncToolbar();
   }
 
   async save(): Promise<void> {
     if (this.mode !== 'edit') return;
+    this.flushCommit();
     this.elStatus.textContent = 'Saving...';
-    const res = await saveSceneData(this.serialize());
-    if (res.ok) this.setDirty(false, `Saved ${this.sceneId}.json`);
-    else this.elStatus.textContent = `Save failed: ${res.error ?? 'unknown'}`;
+    const entry = this.captureEntry();
+    const saved: string[] = [];
+    if (entry.entitiesKey !== this.savedEntitiesKey) {
+      const res = await saveEntitiesToDisk(this.level.getEntityDefs());
+      if (!res.ok) {
+        this.elStatus.textContent = `Save failed (entities.json): ${res.error ?? 'unknown'}`;
+        return;
+      }
+      this.savedEntitiesKey = entry.entitiesKey;
+      saved.push('entities.json');
+    }
+    const res = await saveSceneData(entry.data);
+    if (!res.ok) {
+      this.elStatus.textContent = `Save failed (${this.sceneId}.json): ${res.error ?? 'unknown'}`;
+      this.setDirty(true, this.elStatus.textContent);
+      return;
+    }
+    this.savedSceneKey = entry.sceneKey;
+    saved.unshift(`${this.sceneId}.json`);
+    this.setDirty(false, `Saved ${saved.join(' + ')}`);
   }
 
   async discard(): Promise<void> {
     if (this.mode !== 'edit' || !this.dirty) return;
-    if (!window.confirm('Discard unsaved scene changes and reload the scene file?')) return;
+    if (!window.confirm('Discard unsaved changes (scene and base entities) and reload them from disk?')) return;
     await this.open(this.sceneId);
   }
 
@@ -204,6 +320,99 @@ export class SceneSession {
     this.panel?.entities.onSceneReloaded();
   }
 
+  // --- Undo / redo ---
+
+  /** Index (in the level's instance list) of the selected instance, or -1. */
+  private selectedIndex(): number {
+    const prop = this.panel?.entities.selectedProp;
+    return prop ? this.level.getProps().indexOf(prop) : -1;
+  }
+
+  /** Tracks the selection so a step can remember what was selected when its edit started. */
+  private watchSelection(): void {
+    if (this.selectionWatched || !this.panel) return;
+    this.selectionWatched = true;
+    this.panel.entities.onChange(() => { this.liveSel = this.selectedIndex(); });
+  }
+
+  /**
+   * Comparison key of a scene state. The point light follows the mouse in point-light mode, so its position isn't
+   * an edit: it is left out (and kept as it is when a step is applied).
+   */
+  private sceneKey(data: SceneData): string {
+    const settings = data.lighting?.settings ? { ...data.lighting.settings, pointLightX: 0, pointLightY: 0 } : undefined;
+    return JSON.stringify({ ...data, lighting: { ...data.lighting, settings } });
+  }
+
+  /** Comparison key of the base entities, as entities.json would get them. */
+  private entitiesKey(defs: readonly EntityDef[] = this.level.getEntityDefs()): string {
+    return JSON.stringify(defs);
+  }
+
+  private captureEntry(): HistoryEntry {
+    const data = cloneSceneData(this.serialize());
+    const entities = this.level.getEntityDefs().map(cloneEntity);
+    return {
+      data,
+      entities,
+      sceneKey: this.sceneKey(data),
+      entitiesKey: this.entitiesKey(entities),
+      sel: this.selectedIndex(),
+    };
+  }
+
+  private isDirty(entry: HistoryEntry): boolean {
+    return entry.sceneKey !== this.savedSceneKey || entry.entitiesKey !== this.savedEntitiesKey;
+  }
+
+  private scheduleCommit(delayMs: number): void {
+    window.clearTimeout(this.commitTimer);
+    this.commitTimer = window.setTimeout(() => {
+      // Still dragging / sliding: the release schedules the commit
+      if (this.pointerHeld) return;
+      this.commitEdit();
+    }, delayMs);
+  }
+
+  private cancelCommit(): void {
+    window.clearTimeout(this.commitTimer);
+    this.commitPending = false;
+  }
+
+  /** Turns a pending edit into an undo step right away (before undo / play / save). */
+  private flushCommit(): void {
+    if (this.commitPending) this.commitEdit();
+  }
+
+  private commitEdit(): void {
+    window.clearTimeout(this.commitTimer);
+    if (!this.commitPending) return;
+    this.commitPending = false;
+    if (this.mode !== 'edit' || !this.history) return;
+    const entry = this.captureEntry();
+    // Edited and set back by hand (or a no-op edit): no new step
+    if (!sameState(entry, this.history.present)) this.history.push(entry);
+    this.setDirty(this.isDirty(entry));
+  }
+
+  private applyHistoryEntry(entry: HistoryEntry, verb: string): void {
+    const lt = this.batcher.lighting;
+    const point = { x: lt.pointLightX, y: lt.pointLightY };
+    // Bases first: the scene's instances resolve their base entity by id
+    this.level.replaceEntityDefs(entry.entities.map(cloneEntity));
+    this.apply(cloneSceneData(entry.data));
+    lt.pointLightX = point.x;
+    lt.pointLightY = point.y;
+    // A base entity being edited stays in the Inspector (it was updated in place)
+    const inspector = this.panel?.entities;
+    if (inspector && !inspector.selectedBase) {
+      const prop = entry.sel >= 0 ? this.level.getProps()[entry.sel] : undefined;
+      inspector.select(prop ? { kind: 'prop', prop } : null);
+    }
+    const dirty = this.isDirty(entry);
+    this.setDirty(dirty, `${verb} · ${dirty ? 'Unsaved *' : 'Saved'}`);
+  }
+
   private setDirty(dirty: boolean, msg?: string): void {
     this.dirty = dirty;
     this.elSave.classList.toggle('dirty', dirty);
@@ -220,10 +429,16 @@ export class SceneSession {
     this.elPause.disabled = m === 'edit';
     this.elReset.disabled = m === 'edit';
     this.elStop.disabled = m === 'edit';
-    this.elMode.textContent = m === 'edit' ? 'Editing' : m === 'play' ? 'Playing · edits revert' : 'Paused · edits revert';
+    this.elMode.textContent = m === 'edit' ? 'Editing' : m === 'play' ? 'Playing · scene edits revert' : 'Paused · scene edits revert';
     this.elSave.disabled = m !== 'edit';
     this.elDiscard.disabled = m !== 'edit' || !this.dirty;
     this.elScene.disabled = m !== 'edit';
+    const h = this.history;
+    // A pending edit is undoable too (undo() commits it first)
+    this.elUndo.disabled = m !== 'edit' || !h || (!h.canUndo && !this.commitPending);
+    this.elRedo.disabled = m !== 'edit' || !h || !h.canRedo || this.commitPending;
+    this.elUndo.title = `Undo (Ctrl+Z)${h ? ` · ${h.undoCount + (this.commitPending ? 1 : 0)} steps` : ''}`;
+    this.elRedo.title = `Redo (Ctrl+Y / Ctrl+Shift+Z)${h ? ` · ${h.redoCount} steps` : ''}`;
   }
 
   private buildToolbar(slots: TopbarSlots): void {
@@ -245,9 +460,11 @@ export class SceneSession {
       <select id="sc-scene" title="Open scene">
         ${this.scenes.map((s) => `<option value="${s.id}">${s.name}</option>`).join('')}
       </select>
+      <button id="sc-undo" class="tb-btn" title="Undo (Ctrl+Z)" disabled>&#8630;</button>
+      <button id="sc-redo" class="tb-btn" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" disabled>&#8631;</button>
       <span id="sc-status" class="save-pill">Saved</span>
-      <button id="sc-save" class="tb-btn" title="Save to public/data/scenes/<scene>.json (Ctrl+S)">Save</button>
-      <button id="sc-discard" class="tb-btn" title="Discard unsaved changes and reload the scene file" disabled>Discard</button>`;
+      <button id="sc-save" class="tb-btn" title="Save the scene (public/data/scenes/<scene>.json) and edited base entities (public/data/entities.json) (Ctrl+S)">Save</button>
+      <button id="sc-discard" class="tb-btn" title="Discard unsaved changes and reload the scene and base entities from disk" disabled>Discard</button>`;
 
     const q = <T extends HTMLElement>(id: string) => slots.root.querySelector<T>(`#${id}`)!;
     this.elPlay = q('sc-play');
@@ -259,6 +476,8 @@ export class SceneSession {
     this.elStatus = q('sc-status');
     this.elSave = q('sc-save');
     this.elDiscard = q('sc-discard');
+    this.elUndo = q('sc-undo');
+    this.elRedo = q('sc-redo');
 
     // Unity-style: Play toggles between playing and stopped
     this.elPlay.addEventListener('click', () => (this.mode === 'edit' ? this.play() : this.stop()));
@@ -267,9 +486,11 @@ export class SceneSession {
     this.elStop.addEventListener('click', () => this.stop());
     this.elSave.addEventListener('click', () => { void this.save(); });
     this.elDiscard.addEventListener('click', () => { void this.discard(); });
+    this.elUndo.addEventListener('click', () => this.undo());
+    this.elRedo.addEventListener('click', () => this.redo());
     this.elScene.addEventListener('change', () => {
       const next = this.elScene.value;
-      if (this.dirty && !window.confirm('The current scene has unsaved changes. Switch anyway and lose them?')) {
+      if (this.dirty && !window.confirm('There are unsaved changes (scene or base entities). Switch anyway and lose them?')) {
         this.elScene.value = this.sceneId;
         return;
       }
@@ -280,7 +501,7 @@ export class SceneSession {
       });
     });
     // Buttons shouldn't keep keyboard focus (Space would press them again while playing)
-    for (const b of [this.elPlay, this.elPause, this.elReset, this.elStop, this.elSave, this.elDiscard]) {
+    for (const b of [this.elPlay, this.elPause, this.elReset, this.elStop, this.elSave, this.elDiscard, this.elUndo, this.elRedo]) {
       b.addEventListener('mousedown', (e) => e.preventDefault());
     }
   }
@@ -296,6 +517,12 @@ export class SceneSession {
         if (e.shiftKey) this.togglePause();
         else if (this.mode === 'edit') this.play();
         else this.stop();
+      } else if (e.code === 'KeyZ' || e.code === 'KeyY') {
+        // Text fields and the WGSL editor keep their own text undo
+        if (isTextEditing(e.target)) return;
+        e.preventDefault();
+        if (e.code === 'KeyY' || e.shiftKey) this.redo();
+        else this.undo();
       }
     }, { signal });
   }

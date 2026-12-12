@@ -1,0 +1,626 @@
+// __DEBUG__-only Scene Inspector view of a BASE entity (picked by clicking it in the Entity browser, or with
+// "Edit base" on an instance). Sections:
+//   Entity     name, category, how many instances use it
+//   Sprite     live preview (src/entityPreviewViewport.ts: WebGPU, scene lighting, flat grey ground, mouse pan /
+//              zoom, resizable, sticks to the top while scrolling): pick an animation and a facing direction, step
+//              frame by frame or play it
+//   Textures   albedo / normal map paths
+//   Rendering  unlit, cast shadow, sprite AO, shadow shape / depth and the shadow footprint
+//   Collision  the 8x8px collision footprint
+//   Lights     point lights attached to the entity
+//   Behaviours Unity-style components (src/behaviours.ts)
+// Footprints and light positions are edited directly in the preview ("Edit grid" / "Place"). Edits change the shared definition in place, so every instance without its own copy
+// follows them live; the Scene editor's Save writes entities.json. Edits made while playing are kept on Stop.
+
+import { behavioursHtml, wireBehaviours } from './behaviourInspector';
+import { addBehaviour, removeBehaviour } from './behaviours';
+import {
+  autoGenerateMaskFromImage,
+  cloneLight,
+  ENTITY_SUBDIV,
+  ENTITY_TILE,
+  entityAnimClips,
+  FACING_DIRS,
+  getDirShadow,
+  hasOwnDirShadow,
+  makeDefaultLight,
+  ownDirShadowCells,
+  resetDirShadowToDown,
+  setDirShadow,
+  setDirShadowDepth,
+  shadowEditDir,
+  staticFrameRect,
+  type EntityAnimId,
+  type EntityCategory,
+  type EntityDef,
+  type EntityLight,
+  type FacingDir,
+} from './entities';
+import { EntityPreviewViewport, type PreviewEditMode } from './entityPreviewViewport';
+import { sheetImage } from './entityThumbs';
+import type { VillageLevel } from './level';
+import type { SpriteBatcher, VolumeShape } from './spriteBatcher';
+
+const STYLE_ID = 'base-entity-inspector-style';
+const CSS = `
+.be-preview {
+  position: sticky; top: 0; z-index: 2; background: #161618;
+  padding: 8px 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px;
+}
+.be-anim { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.be-anim select { flex: 1; min-width: 90px; }
+.be-frame { min-width: 44px; text-align: center; color: var(--muted); }
+.be-sub { font-size: 10.5px; color: var(--muted); }
+.be-light { display: flex; flex-direction: column; gap: 5px; border-top: 1px solid var(--line); padding-top: 6px; }
+.be-light.on { border-left: 2px solid #ffb347; padding-left: 6px; }
+.dbg-btn.editing { background: #3a3220; border-color: rgba(255, 190, 90, 0.6); color: #ffe2b0; }
+`;
+
+function ensureStyles(): void {
+  if (document.getElementById(STYLE_ID)) return;
+  const el = document.createElement('style');
+  el.id = STYLE_ID;
+  el.textContent = CSS;
+  document.head.appendChild(el);
+}
+
+function esc(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function rgbToHex(c: [number, number, number]): string {
+  return '#' + c.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.replace('#', ''), 16) || 0;
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
+
+function countMask(mask: number[]): number {
+  let n = 0;
+  for (const v of mask) if (v) n++;
+  return n;
+}
+
+const CATEGORIES: { id: EntityCategory; label: string }[] = [
+  { id: 'building', label: 'Building' },
+  { id: 'prop', label: 'Prop / Statue' },
+  { id: 'nature', label: 'Nature' },
+  { id: 'animal', label: 'Animal' },
+  { id: 'character', label: 'Character' },
+  { id: 'decal', label: 'Ground decal' },
+];
+
+const DIR_LABEL: Record<FacingDir, string> = { down: 'Down', left: 'Left', right: 'Right', up: 'Up' };
+
+export interface BaseInspectorHooks {
+  /** Something saved in entities.json changed (dirty + undo step). */
+  onEdited: () => void;
+  /** Names / categories / the instance list may have changed (Outliner, Entity browser). */
+  changed: () => void;
+}
+
+export class BaseEntityInspector {
+  private def: EntityDef | null = null;
+  private el: HTMLElement | null = null;
+  private dir: FacingDir = 'down';
+  private anim: EntityAnimId = 'static';
+  private frame = 0;
+  private playing = false;
+  private playStart = 0;
+  private rafId = 0;
+  private selectedLight = -1;
+  /** What "Edit grid" / "Place" is editing in the preview. */
+  private editMode: PreviewEditMode | null = null;
+  private readonly view: EntityPreviewViewport;
+
+  constructor(
+    private readonly level: VillageLevel,
+    sceneBatcher: SpriteBatcher,
+    private readonly hooks: BaseInspectorHooks,
+    signal?: AbortSignal,
+  ) {
+    ensureStyles();
+    this.view = new EntityPreviewViewport(sceneBatcher, level, () => this.previewState(), {
+      onEdit: (mode, structural) => this.onPreviewEdit(mode, structural),
+      onDone: () => this.setEditMode(null),
+    }, signal);
+    signal?.addEventListener('abort', () => cancelAnimationFrame(this.rafId));
+  }
+
+  get shown(): EntityDef | null {
+    return this.def;
+  }
+
+  /** Renders `def` into `el` (keeps the view state when it is the same entity). */
+  show(el: HTMLElement, def: EntityDef): void {
+    if (def !== this.def) {
+      this.def = def;
+      this.dir = 'down';
+      this.anim = entityAnimClips(def)[0].id;
+      this.frame = 0;
+      this.playing = entityAnimClips(def)[0].frames > 1;
+      this.playStart = performance.now();
+      this.selectedLight = -1;
+      this.editMode = null;
+    }
+    this.el = el;
+    this.render();
+  }
+
+  /** The Inspector shows something else now. */
+  hide(): void {
+    this.def = null;
+    this.el = null;
+    this.playing = false;
+    this.editMode = null;
+    cancelAnimationFrame(this.rafId);
+    this.view.stop();
+  }
+
+  private previewState() {
+    const def = this.def;
+    if (!def) return null;
+    return { def, anim: this.anim, dir: this.dir, frame: this.frame, mode: this.editMode, lightIndex: this.selectedLight };
+  }
+
+  render(): void {
+    const def = this.def;
+    const el = this.el;
+    if (!def || !el) return;
+    const clips = entityAnimClips(def);
+    if (!clips.some((c) => c.id === this.anim)) this.anim = clips[0].id;
+    const clip = clips.find((c) => c.id === this.anim)!;
+    const lights = def.lights ?? [];
+    const props = this.level.getProps().filter((p) => p.baseId === def.id);
+    const own = props.filter((p) => p.local).length;
+    const totalCells = def.w * ENTITY_SUBDIV * def.h * ENTITY_SUBDIV;
+    const shDir = shadowEditDir(def, this.dir);
+    const shadow = getDirShadow(def, shDir);
+    const mode = this.editMode;
+    const editBtn = (m: PreviewEditMode, id: string) =>
+      `<button id="${id}" class="dbg-btn mini${mode === m ? ' editing' : ''}" title="Paint it in the preview">${mode === m ? 'Done' : 'Edit grid'}</button>`;
+    const dirButtons = def.sprite
+      ? `<div class="btn-row">${FACING_DIRS.map((d) => `<button class="dbg-btn mini${d === this.dir ? ' active' : ''}" data-be-dir="${d}"
+          title="Facing ${d}">${DIR_LABEL[d]}${d !== 'down' && def.shadowByDir?.[d] ? '*' : ''}</button>`).join('')}</div>`
+      : '';
+
+    el.innerHTML = `
+      <div class="dbg-sec">
+        <div class="sec-title"><span>Base entity</span><span class="tag">${esc(def.id)}</span></div>
+        <div class="field-row"><span class="field-lbl">Name</span><input id="be-name" class="dbg-input" type="text" value="${esc(def.name)}" /></div>
+        <div class="field-row"><span class="field-lbl">Category</span>
+          <select id="be-cat">${CATEGORIES.map((c) => `<option value="${c.id}"${c.id === def.category ? ' selected' : ''}>${c.label}</option>`).join('')}</select>
+        </div>
+        <span class="be-sub">${props.length === 0 ? 'No instances in this scene.' : `${props.length} instance${props.length === 1 ? '' : 's'} in this scene${own ? ` (${own} with their own copy, not affected)` : ''}.`}</span>
+      </div>
+
+      <div class="be-preview">
+        <div class="sec-title"><span>Sprite</span><span class="mono">${def.sprite ? `${def.sprite.frameW}&times;${def.sprite.frameH}px` : `${def.w * ENTITY_TILE}&times;${def.h * ENTITY_TILE}px`}</span></div>
+        <div id="be-view-slot"></div>
+        <div class="be-anim">
+          <select id="be-anim" title="Animation">${clips.map((c) => `<option value="${c.id}"${c.id === this.anim ? ' selected' : ''}>${c.label}${c.frames > 1 ? ` · ${c.frames}f @ ${c.fps}fps` : ''}</option>`).join('')}</select>
+          <button id="be-prev" class="dbg-btn mini" title="Previous frame"${clip.frames > 1 ? '' : ' disabled'}>&#9664;</button>
+          <span id="be-frame" class="be-frame mono"></span>
+          <button id="be-next" class="dbg-btn mini" title="Next frame"${clip.frames > 1 ? '' : ' disabled'}>&#9654;</button>
+          <button id="be-play" class="dbg-btn mini" title="Play / pause"${clip.frames > 1 ? '' : ' disabled'}>${this.playing ? '&#10074;&#10074;' : 'Play'}</button>
+        </div>
+        ${dirButtons}
+      </div>
+
+      <div class="dbg-sec">
+        <div class="sec-title"><span>Textures</span></div>
+        <div class="field-row"><span class="field-lbl">Albedo</span><input id="be-albedo" class="dbg-input mono" type="text" value="${esc(def.albedoUrl)}" /></div>
+        <div class="field-row"><span class="field-lbl">Normal</span><input id="be-normal" class="dbg-input mono" type="text" value="${esc(def.normalUrl)}" placeholder="(none)" /></div>
+      </div>
+
+      <div class="dbg-sec">
+        <div class="sec-title"><span>Rendering</span></div>
+        <label class="chk-row" title="Draw the sprite with its own colours, ignoring ambient, lights, shadows and AO (fire, glowing FX)">
+          <input id="be-unlit" type="checkbox"${def.unlit ? ' checked' : ''} /><span>Unlit</span></label>
+        <label class="chk-row"><input id="be-cast" type="checkbox"${def.castShadow ? ' checked' : ''} /><span>Cast shadow</span></label>
+        <label class="chk-row" title="Vertical ground AO darkening the bottom of the sprite (off for characters)">
+          <input id="be-sao" type="checkbox"${def.receiveSpriteAo ? ' checked' : ''} /><span>Sprite AO</span></label>
+        <div class="field-row"><span class="field-lbl">Shadow shape</span>
+          <select id="be-shape">
+            <option value="box"${def.shadowShape === 'box' ? ' selected' : ''}>Box (structures)</option>
+            <option value="cylinder"${def.shadowShape === 'cylinder' ? ' selected' : ''}>Cylinder (organic)</option>
+          </select>
+        </div>
+        <div class="slider-row"><span class="s-lbl">Depth</span>
+          <input id="be-depth" type="range" min="0.04" max="0.78" step="0.02" value="${shadow.depth}" />
+          <span id="be-depth-val" class="mono" style="min-width:38px;text-align:right;">${shadow.depth.toFixed(2)}</span>
+        </div>
+        <div class="row-between">
+          <span class="be-sub">Shadow footprint${def.sprite ? ` · ${DIR_LABEL[shDir]}${shDir === 'down' ? ' (base)' : hasOwnDirShadow(def, shDir) ? ' (own)' : ' (same as Down)'}` : ''}</span>
+          <span id="be-sh-count" class="mono">${countMask(shadow.cells)}/${totalCells}</span>
+        </div>
+        <div class="btn-row">
+          ${editBtn('shadow', 'be-sh-edit')}
+          <button id="be-sh-auto" class="dbg-btn mini" title="Generate from the sprite's opaque pixels">Auto</button>
+          <button id="be-sh-clear" class="dbg-btn mini">Clear</button>
+          ${shDir !== 'down' && hasOwnDirShadow(def, shDir) ? '<button id="be-sh-down" class="dbg-btn mini" title="Drop this direction\'s own footprint">Use Down</button>' : ''}
+        </div>
+      </div>
+
+      <div class="dbg-sec">
+        <div class="sec-title"><span>Collision</span><span id="be-col-count" class="mono">${countMask(def.collisionCells)}/${totalCells}</span></div>
+        <span class="be-sub">Sub-tile grid ${def.w * ENTITY_SUBDIV}&times;${def.h * ENTITY_SUBDIV} cells, 8&times;8px each.</span>
+        <div class="btn-row">
+          ${editBtn('collision', 'be-col-edit')}
+          <button id="be-col-auto" class="dbg-btn mini" title="Generate from the sprite's opaque pixels">Auto</button>
+          <button id="be-col-clear" class="dbg-btn mini">Clear</button>
+        </div>
+      </div>
+
+      <div class="dbg-sec">
+        <div class="sec-title"><span>Lights</span><span class="mono">${lights.length}</span></div>
+        ${lights.length === 0 ? '<span class="be-sub">No lights. Add torches, lamps or fire glows.</span>' : ''}
+        ${lights.map((l, li) => this.lightHtml(l, li, mode === 'light' && this.selectedLight === li)).join('')}
+        <div class="btn-row"><button id="be-light-add" class="dbg-btn mini">+ Add light</button></div>
+      </div>
+
+      <div class="dbg-sec" id="be-behaviours">
+        <div class="sec-title"><span>Behaviours</span><span class="mono">${def.behaviours?.length ?? 0}</span></div>
+        ${behavioursHtml(def, this.level.getEntityDefs().map((e) => ({ id: e.id, name: e.name })))}
+      </div>`;
+
+    // The preview panel is kept across renders (its canvas holds the GPU context)
+    el.querySelector('#be-view-slot')!.replaceWith(this.view.el);
+    this.view.start();
+    this.wire(el, def);
+    this.updateFrameLabel();
+    if (this.playing) this.startLoop();
+  }
+
+  // --- Sprite preview ---
+
+  private clip() {
+    return entityAnimClips(this.def!).find((c) => c.id === this.anim)!;
+  }
+
+  private updateFrameLabel(): void {
+    const frameEl = this.el?.querySelector<HTMLElement>('#be-frame');
+    if (frameEl) frameEl.textContent = `${this.frame + 1}/${this.clip().frames}`;
+  }
+
+  private startLoop(): void {
+    cancelAnimationFrame(this.rafId);
+    const tick = (now: number) => {
+      if (!this.playing || !this.def || !this.view.el.isConnected) return;
+      const clip = this.clip();
+      if (clip.frames > 1 && clip.fps > 0) {
+        const f = Math.floor(((now - this.playStart) / 1000) * clip.fps) % clip.frames;
+        if (f !== this.frame) {
+          this.frame = f;
+          this.updateFrameLabel();
+        }
+      }
+      this.rafId = requestAnimationFrame(tick);
+    };
+    this.rafId = requestAnimationFrame(tick);
+  }
+
+  private setPlaying(on: boolean): void {
+    this.playing = on && this.clip().frames > 1;
+    const btn = this.el?.querySelector<HTMLButtonElement>('#be-play');
+    if (btn) btn.innerHTML = this.playing ? '&#10074;&#10074;' : 'Play';
+    if (this.playing) {
+      // Continue from the frame shown
+      this.playStart = performance.now() - (this.frame / Math.max(1, this.clip().fps)) * 1000;
+      this.startLoop();
+    } else {
+      cancelAnimationFrame(this.rafId);
+    }
+  }
+
+  // --- Edits ---
+
+  /**
+   * Reports an edit. `structural`: instances must re-sync (behaviours, collision mask, textures); otherwise the
+   * renderer reads the change from the shared definition by itself.
+   */
+  private edited(structural: boolean): void {
+    if (structural && this.def) this.level.baseDefChanged(this.def);
+    this.hooks.onEdited();
+  }
+
+  private setEditMode(mode: PreviewEditMode | null): void {
+    this.editMode = mode;
+    this.render();
+  }
+
+  /** "Edit grid" / "Place" toggles that edit mode in the preview. */
+  private toggleEdit(mode: PreviewEditMode, lightIndex = this.selectedLight): void {
+    const same = this.editMode === mode && (mode !== 'light' || this.selectedLight === lightIndex);
+    this.selectedLight = lightIndex;
+    this.setEditMode(same ? null : mode);
+  }
+
+  private onPreviewEdit(mode: PreviewEditMode, structural: boolean): void {
+    const def = this.def;
+    const el = this.el;
+    if (!def || !el) return;
+    this.edited(mode === 'collision');
+    if (structural) {
+      this.render();
+      return;
+    }
+    // Cheap refresh of the numbers the preview edit changed
+    const totalCells = def.w * ENTITY_SUBDIV * def.h * ENTITY_SUBDIV;
+    if (mode === 'collision') {
+      const c = el.querySelector<HTMLElement>('#be-col-count');
+      if (c) c.textContent = `${countMask(def.collisionCells)}/${totalCells}`;
+    } else if (mode === 'shadow') {
+      const s = getDirShadow(def, shadowEditDir(def, this.dir));
+      const c = el.querySelector<HTMLElement>('#be-sh-count');
+      if (c) c.textContent = `${countMask(s.cells)}/${totalCells}`;
+      const d = el.querySelector<HTMLInputElement>('#be-depth');
+      const dv = el.querySelector<HTMLElement>('#be-depth-val');
+      if (d) d.value = String(s.depth);
+      if (dv) dv.textContent = s.depth.toFixed(2);
+    } else {
+      const li = this.selectedLight;
+      const l = def.lights?.[li];
+      if (!l) return;
+      const x = el.querySelector<HTMLInputElement>(`[data-li="${li}"][data-lk="x"]`);
+      const y = el.querySelector<HTMLInputElement>(`[data-li="${li}"][data-lk="y"]`);
+      if (x) x.value = String(l.x);
+      if (y) y.value = String(l.y);
+    }
+  }
+
+  private wire(el: HTMLElement, def: EntityDef): void {
+    const q = <T extends HTMLElement>(id: string) => el.querySelector<T>(`#${id}`)!;
+
+    // Entity
+    const elName = q<HTMLInputElement>('be-name');
+    elName.addEventListener('input', () => {
+      def.name = elName.value;
+      this.edited(false);
+      this.hooks.changed();
+    });
+    const elCat = q<HTMLSelectElement>('be-cat');
+    elCat.addEventListener('change', () => {
+      def.category = elCat.value as EntityCategory;
+      this.edited(false);
+      this.hooks.changed();
+    });
+
+    // Sprite
+    const wireUrl = (id: string, set: (v: string) => void) => {
+      const input = q<HTMLInputElement>(id);
+      input.addEventListener('change', () => {
+        set(input.value.trim());
+        this.edited(true);
+        this.hooks.changed();
+        this.render();
+      });
+    };
+    wireUrl('be-albedo', (v) => { def.albedoUrl = v; });
+    wireUrl('be-normal', (v) => { def.normalUrl = v; });
+    const elAnim = q<HTMLSelectElement>('be-anim');
+    elAnim.addEventListener('change', () => {
+      this.anim = elAnim.value as EntityAnimId;
+      this.frame = 0;
+      this.playing = this.clip().frames > 1;
+      this.playStart = performance.now();
+      this.render();
+    });
+    const step = (delta: number) => {
+      const n = this.clip().frames;
+      this.setPlaying(false);
+      this.frame = (this.frame + delta + n) % n;
+      this.updateFrameLabel();
+    };
+    q('be-prev').addEventListener('click', () => step(-1));
+    q('be-next').addEventListener('click', () => step(1));
+    q('be-play').addEventListener('click', () => this.setPlaying(!this.playing));
+    for (const btn of el.querySelectorAll<HTMLButtonElement>('[data-be-dir]')) {
+      btn.addEventListener('click', () => {
+        this.dir = btn.dataset.beDir as FacingDir;
+        this.render();
+      });
+    }
+
+    // Rendering
+    q<HTMLInputElement>('be-unlit').addEventListener('change', (e) => {
+      // Only stored when set, so other entities stay unchanged in entities.json
+      if ((e.target as HTMLInputElement).checked) def.unlit = true;
+      else delete def.unlit;
+      this.edited(false);
+    });
+    q<HTMLInputElement>('be-cast').addEventListener('change', (e) => {
+      def.castShadow = (e.target as HTMLInputElement).checked;
+      this.edited(false);
+    });
+    q<HTMLInputElement>('be-sao').addEventListener('change', (e) => {
+      def.receiveSpriteAo = (e.target as HTMLInputElement).checked;
+      this.edited(false);
+    });
+    q<HTMLSelectElement>('be-shape').addEventListener('change', (e) => {
+      def.shadowShape = (e.target as HTMLSelectElement).value as VolumeShape;
+      this.edited(false);
+    });
+    const elDepth = q<HTMLInputElement>('be-depth');
+    elDepth.addEventListener('input', () => {
+      const hadOwn = hasOwnDirShadow(def, this.dir);
+      setDirShadowDepth(def, this.dir, Number(elDepth.value));
+      q('be-depth-val').textContent = Number(elDepth.value).toFixed(2);
+      this.edited(false);
+      if (!hadOwn) this.render(); // this direction now has its own footprint
+    });
+    const image = () => {
+      const img = sheetImage(def.albedoUrl);
+      return img.complete && img.naturalWidth > 0 ? img : null;
+    };
+    q('be-sh-edit').addEventListener('click', () => this.toggleEdit('shadow'));
+    q('be-sh-auto').addEventListener('click', () => {
+      const img = image();
+      if (!img) return;
+      const dir = shadowEditDir(def, this.dir);
+      const res = autoGenerateMaskFromImage(img, def, 'shadow', def.sprite ? staticFrameRect(def, dir) : undefined);
+      setDirShadow(def, dir, res.mask, res.depth);
+      if (countMask(res.mask) > 0) def.castShadow = true;
+      this.edited(false);
+      this.render();
+    });
+    q('be-sh-clear').addEventListener('click', () => {
+      ownDirShadowCells(def, this.dir).fill(0);
+      this.edited(false);
+      this.render();
+    });
+    el.querySelector('#be-sh-down')?.addEventListener('click', () => {
+      resetDirShadowToDown(def, this.dir);
+      this.edited(false);
+      this.render();
+    });
+
+    // Collision
+    q('be-col-edit').addEventListener('click', () => this.toggleEdit('collision'));
+    q('be-col-auto').addEventListener('click', () => {
+      const img = image();
+      if (!img) return;
+      const res = autoGenerateMaskFromImage(img, def, 'collision', def.sprite ? staticFrameRect(def, 'down') : undefined);
+      def.collisionCells = res.mask;
+      this.edited(true);
+      this.render();
+    });
+    q('be-col-clear').addEventListener('click', () => {
+      def.collisionCells.fill(0);
+      this.edited(true);
+      this.render();
+    });
+
+    this.wireLights(el, def);
+
+    // Behaviours
+    wireBehaviours(q('be-behaviours'), {
+      onChange: (type, key, value) => {
+        const b = def.behaviours?.find((x) => x.type === type);
+        if (!b) return;
+        b.params[key] = value;
+        this.edited(false);
+      },
+      onAdd: (type) => {
+        addBehaviour(def, type);
+        this.edited(true);
+        this.render();
+      },
+      onRemove: (type) => {
+        removeBehaviour(def, type);
+        this.edited(true);
+        this.render();
+      },
+    });
+  }
+
+  // --- Lights ---
+
+  private lightHtml(l: EntityLight, li: number, placing: boolean): string {
+    const slider = (key: keyof EntityLight, label: string, min: number, max: number, step: number, digits: number) => `
+      <div class="slider-row"><span class="s-lbl">${label}</span>
+        <input type="range" data-li="${li}" data-lk="${key}" data-digits="${digits}" min="${min}" max="${max}" step="${step}" value="${l[key] as number}" />
+        <span id="be-lv-${li}-${key}" class="mono" style="min-width:38px;text-align:right;">${(l[key] as number).toFixed(digits)}</span>
+      </div>`;
+    return `
+      <div class="be-light${li === this.selectedLight ? ' on' : ''}" data-li-card="${li}">
+        <div class="row-between">
+          <span class="mono">Light ${li + 1}</span>
+          <span class="btn-row">
+            <button class="dbg-btn mini${placing ? ' editing' : ''}" data-light-place="${li}" title="Move it in the preview next to the Inspector">${placing ? 'Done' : 'Place'}</button>
+            <button class="dbg-btn mini" data-light-dup="${li}" title="Duplicate">Dup</button>
+            <button class="dbg-btn mini" data-light-del="${li}" title="Remove">&times;</button>
+          </span>
+        </div>
+        <div class="coord-grid" style="grid-template-columns:1fr 1fr auto auto;align-items:end;">
+          <label class="coord-cell"><span>X (px)</span><input class="dbg-input" type="number" step="1" data-li="${li}" data-lk="x" value="${Math.round(l.x)}" /></label>
+          <label class="coord-cell"><span>Y (px)</span><input class="dbg-input" type="number" step="1" data-li="${li}" data-lk="y" value="${Math.round(l.y)}" /></label>
+          <label class="coord-cell"><span>Color</span><input type="color" data-li="${li}" data-lk="color" value="${rgbToHex(l.color)}" /></label>
+          <label class="coord-cell"><span>Shadow</span><input type="color" data-li="${li}" data-lk="shadowColor" value="${rgbToHex(l.shadowColor)}" /></label>
+        </div>
+        ${slider('intensity', 'Intensity', 0, 3, 0.05, 2)}
+        ${slider('radius', 'Radius', 8, 240, 1, 0)}
+        ${slider('height', 'Height', 0, 96, 1, 0)}
+        ${slider('flicker', 'Flicker', 0, 1, 0.05, 2)}
+        ${slider('flickerSpeed', 'Flicker Hz', 0.5, 20, 0.5, 1)}
+        <label class="chk-row"><input type="checkbox" data-li="${li}" data-lk="glow"${l.glow ? ' checked' : ''} /><span>Glow orb</span></label>
+        ${slider('glowSize', 'Glow size', 2, 48, 1, 0)}
+        <label class="chk-row" title="Each shadow-casting light costs one shadow-atlas tile"><input type="checkbox" data-li="${li}" data-lk="castShadow"${l.castShadow ? ' checked' : ''} /><span>Cast shadows</span></label>
+        ${slider('shadowIntensity', 'Shadow int.', 0, 1.5, 0.05, 2)}
+      </div>`;
+  }
+
+  private wireLights(el: HTMLElement, def: EntityDef): void {
+    el.querySelector('#be-light-add')?.addEventListener('click', () => {
+      def.lights ??= [];
+      // Horizontally centered, a third of the way down the sprite
+      def.lights.push(makeDefaultLight(Math.round(def.w * ENTITY_TILE * 0.5), Math.round(def.h * ENTITY_TILE * 0.33)));
+      this.selectedLight = def.lights.length - 1;
+      this.editMode = 'light';
+      this.edited(false);
+      this.render();
+    });
+    for (const card of el.querySelectorAll<HTMLElement>('[data-li-card]')) {
+      card.addEventListener('mousedown', () => {
+        const li = Number(card.dataset.liCard);
+        if (li === this.selectedLight) return;
+        this.selectedLight = li;
+        for (const other of el.querySelectorAll<HTMLElement>('[data-li-card]')) other.classList.toggle('on', other === card);
+      });
+    }
+    for (const btn of el.querySelectorAll<HTMLButtonElement>('[data-light-place]')) {
+      btn.addEventListener('click', () => {
+        this.toggleEdit('light', Number(btn.dataset.lightPlace));
+      });
+    }
+    for (const btn of el.querySelectorAll<HTMLButtonElement>('[data-light-dup]')) {
+      btn.addEventListener('click', () => {
+        const li = Number(btn.dataset.lightDup);
+        const lights = def.lights ?? [];
+        const copy = cloneLight(lights[li]);
+        copy.x += 4;
+        lights.splice(li + 1, 0, copy);
+        this.selectedLight = li + 1;
+        this.edited(false);
+        this.render();
+      });
+    }
+    for (const btn of el.querySelectorAll<HTMLButtonElement>('[data-light-del]')) {
+      btn.addEventListener('click', () => {
+        const li = Number(btn.dataset.lightDel);
+        const lights = def.lights ?? [];
+        lights.splice(li, 1);
+        if (lights.length === 0) delete def.lights;
+        if (this.selectedLight >= lights.length) this.selectedLight = lights.length - 1;
+        if (this.editMode === 'light' && this.selectedLight < 0) this.editMode = null;
+        this.edited(false);
+        this.render();
+      });
+    }
+    for (const input of el.querySelectorAll<HTMLInputElement>('input[data-lk]')) {
+      const li = Number(input.dataset.li);
+      const key = input.dataset.lk as keyof EntityLight;
+      // Checkboxes and typed numbers commit on change; sliders and colour pickers update live
+      const evt = input.type === 'checkbox' || input.type === 'number' ? 'change' : 'input';
+      input.addEventListener(evt, () => {
+        const l = def.lights?.[li];
+        if (!l) return;
+        const rec = l as unknown as Record<string, unknown>;
+        if (input.type === 'checkbox') {
+          rec[key] = input.checked;
+        } else if (input.type === 'color') {
+          rec[key] = hexToRgb(input.value);
+        } else {
+          const v = Number(input.value);
+          if (!Number.isFinite(v)) return;
+          rec[key] = v;
+          const label = el.querySelector<HTMLElement>(`#be-lv-${li}-${key}`);
+          if (label) label.textContent = v.toFixed(Number(input.dataset.digits ?? 0));
+        }
+        this.edited(false);
+      });
+    }
+  }
+}

@@ -1,4 +1,4 @@
-// Entity behaviours (Unity-style components): data side, shared by the game, the Scene Inspector and the Entity Editor.
+// Entity behaviours (Unity-style components): data side, shared by the game and the Scene Inspector.
 // An entity lists its behaviours in `EntityDef.behaviours` as `{ type, params }`. Each behaviour type declares its
 // parameters here (label, range, default), so editors build their controls from this schema and the runtime
 // (src/actor.ts) reads the values every frame: Inspector edits apply live, even while playing.

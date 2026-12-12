@@ -32,7 +32,7 @@ when project-wide facts change, and use this file only for Claude-specific notes
 - **Legacy files** listed in AGENTS.md §3 (`src/sprite.wgsl`, `src/spriteRenderer.ts`, `src/shadow_composite.wgsl`)
   are unused; don't extend them.
 - **Don't touch without asking:** the `Default` preset values in `src/lightingPresets.ts`, `public/data/entities.json`
-  (edited through the Entity Editor), and the downloaded CC0 library in `public/library/`.
+  (edited through the Scene Inspector's base entity view), and the downloaded CC0 library in `public/library/`.
 
 ## Project skills (`.claude/skills/`)
 

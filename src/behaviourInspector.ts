@@ -1,5 +1,5 @@
-// Behaviour parameter controls built from the schemas in src/behaviours.ts, shared by the Scene Inspector
-// (Entities tab) and the Entity Editor. One card per behaviour (× removes it), one slider + number field per
+// Behaviour parameter controls built from the schemas in src/behaviours.ts, shared by the Scene Inspector's
+// instance and base entity views. One card per behaviour (× removes it), one slider + number field per
 // parameter, and an "+ Add behaviour" picker with the types the entity doesn't have yet.
 
 import { BEHAVIOUR_TYPES, behaviourSchema, isEntityParam, type BehaviourParamValue, type BehaviourType } from './behaviours';
