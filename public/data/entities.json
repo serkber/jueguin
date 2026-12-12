@@ -719,32 +719,32 @@
       0,
       0,
       0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
-      0,
       1,
       1,
-      0,
-      0,
-      0,
-      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
       1,
       1
     ]
@@ -2173,7 +2173,7 @@
       1
     ],
     "sprite": {
-      "frameW": 16,
+      "frameW": 23,
       "frameH": 16,
       "footOffset": 1,
       "idle": {
@@ -2336,14 +2336,15 @@
       {
         "type": "seekPlayer",
         "params": {
-          "whenCrushed": "boar",
-          "crushedBy": "boulder",
+          "whenDies": "boar",
           "speed": 32,
           "arriveDist": 18,
           "giveUpTime": 12,
           "hops": 4,
           "hopTime": 0.3,
-          "hopHeight": 5
+          "hopHeight": 5,
+          "dialogue": "",
+          "dialogueRepeat": ""
         }
       }
     ]
@@ -2434,6 +2435,69 @@
           "heightAmp": 10,
           "size": 12,
           "twinkle": 0.35
+        }
+      }
+    ]
+  },
+  {
+    "id": "pig_copy",
+    "name": "Donkey",
+    "category": "animal",
+    "albedoUrl": "/library/ninja-actors/Animal/Horse/SpriteSheetBlackSide.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": true,
+    "receiveSpriteAo": false,
+    "shadowShape": "cylinder",
+    "shadowDepth": 0.35,
+    "shadowCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "collisionCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "sprite": {
+      "frameW": 23,
+      "frameH": 16,
+      "footOffset": 1,
+      "idle": {
+        "row": 0,
+        "cols": {
+          "down": 0,
+          "left": 0,
+          "right": 0,
+          "up": 0
+        }
+      },
+      "walk": {
+        "rows": {
+          "down": 0,
+          "left": 0,
+          "right": 0,
+          "up": 0
+        },
+        "frames": 2,
+        "fps": 6
+      },
+      "mirrorRight": true
+    },
+    "behaviours": [
+      {
+        "type": "wander",
+        "params": {
+          "radius": 40,
+          "speed": 12,
+          "pauseMin": 1.5,
+          "pauseMax": 4.5
         }
       }
     ]

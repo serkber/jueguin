@@ -290,8 +290,7 @@
           }
         ]
       }
-    },
-    { "entity": "boulder", "x": 254.33, "y": 274.17 }
+    }
   ],
   "lighting": {
     "preset": "default",
