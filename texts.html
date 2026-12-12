@@ -6,100 +6,461 @@
     <title>Jueguin — Text</title>
     <style>
       :root {
-        --bg-app: #141417;
-        --bg-panel: #18181c;
-        --bg-input: #222227;
-        --bg-hover: #2a2a30;
-        --line: rgba(255, 255, 255, 0.08);
-        --line-input: rgba(255, 255, 255, 0.12);
+        /* Text editor docks: Text Styles (left, F3), Inspector (right, F1), Animations (bottom-center, F4) */
+        --dock-gap: 8px;
+        --outliner-w: 240px;
+        --inspector-w: 360px;
+        --browser-h: 280px;
+        --bg-panel: rgba(20, 20, 22, 0.94);
+        --bg-input: #1f1f23;
+        --bg-hover: #28282d;
+        --line: rgba(255, 255, 255, 0.06);
+        --line-outer: rgba(255, 255, 255, 0.09);
+        --line-input: rgba(255, 255, 255, 0.10);
         --text: #e4e4e7;
-        --muted: #9898a2;
+        --muted: #82828b;
+        --dim: #5c5c66;
         --warn: #e0a458;
-        --error: #ef6b6b;
+        --err: #e57373;
       }
       * { box-sizing: border-box; }
       html, body {
         margin: 0; width: 100%; height: 100%; overflow: hidden;
-        background: var(--bg-app); color: var(--text);
+        background: #0e0e10; color: var(--text);
         font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
-        display: flex; flex-direction: column;
         font-variant-numeric: tabular-nums;
       }
-      .workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: 220px 1fr 320px; }
 
-      /* Style list (left) */
-      .list-panel { background: var(--bg-panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
-      .list-head { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
-      .list-head .title { flex: 1; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
-      .list { flex: 1; overflow-y: auto; }
-      .item { padding: 6px 10px; border-bottom: 1px solid var(--line); cursor: pointer; display: flex; flex-direction: column; gap: 1px; }
-      .item:hover { background: var(--bg-hover); }
-      .item.selected { background: #2c2c33; box-shadow: inset 2px 0 0 #a1a1aa; }
-      .item .name { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .item .id { font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; color: var(--muted); }
-      .item.invalid .id { color: var(--error); }
-      .empty { padding: 12px 10px; color: var(--muted); font-size: 11.5px; }
-
-      /* Preview stage (centre) */
-      .stage { position: relative; min-width: 0; min-height: 0; }
-      #stage-canvas { display: block; width: 100%; height: 100%; }
+      /* Full-viewport WebGPU preview stage behind the floating docks (matching Scene editor) */
+      canvas#stage-canvas {
+        display: block; position: fixed; left: 0; top: var(--topbar-h, 0px);
+        width: 100vw; height: calc(100vh - var(--topbar-h, 0px));
+      }
       .stage-bar {
-        position: absolute; left: 8px; top: 8px; display: flex; align-items: center; gap: 6px;
-        background: rgba(24, 24, 28, 0.9); border: 1px solid var(--line); border-radius: 3px; padding: 4px 6px;
+        position: fixed; z-index: 8;
+        top: calc(var(--topbar-h, 0px) + var(--dock-gap));
+        left: calc(var(--outliner-w) + 2 * var(--dock-gap));
+        display: flex; align-items: center; gap: 6px;
+        background: var(--bg-panel); border: 1px solid var(--line-outer); border-radius: 4px; padding: 4px 8px;
       }
       .stage-bar .lbl { color: var(--muted); font-size: 11px; }
       .stage-info {
-        position: absolute; left: 10px; bottom: 8px; font-family: ui-monospace, Consolas, monospace;
-        font-size: 11px; color: var(--muted); pointer-events: none; white-space: pre;
+        position: fixed; z-index: 8;
+        left: calc(var(--outliner-w) + 2 * var(--dock-gap) + 2px);
+        bottom: calc(var(--browser-h) + 2 * var(--dock-gap));
+        font: 11px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+        color: #d4d4d8; background: rgba(18, 18, 20, 0.85); border: 1px solid var(--line-outer);
+        padding: 4px 8px; border-radius: 3px; pointer-events: none; white-space: pre;
+      }
+      .stage-info:empty { display: none; }
+      body.outliner-collapsed .stage-info { left: calc(var(--dock-gap) + 2px); }
+      body.browser-collapsed .stage-info { bottom: calc(34px + 2 * var(--dock-gap)); }
+
+      /* Selectable Error Console */
+      #error-panel {
+        position: fixed; top: calc(var(--topbar-h, 0px) + 60px); left: 8px; z-index: 40;
+        width: min(580px, calc(100vw - 400px)); max-height: calc(100vh - var(--topbar-h, 0px) - 76px);
+        background: #181214; border: 1px solid rgba(229, 115, 115, 0.35); border-radius: 4px;
+        display: flex; flex-direction: column; overflow: hidden;
+      }
+      #error-panel.hidden { display: none; }
+      .err-header {
+        display: flex; justify-content: space-between; align-items: center; gap: 8px;
+        padding: 6px 10px; background: #241618; border-bottom: 1px solid rgba(229, 115, 115, 0.2);
+        font-weight: 600; color: #f2b8b5; font-size: 11.5px;
+      }
+      #error-list {
+        overflow-y: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
+        user-select: text; -webkit-user-select: text;
+      }
+      .err-item { border-bottom: 1px solid rgba(255, 255, 255, 0.05); padding-bottom: 6px; }
+      .err-item:last-child { border-bottom: none; padding-bottom: 0; }
+      .err-item-head { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
+      .err-src { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: #e57373; }
+      .err-count { font-family: ui-monospace, Consolas, monospace; font-size: 10px; color: var(--muted); }
+      .err-pre {
+        margin: 0; font: 11px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+        color: #f2b8b5; white-space: pre-wrap; word-break: break-word;
+        user-select: text; -webkit-user-select: text; cursor: text;
       }
 
-      /* Inspector (right) */
-      .panel { background: var(--bg-panel); border-left: 1px solid var(--line); overflow-y: auto; }
-      .sec { padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 7px; }
-      .sec-head { display: flex; align-items: center; gap: 6px; }
+      /* Floating docks (Scene editor style) */
+      .dock {
+        position: fixed; z-index: 10;
+        background: var(--bg-panel); border: 1px solid var(--line-outer); border-radius: 4px;
+        display: flex; flex-direction: column; overflow: hidden; font-variant-numeric: tabular-nums;
+      }
+      .dock-header {
+        display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 11px;
+        border-bottom: 1px solid var(--line); flex-shrink: 0;
+      }
+      .dock-title {
+        font-weight: 600; font-size: 11.5px; color: #f4f4f5;
+        display: flex; align-items: center; gap: 6px; white-space: nowrap;
+      }
+      .dock-hint {
+        color: var(--dim); font-weight: 400; font-size: 10.5px;
+        font-family: ui-monospace, Consolas, monospace;
+      }
+      .dock-collapse { margin-left: auto; }
+      .dock-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+      .dock-tools {
+        padding: 6px 8px; border-bottom: 1px solid var(--line);
+        display: flex; align-items: center; gap: 4px;
+      }
+      .dock-tools .dbg-input { flex: 1; min-width: 0; }
+      .dock.collapsed .dock-body { display: none; }
+      .dock.collapsed .dock-header { border-bottom: none; }
+
+      /* Left dock: Text Styles (F3) */
+      #outliner-root {
+        top: calc(var(--topbar-h, 0px) + var(--dock-gap));
+        left: var(--dock-gap);
+        bottom: var(--dock-gap);
+        width: var(--outliner-w);
+      }
+      #outliner-root.collapsed { bottom: auto; }
+      .ol-list { flex: 1; overflow-y: auto; padding: 3px; display: flex; flex-direction: column; gap: 1px; }
+      .ol-row {
+        display: flex; justify-content: space-between; align-items: center; gap: 8px;
+        padding: 3px 7px; border-radius: 2px; cursor: pointer; font-size: 11.5px; color: #d4d4d8;
+        border: 1px solid transparent; user-select: none;
+      }
+      .ol-row:hover { background: var(--bg-hover); }
+      .ol-row.active { background: #2b2b32; border-color: rgba(255, 255, 255, 0.16); color: #fff; }
+      .ol-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .ol-meta { font-family: ui-monospace, Consolas, monospace; font-size: 10px; color: var(--muted); white-space: nowrap; }
+      .ol-row.invalid .ol-meta { color: var(--err); }
+      .empty { padding: 10px 8px; color: var(--muted); font-size: 11.5px; }
+
+      /* Bottom-center dock: Animations (F4, between left and right docks) */
+      #browser-root {
+        left: calc(var(--outliner-w) + 2 * var(--dock-gap));
+        right: calc(var(--inspector-w) + 2 * var(--dock-gap));
+        bottom: var(--dock-gap);
+        height: var(--browser-h);
+      }
+      #browser-root.collapsed { height: auto; }
+      body.outliner-collapsed #browser-root { left: var(--dock-gap); }
+      body.inspector-collapsed #browser-root { right: var(--dock-gap); }
+      #browser-root.collapsed .anim-head-bar { display: none; }
+
+      .anim-head-bar {
+        display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; overflow-x: auto;
+      }
+      .anim-tabs { display: flex; align-items: center; gap: 3px; }
+      .anim-tab {
+        font: inherit; font-size: 11px; font-weight: 500; color: var(--muted);
+        background: transparent; border: 1px solid transparent; border-radius: 3px;
+        padding: 2px 9px; cursor: pointer; display: inline-flex; align-items: center; gap: 5px;
+      }
+      .anim-tab:hover { color: var(--text); background: var(--bg-hover); }
+      .anim-tab.active { color: #fff; background: #2b2b32; border-color: rgba(255, 255, 255, 0.18); }
+      .anim-tab-dot {
+        width: 5px; height: 5px; border-radius: 50%; background: #7ab4ff; display: inline-block;
+      }
+      .anim-head-right { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+      .dbg-btn.active { background: #323238; border-color: rgba(255, 255, 255, 0.28); color: #fff; }
+
+      /* Top General / Full-Text Timeline Panel (visually separated from the Tracks section below) */
+      .anim-global-panel {
+        display: flex; align-items: center; gap: 10px;
+        padding: 6px 10px; background: #16181d; flex-shrink: 0;
+      }
+      .anim-transport { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
+      .anim-global-lbl {
+        font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em;
+        color: #98b8a8; white-space: nowrap; flex-shrink: 0;
+      }
+      .anim-global-ruler {
+        position: relative; flex: 1; min-width: 140px; height: 24px;
+        background: #101114; border: 1px solid rgba(255, 255, 255, 0.11); border-radius: 3px;
+        cursor: ew-resize; user-select: none; overflow: hidden;
+      }
+      .anim-global-spans { position: absolute; inset: 0; pointer-events: none; }
+      .anim-global-span {
+        position: absolute; top: 0; bottom: 0;
+        background: rgba(110, 214, 154, 0.10); border-right: 1px dashed rgba(255, 255, 255, 0.14);
+      }
+      .anim-global-span.tail { background: rgba(122, 180, 255, 0.06); border-right: none; }
+      .anim-global-span-lbl {
+        position: absolute; top: 2px; left: 5px;
+        font: 9px ui-monospace, Consolas, monospace; color: rgba(255, 255, 255, 0.34);
+        white-space: nowrap;
+      }
+      .anim-global-ticks { position: absolute; inset: 0; pointer-events: none; }
+      .anim-global-playhead {
+        position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px;
+        background: #6be3a0; pointer-events: none; z-index: 4;
+      }
+      .anim-global-playhead.inactive { opacity: 0.32; }
+      .anim-global-playhead-cap {
+        position: absolute; top: 0; left: -4px; width: 10px; height: 7px;
+        background: inherit; clip-path: polygon(0 0, 100% 0, 50% 100%);
+      }
+      .anim-time {
+        font: 11px ui-monospace, Consolas, monospace; color: #d4d4d8;
+        min-width: 108px; text-align: right; white-space: nowrap; flex-shrink: 0;
+      }
+
+      /* Recessed visual gap separating the General Full-Text timeline from the 1st-Letter Tracks section */
+      .anim-section-gap {
+        height: 6px; flex-shrink: 0;
+        background: #0b0b0d;
+        border-top: 1px solid var(--line-outer);
+        border-bottom: 1px solid var(--line-outer);
+      }
+
+      .anim-toolbar {
+        display: flex; align-items: center; gap: 7px; flex-wrap: wrap;
+        padding: 5px 10px; border-bottom: 1px solid var(--line); flex-shrink: 0;
+        font-size: 11px;
+      }
+      .anim-add-track { min-width: 132px; }
+      .anim-ctl { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); white-space: nowrap; }
+      .anim-num { width: 54px; text-align: right; font-family: ui-monospace, Consolas, monospace; }
+      .anim-unit { color: var(--dim); font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; }
+      .anim-sep { width: 1px; height: 14px; background: var(--line-outer); margin: 0 2px; }
+      .anim-letter-note { margin-left: auto; font-size: 10.5px; color: var(--dim); white-space: nowrap; }
+
+      .anim-workspace {
+        flex: 1; min-height: 0; display: grid;
+        grid-template-columns: 214px 1fr 244px;
+      }
+      .anim-left {
+        border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0;
+      }
+      .anim-left-head {
+        height: 24px; padding: 0 6px 0 10px; border-bottom: 1px solid var(--line);
+        display: flex; align-items: center; justify-content: space-between;
+        font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted);
+        flex-shrink: 0;
+      }
+      .anim-track-labels {
+        flex: 1; overflow-y: auto; scrollbar-width: none;
+      }
+      .anim-track-labels::-webkit-scrollbar { display: none; }
+      .anim-track-row {
+        height: 26px; padding: 0 5px 0 8px; border-bottom: 1px solid var(--line);
+        display: flex; align-items: center; gap: 5px; cursor: pointer; user-select: none;
+      }
+      .anim-track-row:hover { background: var(--bg-hover); }
+      .anim-track-row.active { background: #26262c; }
+      .anim-track-row.off .anim-track-name,
+      .anim-track-row.off .anim-track-val { opacity: 0.42; }
+      .anim-track-row input[type="checkbox"] { margin: 0; accent-color: #a1a1aa; }
+      .anim-track-name {
+        flex: 1; min-width: 0; font-size: 11px; color: #d4d4d8;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      .anim-track-val {
+        font: 10px ui-monospace, Consolas, monospace; color: var(--muted);
+        white-space: nowrap;
+      }
+      .dbg-btn.mini.anim-icon-btn { padding: 0 5px; line-height: 16px; font-size: 11px; }
+
+      .anim-center {
+        position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column;
+        background: rgba(14, 14, 16, 0.55);
+      }
+      .anim-ruler {
+        position: relative; height: 24px; border-bottom: 1px solid var(--line-outer);
+        background: rgba(24, 24, 28, 0.85); cursor: ew-resize; user-select: none; flex-shrink: 0;
+      }
+      .anim-ruler-ticks { position: absolute; inset: 0; pointer-events: none; }
+      .anim-tick {
+        position: absolute; bottom: 0; height: 5px; width: 1px; background: rgba(255, 255, 255, 0.14);
+      }
+      .anim-tick.major { height: 10px; background: rgba(255, 255, 255, 0.28); }
+      .anim-tick span {
+        position: absolute; bottom: 10px; left: 3px; transform: translateX(-50%);
+        font: 9.5px ui-monospace, Consolas, monospace; color: var(--muted); white-space: nowrap;
+      }
+      .anim-lanes-scroll { flex: 1; overflow-y: auto; overflow-x: hidden; position: relative; }
+      .anim-lanes-inner { min-height: 100%; position: relative; }
+      .anim-empty {
+        padding: 18px 14px; color: var(--dim); font-size: 11.5px; user-select: none;
+      }
+      .anim-lane {
+        position: relative; height: 26px; border-bottom: 1px solid var(--line);
+        user-select: none;
+      }
+      .anim-lane::before {
+        content: ""; position: absolute; left: 12px; right: 12px; top: 50%; height: 1px;
+        background: rgba(255, 255, 255, 0.05); pointer-events: none;
+      }
+      .anim-lane.active { background: rgba(255, 255, 255, 0.03); }
+      .anim-lane.off { opacity: 0.45; }
+
+      .anim-key {
+        position: absolute; top: 50%; width: 9px; height: 9px;
+        margin-left: -4.5px; margin-top: -4.5px;
+        background: #b8b8c2; border: 1px solid #141416;
+        transform: rotate(45deg); cursor: grab; z-index: 2;
+      }
+      .anim-key.step { transform: none; border-radius: 1px; }
+      .anim-key.color-key { background: var(--key-col, #ffffff); border-color: rgba(255, 255, 255, 0.65); }
+      .anim-key:hover { background: #ffffff; border-color: #7ab4ff; }
+      .anim-key.selected {
+        background: #7ab4ff; border-color: #ffffff;
+        box-shadow: 0 0 0 1px rgba(122, 180, 255, 0.65); z-index: 3;
+      }
+      .anim-key.color-key.selected {
+        background: var(--key-col, #ffffff);
+        border: 2px solid #7ab4ff;
+      }
+
+      .anim-playhead {
+        position: absolute; top: 0; bottom: 0; width: 1px;
+        background: #7ab4ff; pointer-events: none; z-index: 4;
+      }
+      .anim-playhead.inactive { opacity: 0.28; }
+      .anim-playhead.passive { opacity: 0.55; }
+      .anim-playhead-cap {
+        position: absolute; top: 0; left: -4px; width: 9px; height: 7px;
+        background: inherit; clip-path: polygon(0 0, 100% 0, 50% 100%);
+      }
+
+      .anim-key-pane {
+        border-left: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0;
+        overflow-y: auto;
+      }
+      .anim-kf-empty { padding: 12px 10px; color: var(--dim); font-size: 11px; line-height: 1.45; }
+      .anim-kf-head {
+        height: 24px; padding: 0 8px 0 10px; border-bottom: 1px solid var(--line);
+        display: flex; align-items: center; justify-content: space-between; gap: 6px; flex-shrink: 0;
+      }
+      .anim-kf-title {
+        font-size: 10.5px; font-weight: 600; color: #f4f4f5;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      .anim-kf-body { padding: 8px 10px; display: flex; flex-direction: column; gap: 7px; }
+      .anim-kf-row { display: flex; align-items: center; gap: 6px; font-size: 11px; }
+      .anim-kf-lbl { min-width: 58px; color: var(--muted); font-size: 11px; }
+      .anim-kf-row input[type="range"] { flex: 1; min-width: 0; accent-color: #a1a1aa; height: 3px; cursor: pointer; }
+      .anim-kf-num { width: 56px; text-align: right; font-family: ui-monospace, Consolas, monospace; }
+      .anim-kf-hex { flex: 1; min-width: 0; font-family: ui-monospace, Consolas, monospace; }
+      .anim-curve-preview {
+        width: 48px; height: 24px; flex-shrink: 0;
+        background: #121215; border: 1px solid var(--line-input); border-radius: 3px;
+      }
+
+      /* Right dock: Inspector (F1) */
+      #debug-root {
+        top: calc(var(--topbar-h, 0px) + var(--dock-gap));
+        right: var(--dock-gap);
+        bottom: var(--dock-gap);
+        width: var(--inspector-w);
+        max-width: calc(100vw - 16px);
+      }
+      #debug-root.collapsed { bottom: auto; }
+      .dbg-pane { flex: 1; overflow-y: auto; display: flex; flex-direction: column; }
+
+      /* Flat flush sections divided only by a 1px hairline */
+      .sec { padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+      .sec:last-child { border-bottom: none; }
+      .sec-head { display: flex; align-items: center; gap: 6px; margin-bottom: 1px; }
       .sec-title { flex: 1; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
       .sec.off .sec-body { opacity: 0.4; }
-      .sec-body { display: flex; flex-direction: column; gap: 7px; }
-      .row { display: flex; align-items: center; gap: 8px; }
+      .sec-body { display: flex; flex-direction: column; gap: 6px; }
+      .row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; }
       .lbl { min-width: 78px; color: var(--muted); font-size: 11.5px; }
       .row input[type="range"] { flex: 1; min-width: 0; accent-color: #a1a1aa; height: 3px; cursor: pointer; }
       .row input[type="text"], .row select { flex: 1; min-width: 0; }
       .row input.num { width: 54px; text-align: right; font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
-      input[type="color"] { width: 28px; height: 20px; padding: 0; border: 1px solid var(--line-input); background: none; cursor: pointer; }
-      .btn, select, input[type="text"], input[type="number"], textarea {
-        font: inherit; font-size: 11.5px; color: var(--text); background: var(--bg-input);
-        border: 1px solid var(--line-input); border-radius: 3px; padding: 3px 7px;
+      .btn-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+
+      .dbg-input, input[type="text"], input[type="number"], textarea {
+        font: inherit; font-size: 11px; color: var(--text); background: var(--bg-input);
+        border: 1px solid var(--line-input); border-radius: 3px; padding: 3px 6px; min-width: 0;
       }
-      .btn, select { cursor: pointer; }
-      .btn:hover, select:hover { background: var(--bg-hover); }
-      .btn:disabled { opacity: 0.4; cursor: default; background: var(--bg-input); }
+      .dbg-input:focus, input[type="text"]:focus, input[type="number"]:focus, textarea:focus {
+        outline: none; border-color: rgba(255, 255, 255, 0.25);
+      }
+      .dbg-btn, .btn, select {
+        font: inherit; font-size: 11px; color: var(--text); background: var(--bg-input);
+        border: 1px solid var(--line-input); border-radius: 3px; padding: 3px 7px; cursor: pointer;
+      }
+      .dbg-btn:hover:not(:disabled), .btn:hover:not(:disabled), select:hover {
+        background: var(--bg-hover); border-color: rgba(255, 255, 255, 0.18);
+      }
+      .dbg-btn:disabled, .btn:disabled { opacity: 0.4; cursor: default; }
+      .dbg-btn.mini { padding: 2px 6px; font-size: 11px; }
+      input[type="color"] {
+        width: 24px; height: 20px; padding: 0; border: 1px solid var(--line-input);
+        border-radius: 3px; background: transparent; cursor: pointer;
+      }
+      input[type="color"]::-webkit-color-swatch-wrapper { padding: 2px; }
+      input[type="color"]::-webkit-color-swatch { border: none; border-radius: 2px; }
       textarea { width: 100%; resize: vertical; min-height: 56px; font-family: inherit; }
-      .chk { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 11.5px; color: #d4d4d8; }
+      .chk { display: flex; align-items: center; gap: 7px; cursor: pointer; font-size: 11.5px; color: #d4d4d8; }
       .chk input { margin: 0; accent-color: #a1a1aa; }
       .note { font-size: 11px; color: var(--muted); }
       .note.warn { color: var(--warn); }
-      .note.error { color: var(--error); }
+      .note.error { color: var(--err); }
     </style>
   </head>
   <body>
     <header id="app-topbar"></header>
-    <div class="workspace">
-      <aside class="list-panel">
-        <div class="list-head">
-          <span class="title">Text styles</span>
-          <button id="btn-add" class="btn" title="Add a new style">+ Add</button>
-          <button id="btn-dup" class="btn" title="Duplicate the selected style">Dup</button>
-          <button id="btn-del" class="btn" title="Remove the selected style">&times;</button>
+    <canvas id="stage-canvas"></canvas>
+    <div id="stage-bar" class="stage-bar"></div>
+    <div id="stage-info" class="stage-info"></div>
+
+    <section id="error-panel" class="hidden">
+      <div class="err-header">
+        <span>Errors</span>
+        <div class="btn-row">
+          <button id="err-copy" class="dbg-btn mini">Copy</button>
+          <button id="err-clear" class="dbg-btn mini">Dismiss</button>
         </div>
-        <div id="style-list" class="list"></div>
-      </aside>
-      <main class="stage">
-        <canvas id="stage-canvas"></canvas>
-        <div id="stage-bar" class="stage-bar"></div>
-        <div id="stage-info" class="stage-info"></div>
-      </main>
-      <aside id="inspector" class="panel"></aside>
-    </div>
+      </div>
+      <div id="error-list"></div>
+    </section>
+
+    <aside id="outliner-root" class="dock">
+      <div class="dock-header">
+        <div class="dock-title">
+          <span>Text Styles</span>
+          <span id="style-count" class="dock-hint"></span>
+          <span class="dock-hint">F3</span>
+        </div>
+        <button class="dbg-btn mini dock-collapse" title="Collapse (F3)">&ndash;</button>
+      </div>
+      <div class="dock-body">
+        <div class="dock-tools">
+          <input id="style-filter" class="dbg-input" type="text" placeholder="Filter..." />
+          <button id="btn-add" class="dbg-btn mini" title="Add a new style">+ Add</button>
+          <button id="btn-dup" class="dbg-btn mini" title="Duplicate the selected style">Dup</button>
+          <button id="btn-del" class="dbg-btn mini" title="Remove the selected style">&times;</button>
+        </div>
+        <div id="style-list" class="ol-list"></div>
+      </div>
+    </aside>
+
+    <section id="browser-root" class="dock">
+      <div class="dock-header">
+        <div class="dock-title">
+          <span>Animations</span>
+          <span class="dock-hint">F4</span>
+        </div>
+        <button class="dbg-btn mini dock-collapse" title="Collapse (F4)">&ndash;</button>
+      </div>
+      <div class="dock-body"></div>
+    </section>
+
+    <aside id="debug-root" class="dock">
+      <div class="dock-header">
+        <div class="dock-title">
+          <span>Inspector</span>
+          <span class="dock-hint">F1</span>
+        </div>
+        <button class="dbg-btn mini dock-collapse" title="Collapse (F1)">&ndash;</button>
+      </div>
+      <div class="dock-body">
+        <div id="inspector" class="dbg-pane"></div>
+      </div>
+    </aside>
+
     <script type="module" src="/src/textEditor.ts"></script>
   </body>
 </html>

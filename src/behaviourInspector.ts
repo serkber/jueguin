@@ -2,7 +2,15 @@
 // instance and base entity views. One card per behaviour (× removes it), one slider + number field per
 // parameter, and an "+ Add behaviour" picker with the types the entity doesn't have yet.
 
-import { BEHAVIOUR_TYPES, behaviourSchema, isEntityParam, type BehaviourParamValue, type BehaviourType } from './behaviours';
+import {
+  BEHAVIOUR_TYPES,
+  behaviourSchema,
+  isDialogueParam,
+  isEntityParam,
+  isStringRefParam,
+  type BehaviourParamValue,
+  type BehaviourType,
+} from './behaviours';
 import type { EntityDef } from './entities';
 
 const STYLE_ID = 'behaviour-inspector-style';
@@ -54,18 +62,23 @@ export interface EntityOption {
 }
 
 /** Cards for every behaviour of `def`, plus the "+ Add behaviour" picker. */
-export function behavioursHtml(def: EntityDef, entities: readonly EntityOption[] = []): string {
+export function behavioursHtml(
+  def: EntityDef,
+  entities: readonly EntityOption[] = [],
+  dialogues: readonly EntityOption[] = [],
+): string {
   const list = def.behaviours ?? [];
   ensureStyles();
   const cards = list.map((b) => {
     const schema = behaviourSchema(b.type);
     const rows = schema.params.map((p) => {
-      if (isEntityParam(p)) {
+      if (isEntityParam(p) || isDialogueParam(p)) {
+        const pool = isDialogueParam(p) ? dialogues : entities;
         const cur = String(b.params[p.key] ?? p.default);
-        const known = cur === '' || entities.some((e) => e.id === cur);
+        const known = cur === '' || pool.some((e) => e.id === cur);
         const opts = [
           `<option value=""${cur === '' ? ' selected' : ''}>(none)</option>`,
-          ...entities.map((e) => `<option value="${esc(e.id)}"${e.id === cur ? ' selected' : ''}>${esc(e.name)} (${esc(e.id)})</option>`),
+          ...pool.map((e) => `<option value="${esc(e.id)}"${e.id === cur ? ' selected' : ''}>${esc(e.name)} (${esc(e.id)})</option>`),
           ...(known ? [] : [`<option value="${esc(cur)}" selected>${esc(cur)} (missing)</option>`]),
         ].join('');
         return `
@@ -132,7 +145,7 @@ export function wireBehaviours(root: HTMLElement, handlers: BehaviourEditHandler
     const type = el.dataset.bh as BehaviourType;
     const key = el.dataset.bk!;
     const p = behaviourSchema(type).params.find((x) => x.key === key);
-    if (!p || isEntityParam(p)) continue;
+    if (!p || isStringRefParam(p)) continue;
     const digits = stepDigits(p.step);
     const apply = (commit: boolean) => {
       const n = Number(el.value);

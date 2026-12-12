@@ -25,7 +25,7 @@ const DOCKS: DockSpec[] = [
     max: () => window.innerWidth - px('--inspector-w', 400) - 220,
   },
   {
-    selector: '#debug-root', cssVar: '--inspector-w', edge: 'left', defaultPx: 400, min: 300,
+    selector: '#debug-root', cssVar: '--inspector-w', edge: 'left', defaultPx: 400, min: 280,
     max: () => window.innerWidth - px('--outliner-w', 240) - 220,
   },
   {
@@ -44,25 +44,25 @@ const HANDLE_CSS = `
 body.dock-resizing, body.dock-resizing * { user-select: none !important; }
 `;
 
-function readSizes(): Partial<Record<DockVar, number>> {
+function readSizes(storageKey: string): Partial<Record<DockVar, number>> {
   try {
-    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}');
+    const parsed = JSON.parse(localStorage.getItem(storageKey) ?? '{}');
     return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
   }
 }
 
-function writeSizes(sizes: Partial<Record<DockVar, number>>): void {
+function writeSizes(storageKey: string, sizes: Partial<Record<DockVar, number>>): void {
   try {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(sizes));
+    localStorage.setItem(storageKey, JSON.stringify(sizes));
   } catch {
     // Ignore storage quota / private mode errors
   }
 }
 
 /** Adds a resize handle to each dock (call after the docks' contents are built: they replace innerHTML). */
-export function installDockResizers(signal?: AbortSignal): void {
+export function installDockResizers(signal?: AbortSignal, storageKey = STORAGE_KEY): void {
   if (!document.getElementById('dock-resize-style')) {
     const style = document.createElement('style');
     style.id = 'dock-resize-style';
@@ -71,13 +71,14 @@ export function installDockResizers(signal?: AbortSignal): void {
   }
 
   const root = document.documentElement;
-  const sizes = readSizes();
+  const sizes = readSizes(storageKey);
   const clamp = (d: DockSpec, v: number) => Math.round(Math.max(d.min, Math.min(Math.max(d.min, d.max()), v)));
   const apply = (d: DockSpec, v: number) => root.style.setProperty(d.cssVar, `${clamp(d, v)}px`);
 
   for (const d of DOCKS) {
     const dock = document.querySelector<HTMLElement>(d.selector);
     if (!dock) continue;
+    const baseDefault = px(d.cssVar, d.defaultPx);
     const saved = sizes[d.cssVar];
     if (typeof saved === 'number') apply(d, saved);
 
@@ -90,7 +91,7 @@ export function installDockResizers(signal?: AbortSignal): void {
     handle.addEventListener('dblclick', () => {
       root.style.removeProperty(d.cssVar);
       delete sizes[d.cssVar];
-      writeSizes(sizes);
+      writeSizes(storageKey, sizes);
     });
 
     handle.addEventListener('pointerdown', (e) => {
@@ -100,7 +101,7 @@ export function installDockResizers(signal?: AbortSignal): void {
       handle.classList.add('dragging');
       document.body.classList.add('dock-resizing');
       const startPos = d.edge === 'top' ? e.clientY : e.clientX;
-      const startSize = px(d.cssVar, d.defaultPx);
+      const startSize = px(d.cssVar, baseDefault);
       // Growing direction: right edge grows to the right, left edge to the left, top edge upwards
       const sign = d.edge === 'right' ? 1 : -1;
 
@@ -114,8 +115,8 @@ export function installDockResizers(signal?: AbortSignal): void {
         handle.removeEventListener('pointermove', onMove);
         handle.removeEventListener('pointerup', onUp);
         handle.removeEventListener('pointercancel', onUp);
-        sizes[d.cssVar] = px(d.cssVar, d.defaultPx);
-        writeSizes(sizes);
+        sizes[d.cssVar] = px(d.cssVar, baseDefault);
+        writeSizes(storageKey, sizes);
       };
       handle.addEventListener('pointermove', onMove);
       handle.addEventListener('pointerup', onUp);

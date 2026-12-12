@@ -8,6 +8,15 @@ import type { LightingSettings } from './spriteBatcher';
 
 export const SCENE_VERSION = 1;
 
+/**
+ * Ground tile values: tile index in the low 16 bits, plus flags to draw it mirrored and a number of quarter turns
+ * clockwise (applied after the mirror).
+ */
+export const GROUND_TILE_MASK = 0xffff;
+export const GROUND_FLIP_H = 1 << 16;
+export const GROUND_FLIP_V = 1 << 17;
+export const GROUND_ROT_SHIFT = 18;
+
 export interface SceneIndexEntry {
   id: string;
   name: string;
@@ -49,8 +58,19 @@ export interface SceneData {
     tileset: string;
     /** Tiles per row in the tileset image: tile index = row * tilesetColumns + col. */
     tilesetColumns: number;
-    /** Row-major tile indices, one array per map row. */
+    /**
+     * Row-major tile values, one array per map row: tile index (row * tilesetColumns + col), plus GROUND_FLIP_H /
+     * GROUND_FLIP_V to draw it mirrored and quarter turns << GROUND_ROT_SHIFT.
+     */
     tiles: number[][];
+    /**
+     * Terrain painted in the Background tab (corner-based autotiling, see src/groundTerrain.ts): terrain per tile
+     * corner, (rows + 1) strings of (cols + 1) chars, each a base-36 index into `ids` ('.' = unknown). Optional:
+     * `tiles` is what gets drawn; this only lets the editor keep blending the edges when painting again.
+     */
+    terrain?: { ids: string[]; corners: string[] };
+    /** Background collision: one string per 8px collision row, one char per 8px cell ('1' = blocked). */
+    collision?: string[];
   };
   decals: SceneDecal[];
   entities: SceneEntity[];
@@ -102,6 +122,40 @@ export async function loadSceneData(id: string): Promise<SceneData> {
   delete legacy.player;
   delete legacy.spawn;
   return data;
+}
+
+/** Writes public/data/scenes/index.json (dev API). */
+export async function saveSceneIndex(list: SceneIndexEntry[]): Promise<{ ok: boolean; error?: string }> {
+  return postJson('/__api/scene-index', list);
+}
+
+async function postJson(url: string, body: unknown): Promise<{ ok: boolean; error?: string }> {
+  try {
+    const resp = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const json = await resp.json().catch(() => ({}));
+    if (!resp.ok || !json.ok) return { ok: false, error: json.error ?? `HTTP ${resp.status}` };
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+/** Renames a scene on disk: its entry in index.json and the `name` in its file (nothing else of the file changes). */
+export async function renameSceneOnDisk(id: string, name: string): Promise<{ ok: boolean; error?: string }> {
+  return postJson(`/__api/scene-rename?id=${encodeURIComponent(id)}`, { name });
+}
+
+/** Scene id from a display name: lowercase words joined by '-', unique among `taken`. */
+export function sceneIdFromName(name: string, taken: readonly string[]): string {
+  const base = name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'scene';
+  let id = base;
+  for (let n = 2; taken.includes(id); n++) id = `${base}-${n}`;
+  return id;
 }
 
 export async function saveSceneData(data: SceneData): Promise<{ ok: boolean; error?: string }> {

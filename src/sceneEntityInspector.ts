@@ -9,10 +9,11 @@
 
 import { Wander } from './actor';
 import { BaseEntityInspector } from './baseEntityInspector';
-import { behavioursHtml, wireBehaviours } from './behaviourInspector';
+import { behavioursHtml, wireBehaviours, type EntityOption } from './behaviourInspector';
 import { addBehaviour, removeBehaviour } from './behaviours';
 import type { Camera2D } from './camera';
-import { ENTITY_TILE, type EntityDef } from './entities';
+import { loadDialoguesFile } from './dialogues';
+import { cloneEntity, ENTITY_TILE, makeBlankEntity, uniqueEntityId, type EntityDef } from './entities';
 import type { PlacedProp, VillageLevel } from './level';
 import type { SpriteBatcher } from './spriteBatcher';
 
@@ -41,6 +42,7 @@ export class SceneEntityInspector {
   /** Called after anything the Outliner shows changed (selection, positions, names, instances added / removed). */
   private readonly listeners: (() => void)[] = [];
   private readonly base: BaseEntityInspector;
+  private dialogueOptions: EntityOption[] = [];
 
   constructor(
     private readonly root: HTMLElement,
@@ -55,8 +57,23 @@ export class SceneEntityInspector {
     this.base = new BaseEntityInspector(level, sceneBatcher, {
       onEdited: () => this.hooks.onEdited(),
       changed: () => this.changed(),
-    }, signal);
+    }, signal, () => this.dialogueOptions);
     this.render();
+    void this.refreshDialogueOptions();
+    window.addEventListener('focus', () => void this.refreshDialogueOptions(), { signal });
+  }
+
+  private async refreshDialogueOptions(): Promise<void> {
+    try {
+      const file = await loadDialoguesFile('/__api/dialogues').catch(() => loadDialoguesFile());
+      const next = file.dialogues.map((d) => ({ id: d.id, name: d.name }));
+      if (JSON.stringify(next) !== JSON.stringify(this.dialogueOptions)) {
+        this.dialogueOptions = next;
+        this.renderDetail();
+      }
+    } catch {
+      // Keep previous options
+    }
   }
 
   select(sel: SceneSelection): void {
@@ -90,6 +107,34 @@ export class SceneEntityInspector {
     if (!prop) return;
     this.hooks.onEdited();
     this.select({ kind: 'prop', prop });
+  }
+
+  /** The base entity "Duplicate" copies: the selected base, or the base of the selected instance. */
+  get duplicableBase(): EntityDef | null {
+    const sel = this.selection;
+    if (sel?.kind === 'base') return sel.def;
+    if (sel?.kind === 'prop') return this.level.getEntityDef(sel.prop.baseId) ?? null;
+    return null;
+  }
+
+  /** Entity browser "Create Entity": a blank base entity, selected, with the texture picker opened on it. */
+  createBase(): void {
+    const id = uniqueEntityId('new_entity', (x) => !!this.level.getEntityDef(x));
+    const def = makeBlankEntity(id, 'New entity');
+    this.level.addEntityDef(def);
+    this.hooks.onEdited();
+    this.select({ kind: 'base', def });
+    void this.base.selectTexture(def);
+  }
+
+  /** Entity browser "Duplicate": a copy of `src` under a new id, selected. */
+  duplicateBase(src: EntityDef): void {
+    const def = cloneEntity(src);
+    def.id = uniqueEntityId(`${src.id}_copy`, (x) => !!this.level.getEntityDef(x));
+    def.name = `${src.name} copy`;
+    this.level.addEntityDef(def);
+    this.hooks.onEdited();
+    this.select({ kind: 'base', def });
   }
 
   /** Centers the camera on the selection. */
@@ -219,7 +264,7 @@ export class SceneEntityInspector {
 
       <div class="dbg-sec" id="ei-behaviours">
         <div class="sec-title"><span>Behaviours</span><span class="mono">${nBehaviours}</span></div>
-        ${behavioursHtml(d, entityOptions)}
+        ${behavioursHtml(d, entityOptions, this.dialogueOptions)}
       </div>
     `;
     this.wireTransform();

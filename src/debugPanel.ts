@@ -13,6 +13,7 @@ import {
   saveLightingPresetAs,
   type LightingPreset,
 } from './lightingPresets';
+import { BackgroundInspector } from './backgroundInspector';
 import { installDockResizers } from './dockResize';
 import { EntityBrowser } from './entityBrowser';
 import { SceneEntityInspector } from './sceneEntityInspector';
@@ -54,7 +55,7 @@ const SHADER_PRESETS: Record<string, { label: string; transform: (base: string) 
   },
 };
 
-type PanelTab = 'lighting' | 'entities' | 'debug' | 'inspector' | 'shader';
+type PanelTab = 'lighting' | 'entities' | 'background' | 'debug' | 'inspector' | 'shader';
 
 function rgbToHex(rgb: [number, number, number]): string {
   const c = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, '0');
@@ -83,11 +84,14 @@ export interface DebugPanelHooks {
 export class DebugPanel {
   orbitSun = false;
   readonly entities: SceneEntityInspector;
+  readonly background: BackgroundInspector;
   /** Preset the scene lighting was last picked from (saved as SceneLighting.preset). */
   presetId = 'default';
 
   private readonly root: HTMLElement;
   private activeTab: PanelTab = 'entities';
+  /** Set while undo / redo restores the selection: that is not the user picking something, so no tab switch. */
+  private keepTab = false;
   private collapsed = false;
 
   private selectedStep: number | null = null;
@@ -148,6 +152,11 @@ export class DebugPanel {
       batcher,
       signal,
     );
+    this.background = new BackgroundInspector(
+      this.root.querySelector<HTMLElement>('#tab-background')!,
+      level,
+      { onEdited: () => this.hooks.onSceneEdited(), isEditing: () => this.hooks.isEditing() },
+    );
     // Left dock (instances) and bottom dock (entity thumbnails to add), each collapsible like this panel
     new SceneOutliner(
       document.querySelector<HTMLElement>('#outliner-root')!,
@@ -174,7 +183,7 @@ export class DebugPanel {
       const key = sel ? (sel.kind === 'prop' ? sel.prop : sel.def) : null;
       if (key === lastSel) return;
       lastSel = key;
-      if (key && this.activeTab !== 'entities' && this.isOpen) this.switchTab('entities');
+      if (key && !this.keepTab && this.activeTab !== 'entities' && this.isOpen) this.switchTab('entities');
     });
 
     window.addEventListener('keydown', (e) => {
@@ -188,14 +197,31 @@ export class DebugPanel {
     }, { signal: this.signal });
   }
 
+  /** Runs `fn` (e.g. restoring the selection on undo / redo) without bringing the Entities tab forward. */
+  keepTabWhile(fn: () => void): void {
+    this.keepTab = true;
+    try {
+      fn();
+    } finally {
+      this.keepTab = false;
+    }
+  }
+
   get isOpen(): boolean {
     return !this.collapsed;
+  }
+
+  /** The Background tab paints the viewport only while it is the visible tab. */
+  private syncBackgroundActive(): void {
+    this.background.active = this.activeTab === 'background' && !this.collapsed;
+    if (!this.background.active) this.background.endStroke();
   }
 
   private toggleCollapse(): void {
     this.collapsed = !this.collapsed;
     this.root.classList.toggle('collapsed', this.collapsed);
     document.body.classList.toggle('inspector-collapsed', this.collapsed);
+    this.syncBackgroundActive();
     if (this.collapsed) {
       this.isMiddlePanning = false;
       document.querySelector<HTMLCanvasElement>('#game')!.style.cursor = '';
@@ -231,9 +257,10 @@ export class DebugPanel {
     this.root.querySelectorAll<HTMLButtonElement>('.dbg-tab').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === tab);
     });
-    for (const t of ['lighting', 'entities', 'debug', 'inspector', 'shader'] as const) {
+    for (const t of ['lighting', 'entities', 'background', 'debug', 'inspector', 'shader'] as const) {
       this.root.querySelector(`#tab-${t}`)!.classList.toggle('hidden', tab !== t);
     }
+    this.syncBackgroundActive();
     if (tab !== 'inspector') {
       this.batcher.wantShadowReadback = false;
     }
@@ -261,11 +288,15 @@ export class DebugPanel {
       <div class="dbg-body">
         <div class="dbg-tabs">
           <button data-tab="entities" class="dbg-tab active">Entities</button>
+          <button data-tab="background" class="dbg-tab">Background</button>
           <button data-tab="lighting" class="dbg-tab">Lighting</button>
           <button data-tab="debug" class="dbg-tab">Debug</button>
           <button data-tab="inspector" class="dbg-tab">Performance</button>
           <button data-tab="shader" class="dbg-tab">WGSL</button>
         </div>
+
+        <!-- TAB: BACKGROUND (ground terrain / tiles / collision painting, src/backgroundInspector.ts) -->
+        <section id="tab-background" class="dbg-pane hidden"></section>
 
         <!-- TAB: SCENE LIGHTING (saved in the scene file) -->
         <section id="tab-lighting" class="dbg-pane hidden">
@@ -834,6 +865,12 @@ export class DebugPanel {
         gameCanvas.style.cursor = 'grabbing';
         return;
       }
+      // Background tab open: the left / right buttons paint the ground instead of selecting entities
+      if (this.background.active && this.hooks.isEditing() && (e.button === 0 || e.button === 2)) {
+        e.preventDefault();
+        this.background.beginStroke(clientToWorld(e.clientX, e.clientY), e.button, { x: e.clientX, y: e.clientY });
+        return;
+      }
       if (e.button !== 0) return;
       const w = clientToWorld(e.clientX, e.clientY);
       const hit = this.level.pickPropAt(w.x, w.y);
@@ -852,6 +889,10 @@ export class DebugPanel {
       if (this.activeTab !== 'entities' && this.isOpen) this.switchTab('entities');
     }, { signal: sig });
 
+    gameCanvas.addEventListener('contextmenu', (e) => {
+      if (this.background.active) e.preventDefault();
+    }, { signal: sig });
+
     gameCanvas.addEventListener('auxclick', (e) => {
       if (e.button === 1 && this.isOpen) e.preventDefault();
     }, { signal: sig });
@@ -863,6 +904,12 @@ export class DebugPanel {
 
     window.addEventListener('mousemove', (e) => {
       this.mouseWorld = e.target === gameCanvas ? clientToWorld(e.clientX, e.clientY) : null;
+      this.background.setHover(this.mouseWorld);
+      if (this.background.stroking) {
+        if ((e.buttons & 3) === 0) this.background.endStroke();
+        else this.background.strokeTo(clientToWorld(e.clientX, e.clientY));
+        return;
+      }
       if (lt.mode === 'point' && e.target === gameCanvas) {
         const w = clientToWorld(e.clientX, e.clientY);
         lt.pointLightX = w.x;
@@ -921,6 +968,7 @@ export class DebugPanel {
     }, { signal: sig });
 
     window.addEventListener('mouseup', (e) => {
+      if (this.background.stroking && (e.button === 0 || e.button === 2)) this.background.endStroke();
       if (e.button === 0 && this.drag) endDrag();
       if (e.button === 1 && this.isMiddlePanning) {
         this.isMiddlePanning = false;

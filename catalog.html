@@ -3,369 +3,268 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Jueguin · CC0 Asset Catalog & Inspector</title>
+    <title>Jueguin — Catalog</title>
     <style>
       :root {
-        --bg: #0f172a;
-        --panel: #1e293b;
-        --panel-2: #273549;
-        --border: #334155;
-        --text: #f1f5f9;
-        --muted: #94a3b8;
-        --accent: #38bdf8;
-        --accent-dim: #0284c7;
-        --assigned: #10b981;
-        --assigned-bg: #064e3b;
+        /* Catalog docks: Filters (left, F3), Inspector (right, F1); the asset grid fills the stage between them */
+        --dock-gap: 8px;
+        --outliner-w: 240px;
+        --inspector-w: 400px;
+        --bg-panel: rgba(20, 20, 22, 0.94);
+        --bg-input: #1f1f23;
+        --bg-hover: #28282d;
+        --line: rgba(255, 255, 255, 0.06);
+        --line-outer: rgba(255, 255, 255, 0.09);
+        --line-input: rgba(255, 255, 255, 0.10);
+        --text: #e4e4e7;
+        --muted: #82828b;
+        --dim: #5c5c66;
+        --warn: #e0a458;
+        --err: #e57373;
       }
       * { box-sizing: border-box; }
       html, body {
-        margin: 0; height: 100%; background: var(--bg); color: var(--text);
-        font: 13px/1.45 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
-        overflow: hidden;
+        margin: 0; width: 100%; height: 100%; overflow: hidden;
+        background: #0e0e10; color: var(--text);
+        font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+        font-variant-numeric: tabular-nums;
       }
 
-      /* Preview surface backgrounds */
-      .bg-checker {
-        background-color: #cbd5e1;
-        background-image:
-          linear-gradient(45deg, #94a3b8 25%, transparent 25%),
-          linear-gradient(-45deg, #94a3b8 25%, transparent 25%),
-          linear-gradient(45deg, transparent 75%, #94a3b8 75%),
-          linear-gradient(-45deg, transparent 75%, #94a3b8 75%);
-        background-size: 16px 16px;
-        background-position: 0 0, 0 8px, 8px -8px, -8px 0;
+      /* Floating docks (Scene editor style) */
+      .dock {
+        position: fixed; z-index: 10;
+        background: var(--bg-panel); border: 1px solid var(--line-outer); border-radius: 4px;
+        display: flex; flex-direction: column; overflow: hidden;
       }
-      .bg-grass { background: #45734d; }
-      .bg-dark  { background: #0b1120; }
-      .bg-light { background: #f1f5f9; }
+      .dock-header {
+        display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 11px;
+        border-bottom: 1px solid var(--line); flex-shrink: 0;
+      }
+      .dock-title {
+        font-weight: 600; font-size: 11.5px; color: #f4f4f5;
+        display: flex; align-items: center; gap: 6px; white-space: nowrap; min-width: 0;
+      }
+      .dock-hint { color: var(--dim); font-weight: 400; font-size: 10.5px; font-family: ui-monospace, Consolas, monospace; }
+      .dock-collapse { margin-left: auto; }
+      .dock-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+      .dock.collapsed .dock-body { display: none; }
+      .dock.collapsed .dock-header { border-bottom: none; }
 
-      /* Top bar */
-      body { display: flex; flex-direction: column; }
-      header.catalog-toolbar {
-        display: flex; align-items: center; gap: 12px; padding: 10px 16px;
-        background: var(--panel); border-bottom: 1px solid var(--border);
-        flex-wrap: wrap;
+      /* Left dock: Filters (F3) */
+      #outliner-root {
+        top: calc(var(--topbar-h, 0px) + var(--dock-gap)); left: var(--dock-gap); bottom: var(--dock-gap);
+        width: var(--outliner-w);
       }
-      .brand { font-weight: 700; font-size: 14px; white-space: nowrap; display: flex; align-items: center; gap: 10px; }
-      .back-link {
-        color: var(--muted); text-decoration: none; font-weight: 500; font-size: 12px;
-        padding: 4px 8px; border: 1px solid var(--border); border-radius: 5px;
-      }
-      .back-link:hover { color: var(--text); background: var(--panel-2); }
+      #outliner-root.collapsed { bottom: auto; }
 
-      #search {
-        flex: 1 1 260px; min-width: 180px; max-width: 460px;
-        background: var(--bg); color: var(--text); border: 1px solid var(--border);
-        border-radius: 6px; padding: 7px 11px; font-size: 13px; outline: none;
+      /* Centre stage: the asset grid between the docks */
+      #stage {
+        position: fixed; z-index: 5;
+        top: calc(var(--topbar-h, 0px) + var(--dock-gap));
+        left: calc(var(--outliner-w) + 2 * var(--dock-gap));
+        right: calc(var(--inspector-w) + 2 * var(--dock-gap));
+        bottom: var(--dock-gap);
+        background: rgba(20, 20, 22, 0.6); border: 1px solid var(--line-outer); border-radius: 4px;
+        display: flex; flex-direction: column; overflow: hidden;
       }
-      #search:focus { border-color: var(--accent); }
+      body.outliner-collapsed #stage { left: var(--dock-gap); }
+      body.inspector-collapsed #stage { right: var(--dock-gap); }
 
-      .toolbar-group { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
-      button, select, input[type="number"], input[type="text"] {
-        font: inherit; color: var(--text); background: var(--bg);
-        border: 1px solid var(--border); border-radius: 5px; padding: 5px 9px;
+      /* Right dock: Inspector (F1) */
+      #debug-root {
+        top: calc(var(--topbar-h, 0px) + var(--dock-gap)); right: var(--dock-gap); bottom: var(--dock-gap);
+        width: var(--inspector-w); max-width: calc(100vw - 16px);
       }
-      button { cursor: pointer; background: var(--panel-2); }
-      button:hover { border-color: #64748b; }
-      button.active { background: var(--accent-dim); border-color: var(--accent); color: #fff; }
-      button.primary { background: var(--assigned); border-color: #34d399; color: #022c22; font-weight: 700; }
-      button.primary:hover { filter: brightness(1.08); }
-      button.danger { color: #fca5a5; }
+      #debug-root.collapsed { bottom: auto; }
+      .dbg-pane { flex: 1; overflow-y: auto; display: flex; flex-direction: column; }
+      .empty { padding: 12px; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
 
-      .selection-bar { margin-left: auto; display: flex; align-items: center; gap: 8px; }
-
-      /* Main 3-column workspace */
-      .workspace {
-        display: grid;
-        grid-template-columns: 220px 1fr 420px;
-        flex: 1; min-height: 0;
-      }
-      .workspace.no-inspector { grid-template-columns: 220px 1fr; }
-
-      /* Sidebar */
-      aside.filters {
-        background: var(--panel); border-right: 1px solid var(--border);
-        padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 16px;
-      }
-      .filter-section h3 {
-        margin: 0 0 8px; font-size: 11px; text-transform: uppercase;
-        letter-spacing: 0.06em; color: var(--muted);
-      }
-      .pill-list { display: flex; flex-direction: column; gap: 4px; }
-      .pill {
-        display: flex; justify-content: space-between; align-items: center;
-        text-align: left; padding: 6px 9px; border-radius: 6px; border: 1px solid transparent;
-        background: transparent; color: var(--text); font-size: 12.5px;
-      }
-      .pill:hover { background: var(--panel-2); }
-      .pill.active { background: var(--accent-dim); border-color: var(--accent); color: #fff; font-weight: 600; }
-      .pill .count { color: var(--muted); font-size: 11px; }
-      .pill.active .count { color: #e0f2fe; }
-
-      /* Grid */
-      main.catalog-main { overflow-y: auto; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; }
-      .results-meta { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 12px; user-select: text; }
-      .asset-grid {
-        display: grid;
-        grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
-        gap: 12px;
-      }
-      .card {
-        background: var(--panel); border: 1px solid var(--border); border-radius: 8px;
-        display: flex; flex-direction: column; overflow: hidden; cursor: pointer;
-        transition: border-color 0.12s;
-      }
-      .card:hover { border-color: #64748b; }
-      .card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
-      .card.is-assigned { border-color: var(--assigned); }
-      .card-thumb {
-        height: 132px; display: flex; align-items: center; justify-content: center;
-        overflow: hidden; position: relative; padding: 8px;
-      }
-      .card-thumb img {
-        image-rendering: pixelated;
-        display: block;
-      }
-      .badge-corner {
-        position: absolute; top: 6px; right: 6px; font-size: 10px;
-        background: #0f172acc; color: #e2e8f0; padding: 2px 5px; border-radius: 4px;
-        font-family: monospace;
-      }
-      .badge-role {
-        position: absolute; top: 6px; left: 6px; font-size: 10.5px; font-weight: 700;
-        background: var(--assigned); color: #022c22; padding: 2px 6px; border-radius: 4px;
-        max-width: calc(100% - 64px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-      }
-      .badge-grid {
-        position: absolute; bottom: 5px; left: 6px; font-size: 10px;
-        background: #0f172acc; color: #7dd3fc; padding: 1px 5px; border-radius: 4px;
-      }
-      .card-body { padding: 8px 10px; display: flex; flex-direction: column; gap: 4px; border-top: 1px solid var(--border); }
-      .card-title { font-weight: 600; font-size: 12.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-      .card-sub { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 11px; gap: 6px; }
-      .card-sub span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-      .mini-btn { padding: 2px 6px; font-size: 10.5px; border-radius: 4px; flex-shrink: 0; }
-      button:disabled { opacity: 0.4; cursor: default; filter: none; }
-      .frames-status { color: var(--muted); font-family: ui-monospace, monospace; font-size: 11px; min-width: 64px; }
-      .frames-status.dirty { color: #fbbf24; }
-
-      /* Inspector drawer */
-      aside.inspector {
-        background: var(--panel); border-left: 1px solid var(--border);
-        overflow-y: auto; padding: 14px; display: flex; flex-direction: column; gap: 14px;
-      }
-      aside.inspector.hidden { display: none; }
-      .insp-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; }
-      .insp-title { margin: 0; font-size: 15px; font-weight: 700; word-break: break-word; }
+      /* Flat flush sections divided only by a 1px hairline */
+      .sec { padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+      .sec:last-child { border-bottom: none; }
+      .sec-head { display: flex; align-items: center; gap: 6px; }
+      .sec-title { flex: 1; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+      .row { display: flex; align-items: center; gap: 6px; font-size: 11.5px; flex-wrap: wrap; }
+      .row label { display: inline-flex; align-items: center; gap: 4px; color: var(--muted); }
+      .row input[type="text"] { flex: 1; min-width: 0; }
+      .row input[type="number"] { width: 52px; text-align: right; font-family: ui-monospace, Consolas, monospace; }
+      .btn-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+      .note { font-size: 11px; color: var(--muted); }
+      .mono { font-family: ui-monospace, Consolas, monospace; }
+      .asset-title { font-size: 13px; font-weight: 600; color: #f4f4f5; word-break: break-word; }
       .path-box {
-        display: flex; align-items: center; gap: 6px; background: var(--bg);
-        border: 1px solid var(--border); border-radius: 6px; padding: 6px 8px;
-        font-family: monospace; font-size: 11.5px; word-break: break-all;
+        font: 10.5px/1.45 ui-monospace, Consolas, monospace; color: #c4c4cc; word-break: break-all;
+        background: var(--bg-input); border: 1px solid var(--line-input); border-radius: 3px; padding: 4px 6px;
+        user-select: text;
       }
-      .path-box span { flex: 1; }
-      .insp-box {
-        background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
-        padding: 10px; display: flex; flex-direction: column; gap: 8px;
-      }
-      .insp-box h4 { margin: 0; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
-      .role-chips { display: flex; flex-wrap: wrap; gap: 5px; }
-      .role-chip { font-size: 11px; padding: 3px 7px; border-radius: 999px; }
-      .role-chip.active { background: var(--assigned); border-color: #34d399; color: #022c22; font-weight: 700; }
-      .field-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-      .field-row input[type="text"] { flex: 1; min-width: 120px; }
-      .field-row input[type="number"] { width: 58px; }
 
-      /* Sheet preview: scroll-safe container (no flex margin:auto clipping!) */
+      .dbg-input, input[type="text"], input[type="number"], input[type="search"] {
+        font: inherit; font-size: 11px; color: var(--text); background: var(--bg-input);
+        border: 1px solid var(--line-input); border-radius: 3px; padding: 3px 6px; min-width: 0;
+      }
+      .dbg-input:focus, input:focus { outline: none; border-color: rgba(255, 255, 255, 0.25); }
+      .dbg-btn, select {
+        font: inherit; font-size: 11px; color: var(--text); background: var(--bg-input);
+        border: 1px solid var(--line-input); border-radius: 3px; padding: 3px 7px; cursor: pointer;
+      }
+      .dbg-btn:hover:not(:disabled), select:hover { background: var(--bg-hover); border-color: rgba(255, 255, 255, 0.18); }
+      .dbg-btn:disabled { opacity: 0.4; cursor: default; }
+      .dbg-btn.mini { padding: 2px 6px; font-size: 11px; }
+      .dbg-btn.active { background: #323238; border-color: rgba(255, 255, 255, 0.28); color: #fff; }
+      .dbg-btn.primary { background: rgba(74, 185, 118, 0.24); border-color: rgba(96, 214, 142, 0.65); color: #d7ffe7; }
+      .dbg-btn.primary:disabled { background: var(--bg-input); border-color: var(--line-input); color: var(--text); }
+      input[type="checkbox"] { margin: 0; accent-color: #a1a1aa; }
+
+      .role-chips { display: flex; flex-wrap: wrap; gap: 3px; }
+      .role-chip.active { background: rgba(74, 185, 118, 0.24); border-color: rgba(96, 214, 142, 0.65); color: #d7ffe7; }
+      .frames-status { font: 10.5px ui-monospace, Consolas, monospace; color: var(--muted); min-width: 64px; }
+      .frames-status.dirty { color: var(--warn); }
+
+      /* Sheet preview: scroll-safe container (no flex margin:auto clipping) */
       .sheet-viewport {
-        height: 260px; overflow: auto; border: 1px solid var(--border); border-radius: 6px;
-        position: relative;
+        height: 280px; min-height: 120px; resize: vertical; overflow: auto; position: relative;
+        border: 1px solid var(--line-input); border-radius: 3px;
       }
       .sheet-canvas-inner {
-        min-width: 100%; min-height: 100%;
+        min-width: 100%; min-height: 100%; width: max-content; padding: 8px;
         display: flex; align-items: center; justify-content: center;
-        width: max-content; padding: 8px;
       }
       #sheet-canvas { image-rendering: pixelated; display: block; cursor: zoom-in; }
       #sheet-canvas.is-zoomed { cursor: crosshair; }
-
       .anim-stage {
-        height: 136px; border: 1px solid var(--border); border-radius: 6px;
+        height: 136px; border: 1px solid var(--line-input); border-radius: 3px;
         display: flex; align-items: center; justify-content: center; padding: 6px; overflow: hidden;
       }
-      #anim-canvas {
-        image-rendering: pixelated; display: block;
-        max-width: 100%; max-height: 100%; object-fit: contain;
-      }
-      .coord-readout { font-family: monospace; font-size: 11px; color: var(--accent); min-height: 16px; }
-
-      .audio-now-playing {
-        display: flex; align-items: center; justify-content: space-between; gap: 8px;
-        font-size: 12px; background: var(--panel); border: 1px solid var(--border);
-        padding: 6px 9px; border-radius: 6px;
-      }
-      .audio-status-pill {
-        font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px;
-        background: var(--panel-2); color: var(--muted);
-      }
-      .audio-status-pill.playing { background: var(--accent-dim); color: #fff; }
+      #anim-canvas { image-rendering: pixelated; display: block; max-width: 100%; max-height: 100%; }
+      .coord-readout { font: 10.5px ui-monospace, Consolas, monospace; color: #9cc7ff; min-height: 15px; }
+      .audio-status { font: 10.5px ui-monospace, Consolas, monospace; color: var(--muted); }
+      .audio-status.playing { color: #8fe0b0; }
+      .ab-audio-btn.active { background: #323238; border-color: rgba(255, 255, 255, 0.28); color: #fff; }
 
       .toast {
-        position: fixed; bottom: 16px; right: 16px; background: #10b981; color: #022c22;
-        font-weight: 700; padding: 9px 14px; border-radius: 7px; box-shadow: 0 6px 20px #0008;
-        opacity: 0; pointer-events: none; transition: opacity 0.18s; z-index: 50;
+        position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%); z-index: 50;
+        background: #1f1f23; border: 1px solid rgba(96, 214, 142, 0.5); color: #d7ffe7;
+        font-size: 11.5px; padding: 6px 12px; border-radius: 3px;
+        opacity: 0; pointer-events: none; transition: opacity 0.18s;
       }
       .toast.show { opacity: 1; }
     </style>
   </head>
   <body>
     <header id="app-topbar"></header>
-    <header class="catalog-toolbar">
-      <div class="brand">CC0 Asset Catalog</div>
 
-      <input id="search" type="search" placeholder="Search name, path, size (e.g. 64x112, 16x16), role... (press /)" />
-
-      <div class="toolbar-group">
-        <span>Thumb:</span>
-        <button data-zoom="1">1&times;</button>
-        <button data-zoom="2">2&times;</button>
-        <button data-zoom="3" class="active">3&times;</button>
-        <button data-zoom="4">4&times;</button>
+    <aside id="outliner-root" class="dock">
+      <div class="dock-header">
+        <div class="dock-title"><span>Filters</span><span class="dock-hint">F3</span></div>
+        <button class="dbg-btn mini dock-collapse" title="Collapse (F3)">&ndash;</button>
       </div>
+      <div id="filters-body" class="dock-body"></div>
+    </aside>
 
-      <div class="toolbar-group">
-        <span>BG:</span>
-        <button data-bg="bg-checker" class="active">Checker</button>
-        <button data-bg="bg-grass">Grass</button>
-        <button data-bg="bg-dark">Dark</button>
-        <button data-bg="bg-light">Light</button>
+    <main id="stage"><div class="empty" id="stage-status">Loading catalog...</div></main>
+
+    <aside id="debug-root" class="dock">
+      <div class="dock-header">
+        <div class="dock-title"><span>Inspector</span><span class="dock-hint">F1</span></div>
+        <button class="dbg-btn mini dock-collapse" title="Collapse (F1)">&ndash;</button>
       </div>
+      <div class="dock-body">
+        <div class="dbg-pane">
+          <div id="insp-empty" class="empty">Select an asset to inspect its tiles, preview animations, play audio or assign a role.</div>
 
-      <div class="selection-bar">
-        <button id="btn-filter-assigned" title="Filter to assigned assets">Assigned (<span id="assigned-count">0</span>)</button>
-        <button id="btn-copy-brief" class="primary" title="Copy Markdown list of assigned assets to paste into chat">Copy Selection for Chat</button>
-        <button id="btn-clear-assigned" class="danger" title="Clear all role assignments">Clear</button>
-      </div>
-    </header>
+          <div id="insp-content" style="display: none;">
+            <div class="sec">
+              <div class="sec-head"><span class="sec-title">Asset</span></div>
+              <div id="insp-title" class="asset-title">Asset</div>
+              <div id="insp-meta" class="note"></div>
+              <div id="insp-path" class="path-box"></div>
+              <div class="btn-row">
+                <button id="btn-copy-path" class="dbg-btn mini" title="Copy the full path (e.g. E:\...\public\library\...)">Copy path</button>
+                <button id="btn-open-app" class="dbg-btn mini" title="Open with the default app">Open</button>
+                <button id="btn-open-folder" class="dbg-btn mini" title="Show in Explorer">Folder</button>
+                <button id="btn-open-tab" class="dbg-btn mini" title="Open in a new browser tab">Tab</button>
+              </div>
+            </div>
 
-    <div id="workspace" class="workspace no-inspector">
-      <aside class="filters">
-        <div class="filter-section">
-          <h3>Categories</h3>
-          <div id="category-list" class="pill-list"></div>
-        </div>
-        <div class="filter-section">
-          <h3>Asset Packs (CC0)</h3>
-          <div id="pack-list" class="pill-list"></div>
-        </div>
-      </aside>
+            <div class="sec">
+              <div class="sec-head"><span class="sec-title">Role for the game</span></div>
+              <div id="role-chips" class="role-chips"></div>
+              <div class="row"><input id="input-role" type="text" placeholder="Role (Player, Slime enemy, Ground tileset...)" /></div>
+              <div class="row"><input id="input-note" type="text" placeholder="Optional note (col 0-3 walk, tile 3,2...)" /></div>
+              <div class="btn-row">
+                <button id="btn-save-role" class="dbg-btn mini primary">Assign</button>
+                <button id="btn-remove-role" class="dbg-btn mini">Unassign</button>
+              </div>
+            </div>
 
-      <main class="catalog-main">
-        <div class="results-meta">
-          <span id="results-summary">Loading catalog...</span>
-          <span>Click any card to inspect tiles, preview animations, or assign a role</span>
-        </div>
-        <div id="asset-grid" class="asset-grid"></div>
-      </main>
+            <div id="insp-image-tools">
+              <div class="sec">
+                <div class="sec-head"><span class="sec-title">Sheet &amp; tile grid</span></div>
+                <div class="row">
+                  <label>View
+                    <select id="sheet-zoom">
+                      <option value="fit" selected>Fit</option>
+                      <option value="1">1&times;</option>
+                      <option value="2">2&times;</option>
+                      <option value="3">3&times;</option>
+                      <option value="4">4&times;</option>
+                      <option value="6">6&times;</option>
+                      <option value="8">8&times;</option>
+                    </select>
+                  </label>
+                  <button id="btn-sheet-fit" class="dbg-btn mini active" title="Fit the whole sheet (or right-click it)">Fit</button>
+                  <label><input id="grid-enabled" type="checkbox" checked /> Grid</label>
+                  <label>W <input id="grid-w" type="number" min="1" max="512" value="16" /></label>
+                  <label>H <input id="grid-h" type="number" min="1" max="512" value="16" /></label>
+                </div>
+                <div id="coord-readout" class="coord-readout"></div>
+                <div id="sheet-viewport" class="sheet-viewport">
+                  <div class="sheet-canvas-inner"><canvas id="sheet-canvas"></canvas></div>
+                </div>
+              </div>
 
-      <aside id="inspector" class="inspector hidden">
-        <div class="insp-header">
-          <div>
-            <h2 id="insp-title" class="insp-title">Asset</h2>
-            <div id="insp-meta" style="color: var(--muted); font-size: 11.5px; margin-top: 2px;"></div>
-          </div>
-          <button id="btn-close-insp" title="Close inspector">&times;</button>
-        </div>
+              <div class="sec">
+                <div class="sec-head"><span class="sec-title">Animation preview</span></div>
+                <div class="row">
+                  <label>Axis
+                    <select id="anim-axis">
+                      <option value="col">Down a column</option>
+                      <option value="row">Across a row</option>
+                    </select>
+                  </label>
+                  <label>Track <input id="anim-track" type="number" min="0" max="64" value="0" /></label>
+                </div>
+                <div class="row">
+                  <label>Frames <input id="anim-frames" type="number" min="1" max="64" value="4" /></label>
+                  <label>FPS <input id="anim-fps" type="number" min="1" max="30" value="8" /></label>
+                  <button id="btn-anim-toggle" class="dbg-btn mini active">Pause</button>
+                </div>
+                <div id="anim-stage" class="anim-stage"><canvas id="anim-canvas"></canvas></div>
+                <div class="btn-row">
+                  <span id="frames-status" class="frames-status">Saved</span>
+                  <button id="btn-frames-save" class="dbg-btn mini primary" title="Save W / H, axis and frame count for this asset (Ctrl+S)" disabled>Save frames</button>
+                  <button id="btn-frames-discard" class="dbg-btn mini" title="Revert to the last saved frame settings" disabled>Discard</button>
+                </div>
+              </div>
+            </div>
 
-        <div class="path-box">
-          <span id="insp-path"></span>
-          <button id="btn-copy-path" class="mini-btn" title="Copy the full path (e.g. E:\\...\\public\\library\\...)">Copy</button>
-          <button id="btn-open-app" class="mini-btn" title="Open with the default app">Open</button>
-          <button id="btn-open-folder" class="mini-btn" title="Show in Explorer">Folder</button>
-          <button id="btn-open-tab" class="mini-btn" title="Open in a new browser tab">Tab</button>
-        </div>
-
-        <!-- Role assignment -->
-        <div class="insp-box">
-          <h4>Assign Role for Game</h4>
-          <div id="role-chips" class="role-chips"></div>
-          <div class="field-row">
-            <input id="input-role" type="text" placeholder="Role (e.g. Player, Slime Enemy, Ground Tileset...)" />
-          </div>
-          <div class="field-row">
-            <input id="input-note" type="text" placeholder="Optional note (e.g. col 0-3 walk, tile 3,2...)" />
-          </div>
-          <div class="field-row">
-            <button id="btn-save-role" class="primary" style="flex:1;">Save Assignment</button>
-            <button id="btn-remove-role" class="danger">Unassign</button>
-          </div>
-        </div>
-
-        <!-- Image sheet + grid + live animation inspector -->
-        <div id="insp-image-tools" class="insp-box">
-          <h4>Sheet &amp; Tile Grid Inspector</h4>
-          <div class="field-row" style="font-size: 12px;">
-            <label>View
-              <select id="sheet-zoom">
-                <option value="fit" selected>Fit frame</option>
-                <option value="1">1&times;</option>
-                <option value="2">2&times;</option>
-                <option value="3">3&times;</option>
-                <option value="4">4&times;</option>
-                <option value="6">6&times;</option>
-                <option value="8">8&times;</option>
-              </select>
-            </label>
-            <button id="btn-sheet-fit" class="mini-btn active" title="Fit full sheet into preview (or right-click sheet)">Fit</button>
-            <label><input id="grid-enabled" type="checkbox" checked /> Grid</label>
-            <label>W <input id="grid-w" type="number" min="1" max="512" value="16" /></label>
-            <label>H <input id="grid-h" type="number" min="1" max="512" value="16" /></label>
-          </div>
-          <div id="coord-readout" class="coord-readout">Click any region on the sheet to zoom into it (right-click to Fit)</div>
-          <div id="sheet-viewport" class="sheet-viewport bg-checker">
-            <div class="sheet-canvas-inner">
-              <canvas id="sheet-canvas"></canvas>
+            <div id="insp-audio-tools" class="sec" style="display: none;">
+              <div class="sec-head">
+                <span class="sec-title">Audio preview</span>
+                <label class="note" style="display: inline-flex; gap: 5px; align-items: center;"><input id="audio-loop" type="checkbox" /> Loop</label>
+              </div>
+              <div class="row" style="justify-content: space-between;">
+                <span id="audio-track-label" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">&mdash;</span>
+                <span id="audio-status" class="audio-status">Stopped</span>
+              </div>
+              <audio id="insp-audio" controls style="width: 100%;"></audio>
             </div>
           </div>
-
-          <h4 style="margin-top: 6px;">Live Animation Preview</h4>
-          <div class="field-row" style="font-size: 12px;">
-            <label>Axis
-              <select id="anim-axis">
-                <option value="col">Vertical (down col)</option>
-                <option value="row">Horizontal (across row)</option>
-              </select>
-            </label>
-            <label>Track <input id="anim-track" type="number" min="0" max="64" value="0" /></label>
-            <label>Frames <input id="anim-frames" type="number" min="1" max="64" value="4" /></label>
-            <label>FPS <input id="anim-fps" type="number" min="1" max="30" value="8" /></label>
-            <button id="btn-anim-toggle" class="mini-btn active">Pause</button>
-          </div>
-          <div class="field-row" style="font-size: 12px;">
-            <span id="frames-status" class="frames-status">Saved</span>
-            <button id="btn-frames-save" class="primary" style="flex:1;" title="Save W/H, axis and frame count for this asset (Ctrl+S)" disabled>Save Frames (Ctrl+S)</button>
-            <button id="btn-frames-discard" class="danger" title="Revert to the last saved frame settings" disabled>Discard</button>
-          </div>
-          <div id="anim-stage" class="anim-stage bg-checker">
-            <canvas id="anim-canvas"></canvas>
-          </div>
         </div>
+      </div>
+    </aside>
 
-        <!-- Audio inspector -->
-        <div id="insp-audio-tools" class="insp-box" style="display: none;">
-          <div style="display: flex; justify-content: space-between; align-items: center;">
-            <h4>Audio Preview</h4>
-            <label style="font-size: 11.5px; color: var(--muted);"><input id="audio-loop" type="checkbox" /> Loop</label>
-          </div>
-          <div class="audio-now-playing">
-            <span id="audio-track-label" style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">—</span>
-            <span id="audio-status" class="audio-status-pill">Stopped</span>
-          </div>
-          <audio id="insp-audio" controls style="width: 100%;"></audio>
-        </div>
-      </aside>
-    </div>
-
-    <div id="toast" class="toast">Copied!</div>
+    <div id="toast" class="toast"></div>
     <script type="module" src="/src/catalog.ts"></script>
   </body>
 </html>

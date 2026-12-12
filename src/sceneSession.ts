@@ -14,14 +14,29 @@
 // is finished: when the mouse button is released (viewport drags, sliders, painting) or after a short quiet time
 // (typing, colour pickers, buttons).
 //
+// Create New Scene (top bar) writes a new scene file (grass-filled, same size prompt, lighting and ground tileset as
+// the open scene, the player in the middle) and index.json, then opens it. Rename Current Scene renames it on disk
+// right away (index.json + the file's `name`), so the name is not part of undo / dirty tracking.
+//
 // Shortcuts: Ctrl+P play / stop, Ctrl+Shift+P pause, Ctrl+S save, Ctrl+Z undo, Ctrl+Y / Ctrl+Shift+Z redo.
 
 import type { Camera2D } from './camera';
 import type { DebugPanel } from './debugPanel';
-import { cloneEntity, loadEntitiesAsync, saveEntitiesToDisk, type EntityDef } from './entities';
+import { cloneEntity, loadEntitiesAsync, PLAYER_ENTITY_ID, saveEntitiesToDisk, type EntityDef } from './entities';
+import { loadTerrainSet, TerrainCorners } from './groundTerrain';
 import type { VillageLevel } from './level';
 import { normalizeLightingSettings, storableLightingSettings } from './lightingPresets';
-import { cloneSceneData, loadSceneData, saveSceneData, type SceneData, type SceneIndexEntry } from './scene';
+import {
+  cloneSceneData,
+  loadSceneData,
+  renameSceneOnDisk,
+  saveSceneData,
+  saveSceneIndex,
+  SCENE_VERSION,
+  sceneIdFromName,
+  type SceneData,
+  type SceneIndexEntry,
+} from './scene';
 import type { SpriteBatcher } from './spriteBatcher';
 import type { TopbarSlots } from './topbar';
 import { UndoHistory, isTextEditing } from './undoHistory';
@@ -98,6 +113,8 @@ export class SceneSession {
   private elStatus!: HTMLElement;
   private elSave!: HTMLButtonElement;
   private elDiscard!: HTMLButtonElement;
+  private elNewScene!: HTMLButtonElement;
+  private elRenameScene!: HTMLButtonElement;
   private elUndo!: HTMLButtonElement;
   private elRedo!: HTMLButtonElement;
 
@@ -284,6 +301,90 @@ export class SceneSession {
     await this.open(this.sceneId);
   }
 
+  /** Create New Scene: asks for a name and a size, writes the scene file + index.json, then opens it. */
+  async createScene(): Promise<void> {
+    if (this.mode !== 'edit') return;
+    if (this.dirty && !window.confirm('There are unsaved changes (scene or base entities). Create a new scene and lose them?')) return;
+    const name = window.prompt('New scene name:', 'New Scene')?.trim();
+    if (!name) return;
+    const sizeTxt = window.prompt('Size in tiles (columns x rows):', `${this.level.mapCols}x${this.level.mapRows}`);
+    if (sizeTxt === null) return;
+    const m = /(\d+)\s*[x×*, ]\s*(\d+)/i.exec(sizeTxt);
+    const clamp = (n: number) => Math.max(4, Math.min(256, Math.round(n)));
+    const cols = clamp(m ? Number(m[1]) : this.level.mapCols);
+    const rows = clamp(m ? Number(m[2]) : this.level.mapRows);
+    const id = sceneIdFromName(name, this.scenes.map((s) => s.id));
+
+    // Ground: the open scene's tileset, filled with grass (or its first terrain) through the terrain set
+    const current = this.serialize();
+    const tileset = current.ground.tileset;
+    const set = await loadTerrainSet(tileset).catch(() => null);
+    const terrainId = set ? (set.get('grass')?.id ?? set.terrains[0]?.id ?? '') : '';
+    const fallbackTile = current.ground.tiles[0]?.[0] ?? 0;
+    const tiles = Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) =>
+      set && terrainId ? set.fillTile(terrainId, c, r) : fallbackTile));
+    let terrain: SceneData['ground']['terrain'];
+    if (set && terrainId) {
+      const corners = new TerrainCorners(cols, rows);
+      corners.ids.fill(terrainId);
+      terrain = corners.serialize();
+    }
+    const data: SceneData = {
+      version: SCENE_VERSION,
+      id,
+      name,
+      title: name,
+      size: { cols, rows },
+      lighting: cloneSceneData(current).lighting,
+      ground: { tileset, tilesetColumns: current.ground.tilesetColumns, tiles, ...(terrain ? { terrain } : {}) },
+      decals: [],
+      entities: this.level.getEntityDef(PLAYER_ENTITY_ID)
+        ? [{ entity: PLAYER_ENTITY_ID, x: Math.round(cols * 8), y: Math.round(rows * 8) }]
+        : [],
+    };
+
+    this.elStatus.textContent = 'Creating scene...';
+    const saved = await saveSceneData(data);
+    if (!saved.ok) {
+      this.elStatus.textContent = `Create failed (${id}.json): ${saved.error ?? 'unknown'}`;
+      return;
+    }
+    const list = [...this.scenes, { id, name }];
+    const indexed = await saveSceneIndex(list);
+    if (!indexed.ok) {
+      this.elStatus.textContent = `Create failed (index.json): ${indexed.error ?? 'unknown'}`;
+      return;
+    }
+    this.scenes.push({ id, name });
+    this.rebuildSceneOptions();
+    // Unsaved edits of the old scene were confirmed lost (open() reloads base entities edited since the last save)
+    await this.open(id);
+    this.elStatus.textContent = `Created ${id}.json`;
+  }
+
+  /** Rename Current Scene: renames it on disk right away (index.json and the scene file's name). */
+  async renameScene(): Promise<void> {
+    if (this.mode !== 'edit') return;
+    const entry = this.scenes.find((s) => s.id === this.sceneId);
+    const name = window.prompt('Rename scene:', entry?.name ?? this.level.sceneName)?.trim();
+    if (!name || name === (entry?.name ?? this.level.sceneName)) return;
+    const res = await renameSceneOnDisk(this.sceneId, name);
+    if (!res.ok) {
+      this.elStatus.textContent = `Rename failed: ${res.error ?? 'unknown'}`;
+      return;
+    }
+    if (entry) entry.name = name;
+    else this.scenes.push({ id: this.sceneId, name });
+    this.level.sceneName = name;
+    this.rebuildSceneOptions();
+    this.elStatus.textContent = `Renamed to "${name}"`;
+  }
+
+  private rebuildSceneOptions(): void {
+    this.elScene.replaceChildren(...this.scenes.map((s) => new Option(s.name, s.id)));
+    this.elScene.value = this.sceneId;
+  }
+
   private startPlaying(): void {
     this.mode = 'play';
     const pl = this.level.player;
@@ -301,6 +402,7 @@ export class SceneSession {
     Object.assign(lt, normalizeLightingSettings(data.lighting?.settings), views);
     this.panel?.setSceneLighting(data.lighting?.preset ?? 'default');
     this.panel?.entities.onSceneReloaded();
+    this.panel?.background.onSceneReloaded();
   }
 
   // --- Undo / redo ---
@@ -324,7 +426,8 @@ export class SceneSession {
    */
   private sceneKey(data: SceneData): string {
     const settings = data.lighting?.settings ? { ...data.lighting.settings, pointLightX: 0, pointLightY: 0 } : undefined;
-    return JSON.stringify({ ...data, lighting: { ...data.lighting, settings } });
+    // The name is renamed on disk right away (Rename Current Scene): not an edit to save or undo
+    return JSON.stringify({ ...data, name: '', lighting: { ...data.lighting, settings } });
   }
 
   /** Comparison key of the base entities, as entities.json would get them. */
@@ -381,16 +484,18 @@ export class SceneSession {
   private applyHistoryEntry(entry: HistoryEntry, verb: string): void {
     const lt = this.batcher.lighting;
     const point = { x: lt.pointLightX, y: lt.pointLightY };
+    const name = this.level.sceneName;
     // Bases first: the scene's instances resolve their base entity by id
     this.level.replaceEntityDefs(entry.entities.map(cloneEntity));
     this.apply(cloneSceneData(entry.data));
     lt.pointLightX = point.x;
     lt.pointLightY = point.y;
+    this.level.sceneName = name;
     // A base entity being edited stays in the Inspector (it was updated in place)
     const inspector = this.panel?.entities;
     if (inspector && !inspector.selectedBase) {
       const prop = entry.sel >= 0 ? this.level.getProps()[entry.sel] : undefined;
-      inspector.select(prop ? { kind: 'prop', prop } : null);
+      this.panel!.keepTabWhile(() => inspector.select(prop ? { kind: 'prop', prop } : null));
     }
     const dirty = this.isDirty(entry);
     this.setDirty(dirty, `${verb} · ${dirty ? 'Unsaved *' : 'Saved'}`);
@@ -416,6 +521,8 @@ export class SceneSession {
     this.elSave.disabled = m !== 'edit';
     this.elDiscard.disabled = m !== 'edit' || !this.dirty;
     this.elScene.disabled = m !== 'edit';
+    this.elNewScene.disabled = m !== 'edit';
+    this.elRenameScene.disabled = m !== 'edit';
     const h = this.history;
     // A pending edit is undoable too (undo() commits it first)
     this.elUndo.disabled = m !== 'edit' || !h || (!h.canUndo && !this.commitPending);
@@ -440,9 +547,9 @@ export class SceneSession {
       </div>
       <span id="sc-mode" class="mode-label"></span>`;
     slots.right.innerHTML = `
-      <select id="sc-scene" title="Open scene">
-        ${this.scenes.map((s) => `<option value="${s.id}">${s.name}</option>`).join('')}
-      </select>
+      <button id="sc-new-scene" class="tb-btn" title="Create a new scene file (public/data/scenes/<id>.json) and open it">Create New Scene</button>
+      <button id="sc-rename-scene" class="tb-btn" title="Rename the open scene (index.json and its scene file, right away)">Rename Current Scene</button>
+      <select id="sc-scene" title="Open scene"></select>
       <button id="sc-undo" class="tb-btn" title="Undo (Ctrl+Z)" disabled>&#8630;</button>
       <button id="sc-redo" class="tb-btn" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" disabled>&#8631;</button>
       <span id="sc-status" class="save-pill">Saved</span>
@@ -461,6 +568,16 @@ export class SceneSession {
     this.elDiscard = q('sc-discard');
     this.elUndo = q('sc-undo');
     this.elRedo = q('sc-redo');
+    this.elNewScene = q('sc-new-scene');
+    this.elRenameScene = q('sc-rename-scene');
+    this.rebuildSceneOptions();
+    this.elNewScene.addEventListener('click', () => {
+      this.createScene().catch((err) => {
+        console.error(err);
+        this.elStatus.textContent = `Create failed: ${err instanceof Error ? err.message : String(err)}`;
+      });
+    });
+    this.elRenameScene.addEventListener('click', () => { void this.renameScene(); });
 
     // Unity-style: Play toggles between playing and stopped
     this.elPlay.addEventListener('click', () => (this.mode === 'edit' ? this.play() : this.stop()));
@@ -484,7 +601,7 @@ export class SceneSession {
       });
     });
     // Buttons shouldn't keep keyboard focus (Space would press them again while playing)
-    for (const b of [this.elPlay, this.elPause, this.elReset, this.elStop, this.elSave, this.elDiscard, this.elUndo, this.elRedo]) {
+    for (const b of [this.elPlay, this.elPause, this.elReset, this.elStop, this.elSave, this.elDiscard, this.elUndo, this.elRedo, this.elNewScene, this.elRenameScene]) {
       b.addEventListener('mousedown', (e) => e.preventDefault());
     }
   }

@@ -42,5 +42,6 @@ when project-wide facts change, and use this file only for Claude-specific notes
 | `wgsl-shader-change` | Editing or adding any `.wgsl` shader or a pipeline in `spriteBatcher.ts`. |
 | `gpu-struct-layout-change` | Adding/changing fields in `Globals`, `SpriteInstance` or `LightData`. |
 | `process-spritesheet` | Turning a raw AI-generated spritesheet (magenta background) into an engine atlas. |
+| `editor-dock-layout` | Creating a new in-browser editor/tool page or refactoring an existing tool UI (reuses Scene/Text floating docks). |
 | `visual-check-handoff` | After any change that affects what's drawn. **Don't check visually; tell the user what to look at.** |
 | `git-commit-push` | Any commit / push. **Always commit and push straight to `main`; never create branches or PRs.** |

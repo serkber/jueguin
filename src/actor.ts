@@ -32,6 +32,12 @@ export interface ActorWorld {
   readonly worldHeight: number;
   /** False while build mode is on: Space / E place and cycle builds instead of attacking or lifting. */
   readonly attackEnabled: boolean;
+  /** True while a dialogue HUD is open: freezes player controls and pauses the NPC being spoken to. */
+  readonly dialogueActive: boolean;
+  /** The scene prop that initiated the active dialogue (if any), so its Wander pauses while talking. */
+  readonly dialogueSpeakerProp: PlacedProp | null;
+  /** Starts `dialogueId` (triggered by E on an entity with Trigger Dialogue). Returns true if opened. */
+  startDialogue(dialogueId: string, sourceProp: PlacedProp): boolean;
   /** The player (first instance driven by PlayerInput), or null when the scene has none. */
   readonly player: Actor | null;
   /** Prop in `box` closest to (fromX, fromY), optionally only those passing `accept`. */
@@ -93,6 +99,14 @@ export class PlayerInput extends Behaviour<'playerInput'> {
 
   update(): void {
     const a = this.actor;
+    if (a.world.dialogueActive) {
+      a.get(Locomotion)?.setInput(0, 0);
+      // Keep held flags synced so the E / Space press that ends the dialogue doesn't trigger an action right after
+      this.attackHeld = isDown('Space');
+      this.liftHeld = isDown('KeyE');
+      return;
+    }
+
     let mx = 0, my = 0;
     if (isDown('KeyA') || isDown('ArrowLeft')) mx -= 1;
     if (isDown('KeyD') || isDown('ArrowRight')) mx += 1;
@@ -116,6 +130,28 @@ export class PlayerInput extends Behaviour<'playerInput'> {
       if (attackPressed || liftPressed) carry.throwCarried();
       return;
     }
+
+    // E interacts with an entity carrying Trigger Dialogue in front of the player before attempting Lift & Throw
+    if (liftPressed) {
+      const interactBox = frontBox(a, 13, 8);
+      const talkTarget = a.world.findPropInBox(interactBox, a.x, a.feetCenterY, (p) => {
+        if (p === a.prop) return false;
+        const dlgId = getBehaviourParams(p.stamp, 'triggerDialogue')?.dialogue;
+        return !!dlgId;
+      });
+      if (talkTarget) {
+        const dlgId = getBehaviourParams(talkTarget.stamp, 'triggerDialogue')!.dialogue;
+        if (talkTarget.actor) {
+          talkTarget.actor.face(a.x - talkTarget.x, a.y - talkTarget.y);
+          talkTarget.actor.moving = false;
+        }
+        if (a.world.startDialogue(dlgId, talkTarget)) {
+          a.get(Locomotion)?.setInput(0, 0);
+          return;
+        }
+      }
+    }
+
     const attack = a.get(Attack);
     if (attack && attackDown) attack.holdSwing();
     // Only a fresh press hits (holding Space doesn't keep destroying things)
@@ -346,6 +382,11 @@ export class Wander extends Behaviour<'wander'> {
     const a = this.actor;
     const prop = a.prop;
     if (!prop || a.get(SeekPlayer)?.busy) return;
+    if (a.world.dialogueActive && a.world.dialogueSpeakerProp === prop) {
+      this.walking = false;
+      a.moving = false;
+      return;
+    }
     const p = this.params;
     const w = a.world;
     this.timer -= dt;
@@ -384,7 +425,7 @@ export class Wander extends Behaviour<'wander'> {
 const SEEK_NEAR_DIST = 32;
 
 /**
- * Walks straight up to the player once triggered (see VillageLevel.onCrushed), sliding along one axis when the
+ * Walks straight up to the player once triggered (see VillageLevel.onDied), sliding along one axis when the
  * direct step is blocked; on arrival it hops in front of them, then wanders around that spot.
  */
 export class SeekPlayer extends Behaviour<'seekPlayer'> {
@@ -394,11 +435,14 @@ export class SeekPlayer extends Behaviour<'seekPlayer'> {
   /** Seconds left of the celebration hops (0 = not hopping). */
   hopTimer = 0;
   private timer = 0;
+  /** Times it has been sent to the player since the scene started (picks Dialogue vs Dialogue 2+). */
+  private triggerCount = 0;
 
   reset(): void {
     this.active = false;
     this.hopTimer = 0;
     this.timer = 0;
+    this.triggerCount = 0;
   }
 
   /** Seeking or hopping: Wander waits meanwhile. */
@@ -406,13 +450,14 @@ export class SeekPlayer extends Behaviour<'seekPlayer'> {
     return this.active || this.hopTimer > 0;
   }
 
-  /** True if a thrown `by` entity crushing `victim` should send this actor to the player. */
-  matches(victimId: string, byId: string): boolean {
-    const p = this.params;
-    return p.whenCrushed !== '' && p.whenCrushed === victimId && p.crushedBy === byId;
+  /** True if the death of a `victimId` instance (any cause) should send this actor to the player. */
+  matches(victimId: string): boolean {
+    const id = this.params.whenDies;
+    return id !== '' && id === victimId;
   }
 
   trigger(): void {
+    this.triggerCount++;
     this.active = true;
     this.hopTimer = 0;
     this.timer = this.params.giveUpTime;
@@ -473,6 +518,10 @@ export class SeekPlayer extends Behaviour<'seekPlayer'> {
         this.hopTimer = p.hops * p.hopTime; // celebrate in front of the player
         sayHop(0);
       }
+      // Optional dialogue on arrival, on top of the hops (Wander stays paused while this prop is the speaker)
+      // First trigger: Dialogue; later ones: Dialogue 2+ (falls back to the first when empty)
+      const dialogue = this.triggerCount > 1 && p.dialogueRepeat ? p.dialogueRepeat : p.dialogue;
+      if (arrived && dialogue && !w.dialogueActive) w.startDialogue(dialogue, prop);
       this.active = false;
       a.moving = false;
       // Linger a moment next to the player, then wander around there

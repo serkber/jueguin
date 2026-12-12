@@ -29,10 +29,26 @@
         color: var(--text);
       }
       /* --topbar-h is set by src/topbar.ts (dev Scene editor only; production has no top bar) */
+      /* The game canvas fills the space the open docks leave free, so screen-space UI (dialogue box,
+         location title) is never drawn behind a dock. A collapsed dock (header only) or a missing one
+         (production) frees its side. Insets track the dock resize vars live. */
       canvas#game {
-        display: block; position: fixed; left: 0; top: var(--topbar-h, 0px);
-        width: 100vw; height: calc(100vh - var(--topbar-h, 0px));
+        display: block; position: fixed;
+        --game-left: 0px; --game-right: 0px; --game-bottom: 0px;
+        left: var(--game-left); right: var(--game-right);
+        top: var(--topbar-h, 0px); bottom: var(--game-bottom);
+        width: calc(100vw - var(--game-left) - var(--game-right));
+        height: calc(100vh - var(--topbar-h, 0px) - var(--game-bottom));
         outline: none; /* focusable (tabindex) so the game gets the keyboard on Play, no focus ring */
+      }
+      body:has(#outliner-root:not(:empty):not(.collapsed)) canvas#game {
+        --game-left: calc(var(--outliner-w) + 2 * var(--dock-gap));
+      }
+      body:has(#debug-root:not(:empty):not(.collapsed)) canvas#game {
+        --game-right: calc(var(--inspector-w) + 2 * var(--dock-gap));
+      }
+      body:has(#browser-root:not(:empty):not(.collapsed)) canvas#game {
+        --game-bottom: calc(var(--browser-h) + 2 * var(--dock-gap));
       }
 
       /* Collision debug readout (F2) only */
@@ -144,6 +160,8 @@
       .eb-cats .dbg-btn { white-space: nowrap; }
       .eb-cat-n { color: var(--dim); font-family: ui-monospace, Consolas, monospace; font-size: 10px; margin-left: 2px; }
       #browser-root.collapsed .eb-filters { display: none; }
+      .eb-actions { display: flex; gap: 4px; flex-shrink: 0; }
+      #browser-root.collapsed .eb-actions { display: none; }
       .eb-grid {
         flex: 1; overflow-y: auto; padding: 8px; display: grid; gap: 6px;
         grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); align-content: start;

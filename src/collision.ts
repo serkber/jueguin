@@ -26,8 +26,11 @@ export interface TileCell {
 }
 
 export class TileCollisionGrid {
+  /** Effective flags: props stamped over the ground's own flags. */
   readonly flags: Uint8Array;
   readonly occupantId: Int32Array;
+  /** Background (ground) collision painted in the scene, kept apart so props never erase it. */
+  readonly groundFlags: Uint8Array;
 
   constructor(
     readonly cols: number,
@@ -37,11 +40,27 @@ export class TileCollisionGrid {
     this.flags = new Uint8Array(cols * rows);
     this.occupantId = new Int32Array(cols * rows);
     this.occupantId.fill(-1);
+    this.groundFlags = new Uint8Array(cols * rows);
   }
 
+  /** Removes every prop: only the ground collision is left. */
   clear(): void {
-    this.flags.fill(COLLISION_NONE);
+    this.flags.set(this.groundFlags);
     this.occupantId.fill(-1);
+  }
+
+  /** Sets a cell's ground collision (`flag` 0 frees it); props stamped on the cell keep their own flags. */
+  setGroundFlags(col: number, row: number, flag: number): void {
+    if (!this.inBounds(col, row)) return;
+    const idx = row * this.cols + col;
+    const prev = this.groundFlags[idx];
+    this.groundFlags[idx] = flag;
+    const propFlags = this.occupantId[idx] >= 0 ? COLLISION_SOLID | COLLISION_BUILD : 0;
+    this.flags[idx] = (this.flags[idx] & ~prev) | flag | propFlags;
+  }
+
+  isGroundBlocked(col: number, row: number): boolean {
+    return this.inBounds(col, row) && this.groundFlags[row * this.cols + col] !== 0;
   }
 
   inBounds(col: number, row: number): boolean {
@@ -94,7 +113,7 @@ export class TileCollisionGrid {
       if (!this.inBounds(col, row)) continue;
       const idx = row * this.cols + col;
       if (this.occupantId[idx] === propId) {
-        this.flags[idx] &= ~flag;
+        this.flags[idx] = (this.flags[idx] & ~flag) | this.groundFlags[idx];
         this.occupantId[idx] = -1;
       }
     }

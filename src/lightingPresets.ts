@@ -4,15 +4,26 @@ export interface LightingPreset {
   id: string;
   name: string;
   builtIn?: boolean;
-  /** Built-in preset whose values were overwritten by the user (stored in localStorage; Revert restores the code values). */
+  /** Built-in preset whose values were overwritten by the user (stored in lightingPresets.json; Revert restores the code values). */
   overridden?: boolean;
   settings: LightingSettings;
 }
 
-/** Custom presets (array of LightingPreset). */
-const STORAGE_KEY = 'jueguin.lightingPresets.v1';
-/** User overwrites of built-in presets: { [builtInId]: LightingSettings }. */
-const OVERRIDES_KEY = 'jueguin.lightingPresetOverrides.v1';
+/**
+ * public/data/lightingPresets.json: `presets` holds the user's overwrites of built-in presets (an entry with a
+ * built-in's id) and custom presets (any other id). Built-in values themselves stay in this file (Revert target).
+ */
+interface LightingPresetsFile {
+  version: 1;
+  presets: { id: string; name: string; settings: LightingSettings }[];
+}
+
+const FILE_URL = '/data/lightingPresets.json';
+/** Dev save API (vite.config.ts). */
+const SAVE_URL = '/__api/lighting-presets';
+/** localStorage keys used before lightingPresets.json; read once to move their presets into the file. */
+const LEGACY_CUSTOM_KEY = 'jueguin.lightingPresets.v1';
+const LEGACY_OVERRIDES_KEY = 'jueguin.lightingPresetOverrides.v1';
 
 function rgb255(r: number, g: number, b: number): [number, number, number] {
   return [r / 255, g / 255, b / 255];
@@ -162,7 +173,16 @@ export function storableLightingSettings(s: LightingSettings): LightingSettings 
   return { ...cloneLightingSettings(s), showNormals: false, showRawMask: false };
 }
 
-function readJson(key: string): unknown {
+/** Stored presets: overwrites of built-ins (same id as the built-in) and custom presets. */
+let storedPresets: LightingPreset[] = [];
+
+function toStoredPreset(raw: unknown): LightingPreset | null {
+  const p = raw as Partial<LightingPreset> | null;
+  if (!p || typeof p.id !== 'string' || typeof p.name !== 'string' || !p.settings) return null;
+  return { id: p.id, name: p.name, settings: normalizeLightingSettings(p.settings) };
+}
+
+function readLegacyLocalStorage(key: string): unknown {
   try {
     const raw = localStorage.getItem(key);
     return raw ? JSON.parse(raw) : null;
@@ -171,53 +191,107 @@ function readJson(key: string): unknown {
   }
 }
 
-function writeJson(key: string, value: unknown): void {
+/** Presets that used to live in localStorage (before lightingPresets.json). */
+function readLegacyPresets(): LightingPreset[] {
+  const out: LightingPreset[] = [];
+  const overrides = readLegacyLocalStorage(LEGACY_OVERRIDES_KEY);
+  if (overrides && typeof overrides === 'object' && !Array.isArray(overrides)) {
+    for (const [id, settings] of Object.entries(overrides as Record<string, LightingSettings>)) {
+      const builtIn = BUILTIN_LIGHTING_PRESETS.find((b) => b.id === id);
+      if (builtIn && settings) out.push({ id, name: builtIn.name, settings: normalizeLightingSettings(settings) });
+    }
+  }
+  const custom = readLegacyLocalStorage(LEGACY_CUSTOM_KEY);
+  if (Array.isArray(custom)) {
+    for (const raw of custom) {
+      const p = toStoredPreset(raw);
+      if (p && !out.some((o) => o.id === p.id)) out.push(p);
+    }
+  }
+  return out;
+}
+
+function writeStoredPresets(): void {
+  const body: LightingPresetsFile = {
+    version: 1,
+    presets: storedPresets.map((p) => ({ id: p.id, name: p.name, settings: storableLightingSettings(p.settings) })),
+  };
+  void fetch(SAVE_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  }).then(async (res) => {
+    if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+  }).catch((err) => {
+    console.error('[LightingPresets] Could not save public/data/lightingPresets.json:', err);
+  });
+}
+
+/**
+ * Loads public/data/lightingPresets.json. Call once before using the other functions. Presets still stored in
+ * this browser's localStorage by older versions are moved into the file (and removed from localStorage).
+ */
+export async function initLightingPresets(): Promise<void> {
+  let fromFile: LightingPreset[] = [];
   try {
-    localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // Ignore storage quota / private mode errors
+    const res = await fetch(FILE_URL, { cache: 'no-store' });
+    if (res.ok) {
+      const parsed = await res.json() as Partial<LightingPresetsFile>;
+      if (Array.isArray(parsed.presets)) {
+        fromFile = parsed.presets.map(toStoredPreset).filter((p): p is LightingPreset => !!p);
+      }
+    }
+  } catch (err) {
+    console.warn('[LightingPresets] Could not load lightingPresets.json:', err);
+  }
+  storedPresets = fromFile;
+
+  const legacy = readLegacyPresets();
+  const toMove = legacy.filter((p) => !storedPresets.some((s) => s.id === p.id));
+  if (toMove.length > 0) {
+    storedPresets.push(...toMove);
+    writeStoredPresets();
+    console.info(`[LightingPresets] Moved ${toMove.length} preset(s) from localStorage into lightingPresets.json.`);
+  }
+  if (legacy.length > 0) {
+    try {
+      localStorage.removeItem(LEGACY_CUSTOM_KEY);
+      localStorage.removeItem(LEGACY_OVERRIDES_KEY);
+    } catch {
+      // Ignore storage errors
+    }
   }
 }
 
-function readCustomPresets(): LightingPreset[] {
-  const parsed = readJson(STORAGE_KEY);
-  if (!Array.isArray(parsed)) return [];
-  return parsed
-    .filter((p) => p && typeof p.id === 'string' && typeof p.name === 'string' && p.settings)
-    .map((p) => ({ id: p.id, name: p.name, builtIn: false, settings: normalizeLightingSettings(p.settings) }));
-}
-
-function readOverrides(): Record<string, LightingSettings> {
-  const parsed = readJson(OVERRIDES_KEY);
-  return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed as Record<string, LightingSettings> : {};
+function isBuiltinId(id: string): boolean {
+  return BUILTIN_LIGHTING_PRESETS.some((p) => p.id === id);
 }
 
 /** Built-in presets (with the user's overwrites applied) followed by custom presets. */
 export function loadLightingPresets(): LightingPreset[] {
-  const overrides = readOverrides();
   const builtIns = BUILTIN_LIGHTING_PRESETS.map((p) => {
-    const ov = overrides[p.id];
+    const ov = storedPresets.find((s) => s.id === p.id);
     return ov
-      ? { ...p, overridden: true, settings: normalizeLightingSettings(ov) }
+      ? { ...p, overridden: true, settings: cloneLightingSettings(ov.settings) }
       : { ...p, settings: cloneLightingSettings(p.settings) };
   });
-  return [...builtIns, ...readCustomPresets()];
+  const custom = storedPresets
+    .filter((p) => !isBuiltinId(p.id))
+    .map((p) => ({ id: p.id, name: p.name, builtIn: false, settings: cloneLightingSettings(p.settings) }));
+  return [...builtIns, ...custom];
 }
 
 /** Overwrites an existing preset (built-in or custom) with `settings`. */
 export function overwriteLightingPreset(id: string, settings: LightingSettings): LightingPreset[] {
-  if (BUILTIN_LIGHTING_PRESETS.some((p) => p.id === id)) {
-    const overrides = readOverrides();
-    overrides[id] = storableLightingSettings(settings);
-    writeJson(OVERRIDES_KEY, overrides);
+  const stored = storedPresets.find((p) => p.id === id);
+  if (stored) {
+    stored.settings = storableLightingSettings(settings);
   } else {
-    const custom = readCustomPresets();
-    const existing = custom.find((p) => p.id === id);
-    if (existing) {
-      existing.settings = storableLightingSettings(settings);
-      writeJson(STORAGE_KEY, custom);
-    }
+    const builtIn = BUILTIN_LIGHTING_PRESETS.find((p) => p.id === id);
+    if (!builtIn) return loadLightingPresets();
+    storedPresets.push({ id, name: builtIn.name, settings: storableLightingSettings(settings) });
   }
+  writeStoredPresets();
   return loadLightingPresets();
 }
 
@@ -231,22 +305,23 @@ export function saveLightingPresetAs(name: string, settings: LightingSettings): 
   if (sameName) {
     return { presets: overwriteLightingPreset(sameName.id, settings), savedId: sameName.id };
   }
-  const custom = readCustomPresets();
   const savedId = `custom-${Date.now().toString(36)}`;
-  custom.push({ id: savedId, name: trimmed, builtIn: false, settings: storableLightingSettings(settings) });
-  writeJson(STORAGE_KEY, custom);
+  storedPresets.push({ id: savedId, name: trimmed, settings: storableLightingSettings(settings) });
+  writeStoredPresets();
   return { presets: loadLightingPresets(), savedId };
 }
 
 /** Drops the user's overwrite of a built-in preset, restoring the values defined in this file. */
 export function revertBuiltinLightingPreset(id: string): LightingPreset[] {
-  const overrides = readOverrides();
-  delete overrides[id];
-  writeJson(OVERRIDES_KEY, overrides);
+  if (!isBuiltinId(id)) return loadLightingPresets();
+  storedPresets = storedPresets.filter((p) => p.id !== id);
+  writeStoredPresets();
   return loadLightingPresets();
 }
 
 export function deleteCustomLightingPreset(id: string): LightingPreset[] {
-  writeJson(STORAGE_KEY, readCustomPresets().filter((p) => p.id !== id));
+  if (isBuiltinId(id)) return loadLightingPresets();
+  storedPresets = storedPresets.filter((p) => p.id !== id);
+  writeStoredPresets();
   return loadLightingPresets();
 }

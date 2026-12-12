@@ -720,8 +720,7 @@ export function upgradeEntityDef(def: EntityDef): EntityDef {
   if (legacy.comeToPlayerWhen) {
     // Used to walk at twice its wander speed
     add('seekPlayer', {
-      whenCrushed: String(legacy.comeToPlayerWhen.crushed ?? ''),
-      crushedBy: String(legacy.comeToPlayerWhen.by ?? ''),
+      whenDies: String(legacy.comeToPlayerWhen.crushed ?? ''),
       speed: (Number(wander?.speed) || 16) * 2,
     });
     delete legacy.comeToPlayerWhen;
@@ -792,4 +791,37 @@ export async function saveEntitiesToDisk(entities: EntityDef[]): Promise<{ ok: b
 
 export function getDefaultEntities(): EntityDef[] {
   return DEFAULT_ENTITIES.map(cloneEntity);
+}
+
+/** Entity id that is not in `taken`: `base` (made id-safe), then `base_2`, `base_3`... */
+export function uniqueEntityId(base: string, taken: (id: string) => boolean): string {
+  const slug = base.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'entity';
+  if (!taken(slug)) return slug;
+  let n = 2;
+  while (taken(`${slug}_${n}`)) n++;
+  return `${slug}_${n}`;
+}
+
+/**
+ * A new base entity ("Create Entity" in the Scene's Entity browser): one 16px tile of the village tileset, no shadow,
+ * collision or behaviours; its texture is picked right after.
+ */
+export function makeBlankEntity(id: string, name: string): EntityDef {
+  return {
+    id,
+    name,
+    category: 'prop',
+    albedoUrl: VILLAGE_ALBEDO,
+    normalUrl: VILLAGE_NORMAL,
+    col: 0,
+    row: 0,
+    w: 1,
+    h: 1,
+    castShadow: false,
+    receiveSpriteAo: false,
+    shadowShape: 'box',
+    shadowDepth: 0.42,
+    shadowCells: makeBottomRectMask(1, 1, 0, 0),
+    collisionCells: makeBottomRectMask(1, 1, 0, 0),
+  };
 }

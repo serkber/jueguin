@@ -1,6 +1,7 @@
-// Text styles: named looks for screen-space text (font atlas, size, fill, outline, glow, shadow), authored in the
-// Text editor (texts.html) and stored in public/data/textStyles.json. `toRendererStyle()` turns one into the
-// uniforms of src/textRenderer.ts.
+// Text styles: named looks for screen-space text (font atlas, size, fill, outline, glow, shadow, and per-slot
+// keyframe animations), authored in the Text editor (texts.html) and stored in public/data/textStyles.json.
+// `toRendererStyle()` turns one into the uniforms of src/textRenderer.ts.
+import { normalizeTextAnimations, type TextAnimationDef } from './textAnimations';
 import type { GlyphInstance, ShapeOptions, TextStyle } from './textRenderer';
 
 export type TextAlign = 'left' | 'center' | 'right';
@@ -26,6 +27,8 @@ export interface TextStyleDef {
   outline: { enabled: boolean; color: string; alpha: number; width: number };
   glow: { enabled: boolean; color: string; alpha: number; radius: number };
   shadow: { enabled: boolean; color: string; alpha: number; x: number; y: number; softness: number };
+  /** Keyed animation clips (built-in 'intro' | 'idle' | 'outro', plus any future/custom animation types). */
+  animations: Record<string, TextAnimationDef>;
 }
 
 export interface TextStylesFile {
@@ -51,6 +54,7 @@ export function defaultTextStyle(id: string, name: string): TextStyleDef {
     outline: { enabled: true, color: '#2a1a10', alpha: 1, width: 4 },
     glow: { enabled: false, color: '#ffb040', alpha: 0.6, radius: 6 },
     shadow: { enabled: true, color: '#000000', alpha: 0.6, x: 0, y: 3, softness: 1.5 },
+    animations: {},
   };
 }
 
@@ -104,6 +108,7 @@ export function normalizeTextStyle(raw: unknown, fallbackId: string): TextStyleD
       y: num(shadow.y, d.shadow.y),
       softness: Math.max(0, num(shadow.softness, d.shadow.softness)),
     },
+    animations: normalizeTextAnimations(r.animations),
   };
 }
 

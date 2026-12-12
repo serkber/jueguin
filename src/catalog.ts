@@ -1,46 +1,11 @@
-// Interactive CC0 Asset Catalog, Tile/Grid Inspector, Spritesheet Animator & Role Tagger.
+// CC0 Asset Catalog page (catalog.html): Filters dock (left, F3), the shared asset grid (src/assetBrowser.ts) in the
+// centre stage, and the Inspector (right, F1) with the tile grid inspector, animation preview, frame overrides
+// (Save frames / Ctrl+S), audio preview and role tagging. Same floating-dock layout as the Scene and Text editors.
 
+import { AssetBrowser, type AssetBg } from './assetBrowser';
+import { loadAssetCatalog, type AssetItem, type CatalogOverrides, type GridHint } from './assetCatalog';
+import { installDockResizers } from './dockResize';
 import { mountTopbar } from './topbar';
-
-interface GridHint {
-  cols: number;
-  rows: number;
-  frameW: number;
-  frameH: number;
-  axis: 'col' | 'row' | 'tile';
-  frameCount: number;
-  layout: string;
-}
-
-interface AssetItem {
-  id: string;
-  name: string;
-  path: string;
-  url: string;
-  packId: string;
-  packName: string;
-  category: string;
-  license?: string;
-  type: 'image' | 'audio';
-  ext: string;
-  width: number;
-  height: number;
-  sizeBytes: number;
-  gridHint: GridHint | null;
-}
-
-interface CatalogData {
-  generatedAt: string;
-  license: string;
-  totalCount: number;
-  packs: { id: string; name: string; license?: string; author?: string; sourceUrl?: string; mirrorUrl?: string }[];
-  categories: string[];
-  items: AssetItem[];
-}
-
-interface CatalogOverrides {
-  gridHints: Record<string, GridHint>;
-}
 
 interface Assignment {
   role: string;
@@ -48,6 +13,8 @@ interface Assignment {
 }
 
 const STORAGE_KEY = 'jueguin.assetAssignments.v1';
+const DOCK_SIZES_KEY = 'jueguin.catalog.dockSizes.v1';
+const BROWSER_PREFS_KEY = 'jueguin.catalog.browser.v1';
 const ROLE_PRESETS = [
   'Player', 'NPC', 'Enemy', 'Boss',
   'Ground Tileset', 'Wall Tileset', 'Props',
@@ -73,26 +40,33 @@ function showToast(msg: string): void {
   window.setTimeout(() => el.classList.remove('show'), 1700);
 }
 
-async function main() {
-  mountTopbar('catalog');
-  const resp = await fetch('/library/catalog.json');
-  if (!resp.ok) throw new Error(`Failed to load /library/catalog.json (HTTP ${resp.status}). Run: npm.cmd run assets:fetch`);
-  const catalog: CatalogData = await resp.json();
+function setupDock(dock: HTMLElement, hotkey: string, bodyCollapsedClass: string): void {
+  const toggle = () => {
+    const collapsed = dock.classList.toggle('collapsed');
+    document.body.classList.toggle(bodyCollapsedClass, collapsed);
+  };
+  dock.querySelector('.dock-collapse')?.addEventListener('click', toggle);
+  window.addEventListener('keydown', (e) => {
+    if (e.code === hotkey) {
+      e.preventDefault();
+      toggle();
+    }
+  });
+}
 
-  // Per-asset frame/grid overrides saved from this tool (public/data/catalog-overrides.json, served by the dev API)
-  // win over auto-detected hints
-  let overrides: CatalogOverrides = { gridHints: {} };
-  try {
-    const r = await fetch('/__api/catalog-overrides', { cache: 'no-store' });
-    if (r.ok) overrides = await r.json();
-    overrides.gridHints ??= {};
-  } catch {
-    overrides = { gridHints: {} };
-  }
-  for (const item of catalog.items) {
-    const o = overrides.gridHints[item.id];
-    if (o) item.gridHint = o;
-  }
+async function main() {
+  const topbar = mountTopbar('catalog');
+  topbar.right.innerHTML = `
+    <button id="btn-copy-brief" class="tb-btn" title="Copy a Markdown list of the assigned assets to paste into chat">Copy assigned for chat</button>
+    <button id="btn-clear-assigned" class="tb-btn" title="Clear all role assignments">Clear roles</button>`;
+  for (const b of topbar.right.querySelectorAll('button')) b.addEventListener('mousedown', (e) => e.preventDefault());
+
+  setupDock(document.querySelector<HTMLElement>('#outliner-root')!, 'F3', 'outliner-collapsed');
+  setupDock(document.querySelector<HTMLElement>('#debug-root')!, 'F1', 'inspector-collapsed');
+  installDockResizers(undefined, DOCK_SIZES_KEY);
+
+  const { catalog, overrides: loadedOverrides } = await loadAssetCatalog();
+  let overrides: CatalogOverrides = loadedOverrides;
 
   // Absolute project folder from the dev server (so "copy path" gives E:\...\public\library\... on Windows)
   let projectRoot: { root: string; sep: string } | null = null;
@@ -132,44 +106,28 @@ async function main() {
   }
 
   let assignments = loadAssignments();
-  let activeCategory = 'ALL';
-  let activePack = 'ALL';
-  let onlyAssigned = false;
-  let searchQuery = '';
-  let thumbZoom = 3;
-  let bgClass = 'bg-checker';
   let selectedItem: AssetItem | null = null;
   let activeImage: HTMLImageElement | null = null;
   let currentSheetScale = 1;
   let pinnedCell: { col: number; row: number } | null = null;
   let animPlaying = true;
+  let framesDirty = false;
 
-  // Unified audio playback state: inspAudio is the SINGLE audio player so the right-hand
-  // control and grid card buttons are always 100% in sync.
+  // Unified audio playback state: inspAudio is the SINGLE audio player so the Inspector control and the grid card
+  // buttons are always in sync.
   let loadedAudioId: string | null = null;
 
-  // DOM elements
-  const workspace = document.querySelector<HTMLDivElement>('#workspace')!;
-  const searchEl = document.querySelector<HTMLInputElement>('#search')!;
-  const catListEl = document.querySelector<HTMLDivElement>('#category-list')!;
-  const packListEl = document.querySelector<HTMLDivElement>('#pack-list')!;
-  const gridEl = document.querySelector<HTMLDivElement>('#asset-grid')!;
-  const summaryEl = document.querySelector<HTMLSpanElement>('#results-summary')!;
-  const assignedCountEl = document.querySelector<HTMLSpanElement>('#assigned-count')!;
-  const btnFilterAssigned = document.querySelector<HTMLButtonElement>('#btn-filter-assigned')!;
-  const btnCopyBrief = document.querySelector<HTMLButtonElement>('#btn-copy-brief')!;
-  const btnClearAssigned = document.querySelector<HTMLButtonElement>('#btn-clear-assigned')!;
-
   // Inspector elements
-  const inspectorEl = document.querySelector<HTMLElement>('#inspector')!;
-  const inspTitle = document.querySelector<HTMLHeadingElement>('#insp-title')!;
-  const inspMeta = document.querySelector<HTMLDivElement>('#insp-meta')!;
-  const inspPath = document.querySelector<HTMLSpanElement>('#insp-path')!;
+  const inspEmpty = document.querySelector<HTMLElement>('#insp-empty')!;
+  const inspContent = document.querySelector<HTMLElement>('#insp-content')!;
+  const inspTitle = document.querySelector<HTMLElement>('#insp-title')!;
+  const inspMeta = document.querySelector<HTMLElement>('#insp-meta')!;
+  const inspPath = document.querySelector<HTMLElement>('#insp-path')!;
   const roleChipsEl = document.querySelector<HTMLDivElement>('#role-chips')!;
   const inputRole = document.querySelector<HTMLInputElement>('#input-role')!;
   const inputNote = document.querySelector<HTMLInputElement>('#input-note')!;
-  const imgToolsEl = document.querySelector<HTMLDivElement>('#insp-image-tools')!;
-  const audioToolsEl = document.querySelector<HTMLDivElement>('#insp-audio-tools')!;
+  const imgToolsEl = document.querySelector<HTMLElement>('#insp-image-tools')!;
+  const audioToolsEl = document.querySelector<HTMLElement>('#insp-audio-tools')!;
   const inspAudio = document.querySelector<HTMLAudioElement>('#insp-audio')!;
   const audioLoopEl = document.querySelector<HTMLInputElement>('#audio-loop')!;
   const audioTrackLabel = document.querySelector<HTMLSpanElement>('#audio-track-label')!;
@@ -196,7 +154,81 @@ async function main() {
   const framesStatusEl = document.querySelector<HTMLSpanElement>('#frames-status')!;
   const btnFramesSave = document.querySelector<HTMLButtonElement>('#btn-frames-save')!;
   const btnFramesDiscard = document.querySelector<HTMLButtonElement>('#btn-frames-discard')!;
-  let framesDirty = false;
+
+  // --- Asset grid (shared with the Scene editor's texture picker) ---
+
+  const isAudioPlaying = () => Boolean(loadedAudioId) && !inspAudio.paused && !inspAudio.ended;
+
+  const browser = new AssetBrowser(catalog, {
+    storageKey: BROWSER_PREFS_KEY,
+    pinnedFilters: [{ id: 'assigned', label: '★ Assigned', test: (i) => !!assignments[i.id] }],
+    extraSearch: (i) => `${assignments[i.id]?.role ?? ''} ${assignments[i.id]?.note ?? ''}`,
+    decorateCard: (item, card, thumb, body) => {
+      const asg = assignments[item.id];
+      if (asg) {
+        card.classList.add('marked');
+        const rb = document.createElement('span');
+        rb.className = 'ab-badge tl';
+        rb.textContent = asg.role;
+        thumb.appendChild(rb);
+      }
+      if (item.type === 'audio') {
+        const active = loadedAudioId === item.id && isAudioPlaying();
+        const play = document.createElement('button');
+        play.className = `dbg-btn mini ab-audio-btn${active ? ' active' : ''}`;
+        play.dataset.audioId = item.id;
+        play.textContent = active ? '❚❚ Pause' : '▶ Play';
+        play.addEventListener('click', (e) => {
+          e.stopPropagation();
+          if (loadedAudioId === item.id && selectedItem?.id === item.id) {
+            if (inspAudio.paused) inspAudio.play().catch(() => {});
+            else inspAudio.pause();
+          } else {
+            browser.setSelected(item);
+            openInspector(item, true);
+          }
+        });
+        thumb.appendChild(play);
+      }
+      const mk = (label: string, title: string, fn: () => void) => {
+        const b = document.createElement('button');
+        b.className = 'dbg-btn mini';
+        b.textContent = label;
+        b.title = title;
+        b.addEventListener('click', (e) => {
+          e.stopPropagation();
+          fn();
+        });
+        b.addEventListener('dblclick', (e) => e.stopPropagation());
+        return b;
+      };
+      body.append(
+        mk('Open', 'Open with the default app', () => void openAsset(item, 'app')),
+        mk('Path', 'Copy the full asset path', () => void copyFullPath(item)),
+      );
+    },
+    onSelect: (item) => openInspector(item, item.type === 'audio'),
+    onBackground: (bg) => applyPreviewBg(bg),
+  });
+
+  const filtersBody = document.querySelector<HTMLElement>('#filters-body')!;
+  filtersBody.appendChild(browser.filtersEl);
+  const stage = document.querySelector<HTMLElement>('#stage')!;
+  stage.innerHTML = '';
+  stage.appendChild(browser.gridHostEl);
+
+  let previewBg: AssetBg = browser.background;
+  function applyPreviewBg(bg: AssetBg): void {
+    for (const el of [sheetViewport, animStage]) {
+      el.classList.remove(previewBg);
+      el.classList.add(bg);
+    }
+    previewBg = bg;
+  }
+  sheetViewport.classList.add(previewBg);
+  animStage.classList.add(previewBg);
+
+  // --- Audio ---
 
   function stopAudio(): void {
     inspAudio.pause();
@@ -205,14 +237,13 @@ async function main() {
   }
 
   function syncAudioUi(): void {
-    const isPlaying = Boolean(loadedAudioId) && !inspAudio.paused && !inspAudio.ended;
-    audioStatusEl.textContent = isPlaying ? 'Playing' : loadedAudioId ? 'Paused' : 'Stopped';
-    audioStatusEl.classList.toggle('playing', isPlaying);
-
-    // Update play/pause labels on visible audio cards without rebuilding the DOM
-    gridEl.querySelectorAll<HTMLButtonElement>('button[data-audio-id]').forEach((btn) => {
-      const active = btn.dataset.audioId === loadedAudioId && isPlaying;
-      btn.textContent = active ? '⏸ Pause' : '▶ Play Audio';
+    const playing = isAudioPlaying();
+    audioStatusEl.textContent = playing ? 'Playing' : loadedAudioId ? 'Paused' : 'Stopped';
+    audioStatusEl.classList.toggle('playing', playing);
+    // Update the play / pause labels on visible audio cards without rebuilding the grid
+    browser.gridHostEl.querySelectorAll<HTMLButtonElement>('button[data-audio-id]').forEach((btn) => {
+      const active = btn.dataset.audioId === loadedAudioId && playing;
+      btn.textContent = active ? '❚❚ Pause' : '▶ Play';
       btn.classList.toggle('active', active);
     });
   }
@@ -224,187 +255,14 @@ async function main() {
     inspAudio.loop = audioLoopEl.checked;
   });
 
-  function updateAssignedHeader(): void {
-    const count = Object.keys(assignments).length;
-    assignedCountEl.textContent = String(count);
-    btnFilterAssigned.classList.toggle('active', onlyAssigned);
-  }
-
-  function matchesFilters(item: AssetItem): boolean {
-    if (onlyAssigned && !assignments[item.id]) return false;
-    if (activeCategory !== 'ALL' && item.category !== activeCategory) return false;
-    if (activePack !== 'ALL' && item.packId !== activePack) return false;
-    if (searchQuery) {
-      const asg = assignments[item.id];
-      const hay = `${item.name} ${item.id} ${item.category} ${item.packName} ${item.width}x${item.height} ${item.gridHint?.layout ?? ''} ${asg?.role ?? ''} ${asg?.note ?? ''}`.toLowerCase();
-      for (const token of searchQuery.toLowerCase().split(/\s+/)) {
-        if (token && !hay.includes(token)) return false;
-      }
-    }
-    return true;
-  }
-
-  function renderSidebars(): void {
-    catListEl.innerHTML = '';
-    const preferredOrder = ['Characters', 'Animals', 'Monsters', 'Tilesets & Props', 'Weapons', 'Items', 'FX & Particles', 'UI & Fonts', 'Audio', 'Misc'];
-    // Known categories first in a fixed order, then any new category from catalog.json so none is ever hidden.
-    const catOrder = [
-      ...preferredOrder.filter((c) => catalog.categories.includes(c)),
-      ...catalog.categories.filter((c) => !preferredOrder.includes(c)),
-    ];
-
-    const makePill = (label: string, count: number, active: boolean, onClick: () => void) => {
-      const b = document.createElement('button');
-      b.className = `pill${active ? ' active' : ''}`;
-      b.innerHTML = `<span>${label}</span><span class="count">${count}</span>`;
-      b.addEventListener('click', onClick);
-      return b;
-    };
-
-    catListEl.appendChild(makePill('All Assets', catalog.items.length, activeCategory === 'ALL' && !onlyAssigned, () => {
-      activeCategory = 'ALL';
-      onlyAssigned = false;
-      refresh();
-    }));
-
-    const assignedTotal = Object.keys(assignments).length;
-    catListEl.appendChild(makePill('★ Assigned', assignedTotal, onlyAssigned, () => {
-      onlyAssigned = !onlyAssigned;
-      refresh();
-    }));
-
-    for (const cat of catOrder) {
-      const cnt = catalog.items.filter((i) => i.category === cat).length;
-      catListEl.appendChild(makePill(cat, cnt, !onlyAssigned && activeCategory === cat, () => {
-        activeCategory = cat;
-        onlyAssigned = false;
-        refresh();
-      }));
-    }
-
-    packListEl.innerHTML = '';
-    packListEl.appendChild(makePill('All Packs', catalog.items.length, activePack === 'ALL', () => {
-      activePack = 'ALL';
-      refresh();
-    }));
-    for (const p of catalog.packs) {
-      const cnt = catalog.items.filter((i) => i.packId === p.id).length;
-      const shortName = p.name.replace(/\s*\([^)]*\)/, '');
-      packListEl.appendChild(makePill(shortName, cnt, activePack === p.id, () => {
-        activePack = p.id;
-        refresh();
-      }));
-    }
-  }
-
-  function renderGrid(): void {
-    const filtered = catalog.items.filter(matchesFilters);
-    summaryEl.textContent = `Showing ${filtered.length} of ${catalog.totalCount} CC0 assets`;
-    gridEl.innerHTML = '';
-
-    const isPlayingNow = Boolean(loadedAudioId) && !inspAudio.paused && !inspAudio.ended;
-    const frag = document.createDocumentFragment();
-
-    for (const item of filtered) {
-      const asg = assignments[item.id];
-      const card = document.createElement('div');
-      card.className = `card${selectedItem?.id === item.id ? ' selected' : ''}${asg ? ' is-assigned' : ''}`;
-
-      const thumb = document.createElement('div');
-      thumb.className = `card-thumb ${bgClass}`;
-
-      if (asg) {
-        const rb = document.createElement('span');
-        rb.className = 'badge-role';
-        rb.textContent = asg.role;
-        thumb.appendChild(rb);
-      }
-
-      const corner = document.createElement('span');
-      corner.className = 'badge-corner';
-      corner.textContent = item.type === 'image' ? `${item.width}×${item.height}` : item.ext.toUpperCase();
-      thumb.appendChild(corner);
-
-      if (item.gridHint) {
-        const gb = document.createElement('span');
-        gb.className = 'badge-grid';
-        gb.textContent = item.gridHint.layout;
-        thumb.appendChild(gb);
-      }
-
-      if (item.type === 'image') {
-        const img = document.createElement('img');
-        img.loading = 'lazy';
-        img.src = item.url;
-        img.alt = item.name;
-        // Scale up by thumbZoom for small pixel art, but always fit proportionally inside the 168x114 card box
-        const s = Math.min(thumbZoom, 168 / Math.max(1, item.width), 114 / Math.max(1, item.height));
-        img.style.width = `${Math.max(1, Math.round(item.width * s))}px`;
-        img.style.height = `${Math.max(1, Math.round(item.height * s))}px`;
-        thumb.appendChild(img);
-      } else {
-        const activeThis = loadedAudioId === item.id && isPlayingNow;
-        const playBtn = document.createElement('button');
-        playBtn.dataset.audioId = item.id;
-        playBtn.className = activeThis ? 'active' : '';
-        playBtn.textContent = activeThis ? '⏸ Pause' : '▶ Play Audio';
-        playBtn.addEventListener('click', (e) => {
-          e.stopPropagation();
-          if (loadedAudioId === item.id && selectedItem?.id === item.id) {
-            if (inspAudio.paused) inspAudio.play().catch(() => {});
-            else inspAudio.pause();
-          } else {
-            // Always open in right-hand inspector so controls & metadata reflect what is playing
-            openInspector(item, true);
-          }
-        });
-        thumb.appendChild(playBtn);
-      }
-
-      const body = document.createElement('div');
-      body.className = 'card-body';
-
-      const title = document.createElement('div');
-      title.className = 'card-title';
-      title.title = item.id;
-      title.textContent = item.name;
-
-      const sub = document.createElement('div');
-      sub.className = 'card-sub';
-      const packSpan = document.createElement('span');
-      packSpan.textContent = `${item.category} · ${item.packId}`;
-      const openBtn = document.createElement('button');
-      openBtn.className = 'mini-btn';
-      openBtn.textContent = 'Open';
-      openBtn.title = 'Open with the default app';
-      openBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        void openAsset(item, 'app');
-      });
-      const copyBtn = document.createElement('button');
-      copyBtn.className = 'mini-btn';
-      copyBtn.textContent = 'Path';
-      copyBtn.title = 'Copy full asset path';
-      copyBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        void copyFullPath(item);
-      });
-      sub.append(packSpan, openBtn, copyBtn);
-      body.append(title, sub);
-
-      card.append(thumb, body);
-      card.addEventListener('click', () => openInspector(item, item.type === 'audio'));
-      frag.appendChild(card);
-    }
-    gridEl.appendChild(frag);
-  }
+  // --- Roles ---
 
   function renderRoleChips(): void {
     roleChipsEl.innerHTML = '';
     const current = inputRole.value.trim();
     for (const preset of ROLE_PRESETS) {
       const b = document.createElement('button');
-      b.className = `role-chip${current.toLowerCase() === preset.toLowerCase() ? ' active' : ''}`;
+      b.className = `dbg-btn mini role-chip${current.toLowerCase() === preset.toLowerCase() ? ' active' : ''}`;
       b.textContent = preset;
       b.addEventListener('click', () => {
         inputRole.value = preset;
@@ -429,8 +287,10 @@ async function main() {
       showToast(`Assigned "${role}"`);
     }
     renderRoleChips();
-    refresh();
+    browser.refresh();
   }
+
+  // --- Sheet & tile grid ---
 
   function computeSheetScale(w: number, h: number): number {
     const mode = sheetZoomEl.value;
@@ -459,8 +319,7 @@ async function main() {
       sheetCanvas.height = ch;
     }
 
-    // Use smooth downsampling when fitting huge sheets (< 1x) so thin 1px outlines don't vanish,
-    // and strict nearest-neighbor when at >= 1x so pixel art is razor-sharp.
+    // Smooth downsampling when fitting huge sheets (< 1x) so thin outlines don't vanish, nearest-neighbour at >= 1x
     sheetCtx.imageSmoothingEnabled = scale < 1;
     sheetCtx.clearRect(0, 0, cw, ch);
     sheetCtx.drawImage(activeImage, 0, 0, cw, ch);
@@ -468,9 +327,9 @@ async function main() {
     const gw = Math.max(1, Number(gridWEl.value) || 16);
     const gh = Math.max(1, Number(gridHEl.value) || 16);
 
-    // Draw grid lines whenever cells are at least 6 screen pixels wide so dense grids don't turn solid cyan
+    // Grid lines only when cells are at least 6 screen px wide, so dense grids don't turn solid
     if (gridEnabledEl.checked && gw * scale >= 6 && gh * scale >= 6) {
-      sheetCtx.strokeStyle = 'rgba(56, 189, 248, 0.45)';
+      sheetCtx.strokeStyle = 'rgba(122, 180, 255, 0.45)';
       sheetCtx.lineWidth = 1;
       sheetCtx.beginPath();
       for (let x = 0; x <= w; x += gw) {
@@ -486,51 +345,41 @@ async function main() {
       sheetCtx.stroke();
     }
 
-    if (highlightFrame) {
-      sheetCtx.strokeStyle = '#facc15';
+    const cellRect = (c: { col: number; row: number }, color: string) => {
+      sheetCtx.strokeStyle = color;
       sheetCtx.lineWidth = 2;
       sheetCtx.strokeRect(
-        Math.round(highlightFrame.col * gw * scale) + 1,
-        Math.round(highlightFrame.row * gh * scale) + 1,
+        Math.round(c.col * gw * scale) + 1,
+        Math.round(c.row * gh * scale) + 1,
         Math.max(2, Math.round(gw * scale) - 2),
         Math.max(2, Math.round(gh * scale) - 2),
       );
-    }
-
-    if (pinnedCell) {
-      sheetCtx.strokeStyle = '#10b981';
-      sheetCtx.lineWidth = 2;
-      sheetCtx.strokeRect(
-        Math.round(pinnedCell.col * gw * scale) + 1,
-        Math.round(pinnedCell.row * gh * scale) + 1,
-        Math.max(2, Math.round(gw * scale) - 2),
-        Math.max(2, Math.round(gh * scale) - 2),
-      );
-    }
+    };
+    if (highlightFrame) cellRect(highlightFrame, '#facc15');
+    if (pinnedCell) cellRect(pinnedCell, '#6be3a0');
   }
 
   function scrollSheetToImagePoint(px: number, py: number): void {
     const targetLeft = sheetCanvas.offsetLeft + px * currentSheetScale - sheetViewport.clientWidth / 2;
     const targetTop = sheetCanvas.offsetTop + py * currentSheetScale - sheetViewport.clientHeight / 2;
-    sheetViewport.scrollTo({
-      left: Math.max(0, targetLeft),
-      top: Math.max(0, targetTop),
-      behavior: 'smooth',
-    });
+    sheetViewport.scrollTo({ left: Math.max(0, targetLeft), top: Math.max(0, targetTop), behavior: 'smooth' });
   }
+
+  const FIT_HINT = 'Click a cell to zoom into it (right-click: Fit)';
 
   function setSheetFit(): void {
     sheetZoomEl.value = 'fit';
     drawSheetCanvas();
     sheetViewport.scrollTo({ left: 0, top: 0 });
-    coordReadout.textContent = 'Click any region on the sheet to zoom into it (right-click to Fit)';
+    coordReadout.textContent = FIT_HINT;
   }
 
   /** Fills W/H/axis/frames from the item's saved (or auto-detected) hint and clears the dirty flag. */
   function loadFrameInputs(item: AssetItem): void {
     const hint = item.gridHint;
-    const defaultFw = hint?.frameW ?? (item.width % 16 === 0 && item.height % 16 === 0 ? 16 : item.width);
-    const defaultFh = hint?.frameH ?? (item.width % 16 === 0 && item.height % 16 === 0 ? 16 : item.height);
+    const tiles16 = item.width % 16 === 0 && item.height % 16 === 0;
+    const defaultFw = hint?.frameW ?? (tiles16 ? 16 : item.width);
+    const defaultFh = hint?.frameH ?? (tiles16 ? 16 : item.height);
     gridWEl.value = String(defaultFw);
     gridHEl.value = String(defaultFh);
     animAxisEl.value = hint?.axis === 'col' ? 'col' : 'row';
@@ -542,7 +391,7 @@ async function main() {
 
   function setFramesDirty(dirty: boolean): void {
     framesDirty = dirty;
-    framesStatusEl.textContent = dirty ? '● Unsaved' : 'Saved';
+    framesStatusEl.textContent = dirty ? 'Unsaved *' : 'Saved';
     framesStatusEl.classList.toggle('dirty', dirty);
     btnFramesSave.disabled = !dirty;
     btnFramesDiscard.disabled = !dirty;
@@ -575,7 +424,7 @@ async function main() {
     overrides = next;
     item.gridHint = hint;
     setFramesDirty(false);
-    renderGrid();
+    browser.renderGrid();
     showToast(`Saved frames for ${item.name}: ${hint.layout}`);
   }
 
@@ -585,14 +434,28 @@ async function main() {
     drawSheetCanvas();
   }
 
+  // --- Inspector ---
+
+  function closeInspector(): void {
+    selectedItem = null;
+    activeImage = null;
+    stopAudio();
+    inspContent.style.display = 'none';
+    inspEmpty.style.display = '';
+    browser.setSelected(null);
+  }
+
   function openInspector(item: AssetItem, autoPlayAudio = false): void {
     if (framesDirty && selectedItem && selectedItem.id !== item.id
-      && !window.confirm(`Discard unsaved frame settings for "${selectedItem.name}"?`)) return;
+      && !window.confirm(`Discard unsaved frame settings for "${selectedItem.name}"?`)) {
+      browser.setSelected(selectedItem);
+      return;
+    }
     if (!selectedItem || selectedItem.id !== item.id) setFramesDirty(false);
     selectedItem = item;
     pinnedCell = null;
-    workspace.classList.remove('no-inspector');
-    inspectorEl.classList.remove('hidden');
+    inspEmpty.style.display = 'none';
+    inspContent.style.display = '';
 
     inspTitle.textContent = item.name;
     const kb = (item.sizeBytes / 1024).toFixed(1);
@@ -610,19 +473,16 @@ async function main() {
     renderRoleChips();
 
     if (item.type === 'image') {
-      // Stop any playing sound when switching to an image so audio never lingers out-of-sync
-      if (loadedAudioId) {
-        stopAudio();
-      }
-      imgToolsEl.style.display = 'flex';
+      // Stop any playing sound when switching to an image so audio never lingers
+      if (loadedAudioId) stopAudio();
+      imgToolsEl.style.display = '';
       audioToolsEl.style.display = 'none';
 
       animTrackEl.value = '0';
       loadFrameInputs(item);
-
-      // Always adapt to frame by default so large spritesheets are 100% visible immediately
+      // Fit by default so large spritesheets are fully visible immediately
       sheetZoomEl.value = 'fit';
-      coordReadout.textContent = 'Click any region on the sheet to zoom into it (right-click to Fit)';
+      coordReadout.textContent = FIT_HINT;
 
       const img = new Image();
       img.onload = () => {
@@ -635,7 +495,7 @@ async function main() {
     } else {
       activeImage = null;
       imgToolsEl.style.display = 'none';
-      audioToolsEl.style.display = 'flex';
+      audioToolsEl.style.display = '';
 
       audioTrackLabel.textContent = `${item.name} (${item.ext.toUpperCase()})`;
       audioTrackLabel.title = item.path;
@@ -653,14 +513,6 @@ async function main() {
       }
       syncAudioUi();
     }
-
-    renderGrid();
-  }
-
-  function refresh(): void {
-    updateAssignedHeader();
-    renderSidebars();
-    renderGrid();
   }
 
   function cellFromMouse(e: MouseEvent): { col: number; row: number; px: number; py: number } | null {
@@ -677,8 +529,8 @@ async function main() {
   sheetCanvas.addEventListener('mousemove', (e) => {
     const c = cellFromMouse(e);
     if (!c) return;
-    const hint = sheetZoomEl.value === 'fit' ? 'click to zoom here' : 'right-click to Fit';
-    coordReadout.textContent = `Cell (col ${c.col}, row ${c.row}) · Pixel (${c.px}, ${c.py}) — ${hint}`;
+    const hint = sheetZoomEl.value === 'fit' ? 'click to zoom' : 'right-click: Fit';
+    coordReadout.textContent = `Cell ${c.col}, ${c.row} · px ${c.px}, ${c.py} · ${hint}`;
   });
 
   sheetCanvas.addEventListener('click', (e) => {
@@ -689,33 +541,26 @@ async function main() {
 
     const gw = Math.max(1, Number(gridWEl.value) || 16);
     const gh = Math.max(1, Number(gridHEl.value) || 16);
-
-    // If currently in Fit mode (or zoomed out), zoom directly into the clicked section!
+    // In Fit mode, zoom straight into the clicked cell
     if (sheetZoomEl.value === 'fit') {
       const cellDim = Math.max(gw, gh);
-      const targetZoom = cellDim >= 96 ? '2' : cellDim >= 32 ? '3' : '4';
-      sheetZoomEl.value = targetZoom;
+      sheetZoomEl.value = cellDim >= 96 ? '2' : cellDim >= 32 ? '3' : '4';
     }
-
     drawSheetCanvas();
-    // Center the viewport on the center of the clicked cell
-    const centerPx = c.col * gw + gw * 0.5;
-    const centerPy = c.row * gh + gh * 0.5;
-    scrollSheetToImagePoint(centerPx, centerPy);
-    coordReadout.textContent = `Zoomed to cell (col ${c.col}, row ${c.row}) · Track ${animTrackEl.value} (right-click to Fit)`;
+    scrollSheetToImagePoint(c.col * gw + gw * 0.5, c.row * gh + gh * 0.5);
+    coordReadout.textContent = `Zoomed to cell ${c.col}, ${c.row} · track ${animTrackEl.value} · right-click: Fit`;
   });
 
-  // Right-click on the zoomed sheet snaps back to Fit view
   sheetCanvas.addEventListener('contextmenu', (e) => {
     e.preventDefault();
     setSheetFit();
   });
-
   btnSheetFit.addEventListener('click', setSheetFit);
 
-  window.addEventListener('resize', () => {
+  // Refit when the window, the Inspector width or the (vertically resizable) sheet viewport change
+  new ResizeObserver(() => {
     if (activeImage && sheetZoomEl.value === 'fit') drawSheetCanvas();
-  });
+  }).observe(sheetViewport);
 
   // Live animation loop
   function tickAnim(now: number): void {
@@ -734,8 +579,8 @@ async function main() {
       const col = axis === 'col' ? Math.min(track, maxCols - 1) : step;
       const row = axis === 'col' ? step : Math.min(track, maxRows - 1);
 
-      // Scale small frames up crisply, and fit large frames (e.g. 158x173 battle sprites) inside the 120px stage
-      const fitStage = Math.min(260 / gw, 120 / gh, 6);
+      // Scale small frames up crisply, and fit large frames inside the stage
+      const fitStage = Math.min(Math.max(80, animStage.clientWidth - 14) / gw, 120 / gh, 6);
       const previewScale = fitStage >= 1.5 ? Math.floor(fitStage) : fitStage;
       const cw = Math.max(1, Math.round(gw * previewScale));
       const ch = Math.max(1, Math.round(gh * previewScale));
@@ -753,56 +598,28 @@ async function main() {
   }
   requestAnimationFrame(tickAnim);
 
-  // Wire controls
-  searchEl.addEventListener('input', () => {
-    searchQuery = searchEl.value.trim();
-    renderGrid();
-  });
+  // --- Controls ---
 
   window.addEventListener('keydown', (e) => {
-    if (e.key === '/' && document.activeElement?.tagName !== 'INPUT') {
+    const typing = document.activeElement instanceof HTMLInputElement || document.activeElement instanceof HTMLTextAreaElement;
+    if (e.key === '/' && !typing) {
       e.preventDefault();
-      searchEl.focus();
-    } else if (e.key === 'Escape' && selectedItem) {
-      selectedItem = null;
-      activeImage = null;
-      stopAudio();
-      inspectorEl.classList.add('hidden');
-      workspace.classList.add('no-inspector');
-      renderGrid();
+      browser.focusSearch();
+    } else if (e.key === 'Escape' && selectedItem && !typing) {
+      closeInspector();
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      void saveFrames();
     }
   });
-
-  document.querySelectorAll<HTMLButtonElement>('button[data-zoom]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      thumbZoom = Number(btn.dataset.zoom);
-      document.querySelectorAll('button[data-zoom]').forEach((b) => b.classList.toggle('active', b === btn));
-      renderGrid();
-    });
+  window.addEventListener('beforeunload', (e) => {
+    if (framesDirty) e.preventDefault();
   });
 
-  document.querySelectorAll<HTMLButtonElement>('button[data-bg]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const next = btn.dataset.bg!;
-      sheetViewport.classList.remove(bgClass);
-      animStage.classList.remove(bgClass);
-      bgClass = next;
-      sheetViewport.classList.add(bgClass);
-      animStage.classList.add(bgClass);
-      document.querySelectorAll('button[data-bg]').forEach((b) => b.classList.toggle('active', b === btn));
-      renderGrid();
-    });
-  });
-
-  btnFilterAssigned.addEventListener('click', () => {
-    onlyAssigned = !onlyAssigned;
-    refresh();
-  });
-
-  btnCopyBrief.addEventListener('click', () => {
+  document.querySelector('#btn-copy-brief')!.addEventListener('click', () => {
     const entries = Object.entries(assignments);
     if (entries.length === 0) {
-      showToast('Assign at least one asset first!');
+      showToast('Assign at least one asset first');
       return;
     }
     const itemById = new Map(catalog.items.map((i) => [i.id, i]));
@@ -813,12 +630,13 @@ async function main() {
       const note = asg.note ? ` — ${asg.note}` : '';
       lines.push(`- **${asg.role}**: \`public/library/${id}\`${dims}${note}`);
     }
-    navigator.clipboard.writeText(lines.join('\n'));
-    showToast(`Copied ${entries.length} assigned asset(s) for chat!`);
+    void navigator.clipboard.writeText(lines.join('\n'));
+    showToast(`Copied ${entries.length} assigned asset(s)`);
   });
 
-  btnClearAssigned.addEventListener('click', () => {
+  document.querySelector('#btn-clear-assigned')!.addEventListener('click', () => {
     if (Object.keys(assignments).length === 0) return;
+    if (!window.confirm('Clear every role assignment?')) return;
     assignments = {};
     saveAssignments(assignments);
     if (selectedItem) {
@@ -826,18 +644,8 @@ async function main() {
       inputNote.value = '';
       renderRoleChips();
     }
-    onlyAssigned = false;
-    refresh();
+    browser.refresh();
     showToast('Cleared all assignments');
-  });
-
-  document.querySelector('#btn-close-insp')!.addEventListener('click', () => {
-    selectedItem = null;
-    activeImage = null;
-    stopAudio();
-    inspectorEl.classList.add('hidden');
-    workspace.classList.add('no-inspector');
-    renderGrid();
   });
 
   document.querySelector('#btn-copy-path')!.addEventListener('click', () => {
@@ -857,7 +665,6 @@ async function main() {
   inputRole.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveCurrentAssignment(); });
   inputNote.addEventListener('keydown', (e) => { if (e.key === 'Enter') saveCurrentAssignment(); });
   inputRole.addEventListener('input', renderRoleChips);
-
   document.querySelector('#btn-remove-role')!.addEventListener('click', () => {
     inputRole.value = '';
     inputNote.value = '';
@@ -872,26 +679,16 @@ async function main() {
   });
   btnFramesSave.addEventListener('click', () => { void saveFrames(); });
   btnFramesDiscard.addEventListener('click', discardFrames);
-  window.addEventListener('keydown', (e) => {
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-      e.preventDefault();
-      void saveFrames();
-    }
-  });
-  window.addEventListener('beforeunload', (e) => {
-    if (framesDirty) e.preventDefault();
-  });
 
   btnAnimToggle.addEventListener('click', () => {
     animPlaying = !animPlaying;
     btnAnimToggle.textContent = animPlaying ? 'Pause' : 'Play';
     btnAnimToggle.classList.toggle('active', animPlaying);
   });
-
-  refresh();
 }
 
 main().catch((err) => {
   console.error(err);
-  document.querySelector('#results-summary')!.textContent = `Error: ${err.message}`;
+  const el = document.querySelector('#stage-status');
+  if (el) el.textContent = `Error: ${err instanceof Error ? err.message : String(err)}`;
 });

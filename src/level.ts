@@ -11,10 +11,10 @@ import { loadTextureInfo, type TextureInfo } from './gpu';
 import type { SpriteBatcher } from './spriteBatcher';
 import { Actor, Attack, Builder, CarryThrow, Firefly, Locomotion, needsActor, PlayerInput, SeekPlayer, type ActorWorld, type WorldBox } from './actor';
 import { isPlayerEntity } from './behaviours';
-import { TileCollisionGrid, type TileCell } from './collision';
+import { COLLISION_BUILD, COLLISION_SOLID, TileCollisionGrid, type TileCell } from './collision';
 import { clearCollisionReport, renderCollisionDebug } from './collisionDebug';
 import { FireflySystem } from './fireflies';
-import type { SceneData } from './scene';
+import { GROUND_FLIP_H, GROUND_FLIP_V, GROUND_ROT_SHIFT, GROUND_TILE_MASK, type SceneData } from './scene';
 import {
   cloneEntity,
   ENTITY_CELL_PX,
@@ -98,6 +98,10 @@ const PLAYER_CHEER_COL = 1;
 interface GroundTile {
   col: number; // tile column / row in the ground (or decal) tileset
   row: number;
+  /** Ground only: drawn mirrored left-right / top-bottom (GROUND_FLIP_H / GROUND_FLIP_V), then turned `rot` quarter turns clockwise. */
+  flipH?: boolean;
+  flipV?: boolean;
+  rot?: number;
   x: number; // top-left world X
   y: number; // top-left world Y
 }
@@ -144,6 +148,13 @@ function uvFromTiles(tex: TextureInfo, col: number, row: number, wTiles = 1, hTi
   ];
 }
 
+/** UV rect drawn mirrored: swapping its edges flips the texture inside the same quad. */
+function mirroredUv(uv: [number, number, number, number], flipH?: boolean, flipV?: boolean): [number, number, number, number] {
+  if (!flipH && !flipV) return uv;
+  const [u0, v0, u1, v1] = uv;
+  return [flipH ? u1 : u0, flipV ? v1 : v0, flipH ? u0 : u1, flipV ? v0 : v1];
+}
+
 export class VillageLevel implements ActorWorld {
   mapCols = 34;
   mapRows = 24;
@@ -156,6 +167,10 @@ export class VillageLevel implements ActorWorld {
   private groundTileset = FLOOR_URL;
   private groundTilesetColumns = 22;
   private groundTileIds: number[][] = [];
+  /** Terrain painted per tile corner in the Background tab (saved as-is; see SceneData.ground.terrain). */
+  private groundTerrain: { ids: string[]; corners: string[] } | null = null;
+  /** Floating ground preview (Background tab, Auto mode): cell index -> tile drawn instead; never saved. */
+  private groundPreview = new Map<number, number>();
 
   /** The player: the first instance driven by PlayerInput, or null when the scene has none. */
   get player(): Actor | null {
@@ -184,6 +199,22 @@ export class VillageLevel implements ActorWorld {
 
   /** When false (e.g. in build mode), Space neither swings nor destroys props. */
   attackEnabled = true;
+  /** True while a dialogue HUD is open (locks player movement / actions). */
+  dialogueActive = false;
+  /** Prop currently speaking with the player, if any. */
+  dialogueSpeakerProp: PlacedProp | null = null;
+  /** Hook installed by main.ts to open a dialogue HUD by id. */
+  onStartDialogue: ((dialogueId: string, sourceProp: PlacedProp) => boolean) | null = null;
+
+  startDialogue(dialogueId: string, sourceProp: PlacedProp): boolean {
+    if (!this.onStartDialogue) return false;
+    const opened = this.onStartDialogue(dialogueId, sourceProp);
+    if (opened) {
+      this.dialogueActive = true;
+      this.dialogueSpeakerProp = sourceProp;
+    }
+    return opened;
+  }
 
   enableYSort = true;
   collisionsEnabled = true;
@@ -232,6 +263,8 @@ export class VillageLevel implements ActorWorld {
 
   /** Replaces the world with `scene` (ground, decals, entities) and resets the runtime state. */
   loadScene(scene: SceneData): void {
+    this.dialogueActive = false;
+    this.dialogueSpeakerProp = null;
     this.sceneId = scene.id;
     this.sceneName = scene.name;
     this.sceneTitle = scene.title ?? scene.name;
@@ -246,14 +279,27 @@ export class VillageLevel implements ActorWorld {
     this.groundTilesetColumns = Math.max(1, scene.ground.tilesetColumns || 22);
     this.groundTileIds = scene.ground.tiles.map((row) => [...row]);
     this.groundTiles.length = 0;
+    this.groundPreview.clear();
     for (let r = 0; r < this.mapRows; r++) {
       const row = this.groundTileIds[r] ?? [];
       for (let c = 0; c < this.mapCols; c++) {
-        const id = row[c] ?? 0;
-        this.groundTiles.push({ col: id % this.groundTilesetColumns, row: Math.floor(id / this.groundTilesetColumns), x: c * TILE, y: r * TILE });
+        const t: GroundTile = { col: 0, row: 0, x: c * TILE, y: r * TILE };
+        this.groundTiles.push(t);
+        this.drawGroundTile(this.groundTiles.length - 1, row[c] ?? 0);
       }
     }
     void this.ensureTexture(this.groundTileset);
+    this.groundTerrain = scene.ground.terrain
+      ? { ids: [...scene.ground.terrain.ids], corners: [...scene.ground.terrain.corners] }
+      : null;
+    // Background collision ('1' = blocked 8px cell), under every prop's own collision
+    const rows = scene.ground.collision ?? [];
+    for (let r = 0; r < Math.min(rows.length, this.collisionGrid.rows); r++) {
+      const line = rows[r];
+      for (let c = 0; c < Math.min(line.length, this.collisionGrid.cols); c++) {
+        if (line[c] === '1') this.collisionGrid.setGroundFlags(c, r, COLLISION_SOLID | COLLISION_BUILD);
+      }
+    }
 
     // Decals (flat 1x1 tiles of decal entities)
     this.decalEntries = scene.decals.map((d) => ({ ...d }));
@@ -303,6 +349,8 @@ export class VillageLevel implements ActorWorld {
         tileset: this.groundTileset,
         tilesetColumns: this.groundTilesetColumns,
         tiles: this.groundTileIds.map((row) => [...row]),
+        ...(this.groundTerrain ? { terrain: { ids: [...this.groundTerrain.ids], corners: [...this.groundTerrain.corners] } } : {}),
+        ...this.groundCollisionRows(),
       },
       decals: this.decalEntries.map((d) => ({ ...d })),
       entities: this.props.map((p) => ({
@@ -312,6 +360,93 @@ export class VillageLevel implements ActorWorld {
         ...(p.local ? { def: cloneEntity(p.stamp) } : {}),
       })),
     };
+  }
+
+  /** `{ collision }` rows for the scene file, or nothing when no background cell is blocked. */
+  private groundCollisionRows(): { collision?: string[] } {
+    const g = this.collisionGrid;
+    if (!g.groundFlags.some((f) => f !== 0)) return {};
+    const rows: string[] = [];
+    for (let r = 0; r < g.rows; r++) {
+      let line = '';
+      for (let c = 0; c < g.cols; c++) line += g.groundFlags[r * g.cols + c] !== 0 ? '1' : '0';
+      rows.push(line);
+    }
+    return { collision: rows };
+  }
+
+  // --- Background editing (Inspector > Background) ---
+
+  get groundTilesetUrl(): string {
+    return this.groundTileset;
+  }
+
+  get groundColumns(): number {
+    return this.groundTilesetColumns;
+  }
+
+  getGroundTileId(col: number, row: number): number {
+    return this.groundTileIds[row]?.[col] ?? -1;
+  }
+
+  /** Sets one ground cell to tile `id` of the ground tileset. Returns false if it already had it. */
+  setGroundTileId(col: number, row: number, id: number): boolean {
+    if (col < 0 || row < 0 || col >= this.mapCols || row >= this.mapRows) return false;
+    const line = (this.groundTileIds[row] ??= []);
+    if (line[col] === id) return false;
+    line[col] = id;
+    const idx = row * this.mapCols + col;
+    if (!this.groundPreview.has(idx)) this.drawGroundTile(idx, id);
+    return true;
+  }
+
+  /** Points ground cell `idx` at tile value `value` (tile index + mirror flags). */
+  private drawGroundTile(idx: number, value: number): void {
+    const t = this.groundTiles[idx];
+    if (!t) return;
+    const id = value & GROUND_TILE_MASK;
+    t.col = id % this.groundTilesetColumns;
+    t.row = Math.floor(id / this.groundTilesetColumns);
+    t.flipH = (value & GROUND_FLIP_H) !== 0;
+    t.flipV = (value & GROUND_FLIP_V) !== 0;
+    t.rot = (value >>> GROUND_ROT_SHIFT) & 3;
+  }
+
+  /**
+   * Draws `cells` (cell index row * mapCols + col -> tile) instead of the scene's own ground tiles, without
+   * changing the scene (a floating preview). null / empty clears it.
+   */
+  setGroundPreview(cells: ReadonlyMap<number, number> | null): void {
+    for (const idx of this.groundPreview.keys()) {
+      if (!cells?.has(idx)) {
+        const col = idx % this.mapCols;
+        const row = Math.floor(idx / this.mapCols);
+        this.drawGroundTile(idx, this.groundTileIds[row]?.[col] ?? 0);
+      }
+    }
+    this.groundPreview.clear();
+    if (!cells) return;
+    for (const [idx, id] of cells) {
+      if (idx < 0 || idx >= this.mapCols * this.mapRows) continue;
+      this.groundPreview.set(idx, id);
+      this.drawGroundTile(idx, id);
+    }
+  }
+
+  getGroundTerrain(): { ids: string[]; corners: string[] } | null {
+    return this.groundTerrain;
+  }
+
+  setGroundTerrain(t: { ids: string[]; corners: string[] } | null): void {
+    this.groundTerrain = t;
+  }
+
+  /** Blocks / frees an 8px background collision cell. Returns false if it was already like that. */
+  setGroundBlocked(col: number, row: number, blocked: boolean): boolean {
+    const g = this.collisionGrid;
+    if (!g.inBounds(col, row) || g.isGroundBlocked(col, row) === blocked) return false;
+    g.setGroundFlags(col, row, blocked ? COLLISION_SOLID | COLLISION_BUILD : 0);
+    return true;
   }
 
   /** Loads the shared textures and entity definitions; call loadScene() before rendering. */
@@ -378,6 +513,13 @@ export class VillageLevel implements ActorWorld {
   /** Every base entity definition (entities.json), in file order. */
   getEntityDefs(): EntityDef[] {
     return [...this.entityDefs.values()];
+  }
+
+  /** Adds a new base entity (Create Entity / Duplicate); its id must be unused. Saved with the Scene's Save. */
+  addEntityDef(def: EntityDef): void {
+    if (this.entityDefs.has(def.id)) throw new Error(`Entity id '${def.id}' already exists`);
+    this.entityDefs.set(def.id, def);
+    void this.ensureEntityTexture(def);
   }
 
   /** Adds an instance of a base entity at a bottom-center world position (no validity check, no effects). */
@@ -635,6 +777,7 @@ export class VillageLevel implements ActorWorld {
     this.collisionGrid.clearProp(prop.id, this.getPropCells(prop));
     this.spawnSmokeCloud(prop);
     this.onPropDestroyed?.(prop);
+    this.onDied(prop.stamp);
   }
 
   /**
@@ -738,11 +881,11 @@ export class VillageLevel implements ActorWorld {
     return def.category === 'animal' || def.category === 'character' || def.sprite?.walk !== undefined;
   }
 
-  /** A thrown `by` object crushed `victim`: send every Seek Player actor whose trigger matches to the player. */
-  private onCrushed(victim: EntityDef, by: EntityDef): void {
+  /** `victim` was knocked out (punch or thrown object): send every Seek Player actor waiting on it to the player. */
+  private onDied(victim: EntityDef): void {
     for (const p of this.props) {
       const seek = p.actor?.get(SeekPlayer);
-      if (seek?.matches(victim.id, by.id)) seek.trigger();
+      if (seek?.matches(victim.id)) seek.trigger();
     }
   }
 
@@ -769,7 +912,6 @@ export class VillageLevel implements ActorWorld {
       // Creature "body" box around its feet (bottom-center anchor)
       if (hitsArea(p.x - 7, p.y - 10, p.x + 7, p.y)) {
         this.destroyProp(p);
-        this.onCrushed(p.stamp, t.stamp);
       }
     }
 
@@ -1125,17 +1267,20 @@ export class VillageLevel implements ActorWorld {
   render(batcher: SpriteBatcher, time: number): void {
     // --- Layer 0: Base Ground Grid (tileset_floor.png -> batches into 1 draw call!) ---
     for (const t of this.groundTiles) {
+      // Turned tiles rotate around their center (quarter turns keep the quad on the pixel grid)
+      const turned = (t.rot ?? 0) !== 0;
       batcher.submit({
         texture: this.texGround,
         layer: 0,
         layerName: '0 · Ground Floor',
-        x: t.x,
-        y: t.y,
+        x: turned ? t.x + TILE * 0.5 : t.x,
+        y: turned ? t.y + TILE * 0.5 : t.y,
         width: TILE,
         height: TILE,
-        pivotX: 0,
-        pivotY: 0,
-        uv: uvFromTiles(this.texGround, t.col, t.row, 1, 1),
+        pivotX: turned ? 0.5 : 0,
+        pivotY: turned ? 0.5 : 0,
+        rotation: turned ? (t.rot! * Math.PI) / 2 : 0,
+        uv: mirroredUv(uvFromTiles(this.texGround, t.col, t.row, 1, 1), t.flipH, t.flipV),
       });
     }
 

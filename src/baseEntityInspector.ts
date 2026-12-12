@@ -3,8 +3,9 @@
 //   Entity     name, category, how many instances use it
 //   Sprite     live preview (src/entityPreviewViewport.ts: WebGPU, scene lighting, flat grey ground, mouse pan /
 //              zoom, resizable, sticks to the top while scrolling): pick an animation and a facing direction, step
-//              frame by frame or play it
-//   Textures   albedo / normal map paths
+//              frame by frame or play it. Below it the textures (albedo / normal map paths) and "Select texture...",
+//              which opens the catalog picker popup (src/assetPicker.ts); for tilesets the user then drags the
+//              entity's area (its col / row / w / h tile rect)
 //   Rendering  unlit, cast shadow, sprite AO, shadow shape / depth and the shadow footprint
 //   Collision  the 8x8px collision footprint
 //   Lights     point lights attached to the entity
@@ -12,7 +13,9 @@
 // Footprints and light positions are edited directly in the preview ("Edit grid" / "Place"). Edits change the shared definition in place, so every instance without its own copy
 // follows them live; the Scene editor's Save writes entities.json. Edits made while playing are kept on Stop.
 
-import { behavioursHtml, wireBehaviours } from './behaviourInspector';
+import { isTilesetUrl, loadAssetCatalog } from './assetCatalog';
+import { pickEntityTexture } from './assetPicker';
+import { behavioursHtml, wireBehaviours, type EntityOption } from './behaviourInspector';
 import { addBehaviour, removeBehaviour } from './behaviours';
 import {
   autoGenerateMaskFromImage,
@@ -26,6 +29,7 @@ import {
   makeDefaultLight,
   ownDirShadowCells,
   resetDirShadowToDown,
+  resizeMask,
   setDirShadow,
   setDirShadowDepth,
   shadowEditDir,
@@ -54,6 +58,9 @@ const CSS = `
 .be-light { display: flex; flex-direction: column; gap: 5px; border-top: 1px solid var(--line); padding-top: 6px; }
 .be-light.on { border-left: 2px solid #ffb347; padding-left: 6px; }
 .dbg-btn.editing { background: #3a3220; border-color: rgba(255, 190, 90, 0.6); color: #ffe2b0; }
+.be-tex { padding-top: 8px; }
+.be-tex-btns { flex-wrap: nowrap; }
+.be-tex .be-select { flex: 1; padding: 4px 7px; }
 `;
 
 function ensureStyles(): void {
@@ -120,6 +127,7 @@ export class BaseEntityInspector {
     sceneBatcher: SpriteBatcher,
     private readonly hooks: BaseInspectorHooks,
     signal?: AbortSignal,
+    private readonly getDialogueOptions: () => readonly EntityOption[] = () => [],
   ) {
     ensureStyles();
     this.view = new EntityPreviewViewport(sceneBatcher, level, () => this.previewState(), {
@@ -147,6 +155,9 @@ export class BaseEntityInspector {
     }
     this.el = el;
     this.render();
+    if (isTilesetUrl(def.albedoUrl) === null) {
+      void loadAssetCatalog().then(() => { if (this.def === def && this.el) this.render(); }).catch(() => {});
+    }
   }
 
   /** The Inspector shows something else now. */
@@ -208,11 +219,14 @@ export class BaseEntityInspector {
         </div>
         ${dirButtons}
       </div>
-
-      <div class="dbg-sec">
-        <div class="sec-title"><span>Textures</span></div>
+      <div class="dbg-sec be-tex">
         <div class="field-row"><span class="field-lbl">Albedo</span><input id="be-albedo" class="dbg-input mono" type="text" value="${esc(def.albedoUrl)}" /></div>
         <div class="field-row"><span class="field-lbl">Normal</span><input id="be-normal" class="dbg-input mono" type="text" value="${esc(def.normalUrl)}" placeholder="(none)" /></div>
+        ${def.sprite ? '' : `<span class="be-sub">Area: col ${def.col}, row ${def.row} &middot; ${def.w}&times;${def.h} tiles</span>`}
+        <div class="btn-row be-tex-btns">
+          <button id="be-select-tex" class="dbg-btn be-select" title="Pick the texture from the asset catalog (tilesets: then select the entity's area)">Select texture&hellip;</button>
+          ${!def.sprite && isTilesetUrl(def.albedoUrl) ? '<button id="be-select-tiles" class="dbg-btn be-select" title="Pick other tiles of this tileset for the entity">Select tiles&hellip;</button>' : ''}
+        </div>
       </div>
 
       <div class="dbg-sec">
@@ -263,7 +277,7 @@ export class BaseEntityInspector {
 
       <div class="dbg-sec" id="be-behaviours">
         <div class="sec-title"><span>Behaviours</span><span class="mono">${def.behaviours?.length ?? 0}</span></div>
-        ${behavioursHtml(def, this.level.getEntityDefs().map((e) => ({ id: e.id, name: e.name })))}
+        ${behavioursHtml(def, this.level.getEntityDefs().map((e) => ({ id: e.id, name: e.name })), this.getDialogueOptions())}
       </div>`;
 
     // The preview panel is kept across renders (its canvas holds the GPU context)
@@ -400,6 +414,8 @@ export class BaseEntityInspector {
     };
     wireUrl('be-albedo', (v) => { def.albedoUrl = v; });
     wireUrl('be-normal', (v) => { def.normalUrl = v; });
+    q('be-select-tex').addEventListener('click', () => { void this.selectTexture(def); });
+    el.querySelector('#be-select-tiles')?.addEventListener('click', () => { void this.selectTexture(def, 'area'); });
     const elAnim = q<HTMLSelectElement>('be-anim');
     elAnim.addEventListener('change', () => {
       this.anim = elAnim.value as EntityAnimId;
@@ -516,6 +532,63 @@ export class BaseEntityInspector {
     });
   }
 
+  // --- Texture picker ---
+
+  /** "Select texture...": the catalog picker popup, then applies the texture (and the tileset area) to `def`. */
+  async selectTexture(def: EntityDef, start: 'texture' | 'area' = 'texture'): Promise<void> {
+    const res = await pickEntityTexture({
+      start,
+      entityName: def.name || def.id,
+      currentUrl: def.albedoUrl,
+      currentArea: def.sprite ? undefined : { col: def.col, row: def.row, w: def.w, h: def.h },
+      tile: ENTITY_TILE,
+    });
+    if (!res) return;
+    const { item, area } = res;
+    const oldW = def.w;
+    const oldH = def.h;
+    const sameSheet = item.url === def.albedoUrl;
+
+    if (area) {
+      // A tileset area: a static entity drawn from that tile rect
+      def.col = area.col;
+      def.row = area.row;
+      def.w = area.w;
+      def.h = area.h;
+      delete def.sprite;
+      delete def.shadowByDir;
+    } else if (def.sprite) {
+      // Animated entity: keep its clip layout, take the frame size from the sheet's grid when known
+      if (item.gridHint) {
+        def.sprite.frameW = item.gridHint.frameW;
+        def.sprite.frameH = item.gridHint.frameH;
+      }
+    } else {
+      // A single image (or a sheet's first frame) as a static entity
+      const fw = item.gridHint?.frameW ?? item.width;
+      const fh = item.gridHint?.frameH ?? item.height;
+      def.col = 0;
+      def.row = 0;
+      def.w = Math.max(1, Math.ceil(fw / ENTITY_TILE));
+      def.h = Math.max(1, Math.ceil(fh / ENTITY_TILE));
+    }
+
+    if (def.w !== oldW || def.h !== oldH) {
+      def.collisionCells = resizeMask(def.collisionCells, oldW, oldH, def.w, def.h);
+      def.shadowCells = resizeMask(def.shadowCells, oldW, oldH, def.w, def.h);
+      for (const d of FACING_DIRS) {
+        const own = def.shadowByDir?.[d];
+        if (own) own.cells = resizeMask(own.cells, oldW, oldH, def.w, def.h);
+      }
+    }
+    def.albedoUrl = item.url;
+    if (!sameSheet) def.normalUrl = await findNormalMap(item.url);
+
+    this.edited(true);
+    this.hooks.changed();
+    if (this.def === def) this.render();
+  }
+
   // --- Lights ---
 
   private lightHtml(l: EntityLight, li: number, placing: boolean): string {
@@ -622,5 +695,17 @@ export class BaseEntityInspector {
         this.edited(false);
       });
     }
+  }
+}
+
+/** `<name>_n.png` next to the albedo when it exists (the project's normal map naming), else ''. */
+async function findNormalMap(albedoUrl: string): Promise<string> {
+  const url = albedoUrl.replace(/\.png$/i, '_n.png');
+  if (url === albedoUrl) return '';
+  try {
+    const r = await fetch(url, { method: 'HEAD', cache: 'no-store' });
+    return r.ok && (r.headers.get('content-type') ?? '').startsWith('image/') ? url : '';
+  } catch {
+    return '';
   }
 }

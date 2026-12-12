@@ -7,10 +7,13 @@ import { DebugPanel } from './debugPanel';
 import { BuildController } from './buildMode';
 import { Builder } from './actor';
 import { TextRenderer } from './textRenderer';
-import { LocationTitle } from './locationTitle';
+import { LOCATION_TITLE_STYLE_ID, LocationTitle } from './locationTitle';
+import { DEFAULT_TEXT_FONT, defaultTextStyle, loadTextStyles, type TextStyleDef } from './textStyles';
+import { loadDialoguesFile } from './dialogues';
+import { DialogueHud } from './dialogueHud';
 import { loadSceneData, loadSceneIndex } from './scene';
 import { SceneSession } from './sceneSession';
-import { normalizeLightingSettings } from './lightingPresets';
+import { initLightingPresets, normalizeLightingSettings } from './lightingPresets';
 import { mountTopbar } from './topbar';
 import batchShader from './batch.wgsl?raw';
 import fxGlowShader from './fx_glow.wgsl?raw';
@@ -72,15 +75,79 @@ async function main() {
   const camera = new Camera2D();
   camera.zoom = 3;
 
-  // Screen-space text from the baked CutePixel atlas (Text Lab -> Bake). Missing atlas = no text, game still runs.
-  let textRenderer: TextRenderer | null = null;
-  try {
-    textRenderer = await TextRenderer.create(gpu.device, gpu.format, '/fonts/baked/cutepixel');
-  } catch (err) {
-    console.warn('[Text] Location title disabled:', err);
-  }
+  // Screen-space text styles (public/data/textStyles.json) + baked font atlas cache.
+  // Missing atlas or styles = no title card, game still runs.
+  const textRenderers = new Map<string, TextRenderer>();
+  const textRendererPromises = new Map<string, Promise<TextRenderer | null>>();
+  const ensureTextRenderer = (font: string): Promise<TextRenderer | null> => {
+    let p = textRendererPromises.get(font);
+    if (!p) {
+      p = TextRenderer.create(gpu.device, gpu.format, `/fonts/baked/${font}`).then(
+        (r) => {
+          textRenderers.set(font, r);
+          return r;
+        },
+        (err) => {
+          console.warn(`[Text] Font atlas '${font}' unavailable:`, err);
+          return null;
+        },
+      );
+      textRendererPromises.set(font, p);
+    }
+    return p;
+  };
+
+  const fetchAllTextStyles = async (): Promise<TextStyleDef[]> => {
+    try {
+      return __DEBUG__
+        ? await loadTextStyles('/__api/text-styles').catch(() => loadTextStyles())
+        : await loadTextStyles();
+    } catch (err) {
+      console.warn('[Text] Failed to load textStyles.json:', err);
+      return [];
+    }
+  };
+
+  const fetchDialoguesData = async () => {
+    try {
+      return __DEBUG__
+        ? await loadDialoguesFile('/__api/dialogues').catch(() => loadDialoguesFile())
+        : await loadDialoguesFile();
+    } catch (err) {
+      console.warn('[Dialogues] Failed to load dialogues.json:', err);
+      return { version: 1 as const, participants: [], dialogues: [] };
+    }
+  };
+
+  const [initialStyles, initialDialogues] = await Promise.all([fetchAllTextStyles(), fetchDialoguesData()]);
+  let locationTitleStyle = initialStyles.find((s) => s.id === LOCATION_TITLE_STYLE_ID)
+    ?? defaultTextStyle(LOCATION_TITLE_STYLE_ID, 'Location title');
+  await ensureTextRenderer(locationTitleStyle.font || DEFAULT_TEXT_FONT);
+  await ensureTextRenderer(DEFAULT_TEXT_FONT);
   if (disposed) return;
+
+  const dialogueHud = new DialogueHud(
+    gpu.device,
+    gpu.format,
+    canvas,
+    (font) => textRenderers.get(font) ?? null,
+    ensureTextRenderer,
+    abortController.signal,
+  );
+  dialogueHud.setData(initialDialogues, initialStyles);
+
+  const refreshDialogueAndTextData = async () => {
+    const [freshStyles, freshDialogues] = await Promise.all([fetchAllTextStyles(), fetchDialoguesData()]);
+    if (disposed) return freshStyles;
+    dialogueHud.setData(freshDialogues, freshStyles);
+    return freshStyles;
+  };
+  if (__DEBUG__) {
+    window.addEventListener('focus', () => { void refreshDialogueAndTextData(); }, { signal: abortController.signal });
+  }
+
   let locationTitle: LocationTitle | null = null;
+  let titleGeneration = 0;
   // Give the game the keyboard when it starts playing, so the player moves without clicking the canvas first
   // (takes focus away from any Inspector input / scene picker, which make src/input.ts ignore keys).
   const focusGame = () => {
@@ -88,25 +155,59 @@ async function main() {
     canvas.focus({ preventScroll: true });
   };
   const showLocationTitle = () => {
-    locationTitle = textRenderer ? new LocationTitle(textRenderer, level.sceneTitle || level.sceneName) : null;
+    const gen = ++titleGeneration;
+    const text = level.sceneTitle || level.sceneName;
+    const r = textRenderers.get(locationTitleStyle.font);
+    locationTitle = r ? new LocationTitle(r, text, locationTitleStyle) : null;
+
+    // In dev, re-read textStyles.json & dialogues.json straight from disk on every Play / Reset so edits saved in
+    // texts.html or dialogues.html apply immediately without reloading the Scene editor tab.
+    if (__DEBUG__) {
+      void (async () => {
+        const freshStyles = await refreshDialogueAndTextData();
+        const freshStyle = freshStyles.find((s) => s.id === LOCATION_TITLE_STYLE_ID)
+          ?? defaultTextStyle(LOCATION_TITLE_STYLE_ID, 'Location title');
+        const freshRenderer = await ensureTextRenderer(freshStyle.font || DEFAULT_TEXT_FONT);
+        if (disposed || gen !== titleGeneration || !freshRenderer) return;
+        locationTitleStyle = freshStyle;
+        if (locationTitle) locationTitle.setStyle(freshRenderer, freshStyle);
+        else locationTitle = new LocationTitle(freshRenderer, text, freshStyle);
+      })();
+    }
   };
 
   // Dev: the page is the Scene editor (starts stopped, Play / Pause / Reset / Stop in the top bar).
   // Production: load the first scene and play right away.
   let session: SceneSession | null = null;
   let debugPanel: DebugPanel | null = null;
-  // Build mode needs a playing scene and a player entity with the Builder behaviour
-  const build = new BuildController(level, abortController.signal, () => (!session || session.simulating) && !!level.player?.get(Builder));
+  // Build mode needs a playing scene, no active dialogue, and a player entity with the Builder behaviour
+  const build = new BuildController(
+    level,
+    abortController.signal,
+    () => (!session || session.simulating) && !level.dialogueActive && !!level.player?.get(Builder),
+  );
+  level.onStartDialogue = (dialogueId) => {
+    if (build.active) build.setActive(false);
+    return dialogueHud.start(dialogueId);
+  };
 
   if (__DEBUG__) {
+    await initLightingPresets();
     const topbar = mountTopbar('scene');
     session = new SceneSession(level, batcher, camera, sceneIndex, topbar, {
       onPlayStarted: () => {
+        dialogueHud.close();
+        level.dialogueActive = false;
+        level.dialogueSpeakerProp = null;
         focusGame();
         showLocationTitle();
       },
       onPlayStopped: () => {
+        titleGeneration++;
         build.setActive(false);
+        dialogueHud.close();
+        level.dialogueActive = false;
+        level.dialogueSpeakerProp = null;
         locationTitle = null;
       },
     }, abortController.signal);
@@ -167,7 +268,10 @@ async function main() {
     batcher.begin();
     level.render(batcher, elapsed);
     build.render(batcher);
-    if (__DEBUG__) debugPanel?.entities.renderOverlay(batcher);
+    if (__DEBUG__) {
+      debugPanel?.entities.renderOverlay(batcher);
+      debugPanel?.background.renderOverlay(batcher, camera.zoom);
+    }
 
     const encoder = gpu.device.createCommandEncoder({ label: 'frame' });
     const frameView = gpu.context.getCurrentTexture().createView();
@@ -185,6 +289,14 @@ async function main() {
       if (!session || session.simulating) locationTitle.update(dt);
       locationTitle.render(encoder, frameView, canvas.width, canvas.height, dpr);
       if (locationTitle.done) locationTitle = null;
+    }
+    if (dialogueHud.active) {
+      if (!session || session.simulating) dialogueHud.update(dt);
+      dialogueHud.render(encoder, frameView, canvas.width, canvas.height, dpr);
+    }
+    if (level.dialogueActive && !dialogueHud.active) {
+      level.dialogueActive = false;
+      level.dialogueSpeakerProp = null;
     }
     gpu.device.queue.submit([encoder.finish()]);
 

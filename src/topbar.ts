@@ -4,12 +4,13 @@
 // Usage: put `<header id="app-topbar"></header>` (optionally with `.tb-center` / `.tb-right` children holding
 // the page's own controls) at the top of <body>, then call `mountTopbar('<page>')`.
 
-export type TopbarPage = 'scene' | 'catalog' | 'text';
+export type TopbarPage = 'scene' | 'catalog' | 'text' | 'dialogues';
 
 const NAV: { page: TopbarPage; label: string; href: string }[] = [
   { page: 'scene', label: 'Scene', href: '/' },
   { page: 'catalog', label: 'Catalog', href: '/catalog.html' },
   { page: 'text', label: 'Text', href: '/texts.html' },
+  { page: 'dialogues', label: 'Dialogues', href: '/dialogues.html' },
 ];
 
 export const TOPBAR_HEIGHT = 40;

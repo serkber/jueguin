@@ -68,11 +68,67 @@ function formatJson(value: unknown, indent = ''): string {
  * Dev-only scene file API used by the Scene editor:
  *   GET  /__api/scene?id=<id> -> public/data/scenes/<id>.json read straight from disk
  *   POST /__api/scene?id=<id> -> writes the posted scene object to public/data/scenes/<id>.json
+ *   POST /__api/scene-index   -> writes public/data/scenes/index.json (Create New Scene)
+ *   POST /__api/scene-rename?id=<id> -> renames a scene in index.json and in its file (Rename Current Scene)
  */
 function sceneSavePlugin(): Plugin {
+  const scenesDir = path.resolve(process.cwd(), 'public/data/scenes');
+  const indexPath = path.join(scenesDir, 'index.json');
+  const readBody = (req: import('http').IncomingMessage, done: (body: string) => void) => {
+    let body = '';
+    req.on('data', (chunk) => { body += String(chunk); });
+    req.on('end', () => done(body));
+  };
+  const fail = (res: import('http').ServerResponse, status: number, error: string) => {
+    res.statusCode = status;
+    res.end(JSON.stringify({ ok: false, error }));
+  };
   return {
     name: 'jueguin-scene-save',
     configureServer(server) {
+      // POST /__api/scene-index -> writes the posted [{ id, name }] list to public/data/scenes/index.json
+      server.middlewares.use('/__api/scene-index', (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        if (req.method !== 'POST') return fail(res, 405, 'Use POST.');
+        readBody(req, (body) => {
+          try {
+            const list = JSON.parse(body);
+            const valid = Array.isArray(list) && list.length > 0 && list.every((e) =>
+              e && typeof e.id === 'string' && /^[A-Za-z0-9_-]+$/.test(e.id) && typeof e.name === 'string');
+            if (!valid) return fail(res, 400, 'Expected a non-empty [{ id, name }] list.');
+            fs.writeFileSync(indexPath, `${formatJson(list.map((e: { id: string; name: string }) => ({ id: e.id, name: e.name })))}\n`, 'utf-8');
+            res.end(JSON.stringify({ ok: true }));
+          } catch (err) {
+            fail(res, 500, err instanceof Error ? err.message : String(err));
+          }
+        });
+      });
+      // POST /__api/scene-rename?id=<id> { name } -> renames the scene in index.json and in its own file
+      server.middlewares.use('/__api/scene-rename', (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        if (req.method !== 'POST') return fail(res, 405, 'Use POST.');
+        const id = new URL(req.url ?? '', 'http://localhost').searchParams.get('id') ?? '';
+        const scenePath = path.join(scenesDir, `${id}.json`);
+        if (!/^[A-Za-z0-9_-]+$/.test(id) || !fs.existsSync(scenePath)) return fail(res, 404, `No scene file for '${id}'.`);
+        readBody(req, (body) => {
+          try {
+            const name = String(JSON.parse(body)?.name ?? '').trim();
+            if (!name) return fail(res, 400, 'Expected { name }.');
+            const scene = JSON.parse(fs.readFileSync(scenePath, 'utf-8'));
+            scene.name = name;
+            fs.writeFileSync(scenePath, `${formatJson(scene)}\n`, 'utf-8');
+            const list = JSON.parse(fs.readFileSync(indexPath, 'utf-8')) as { id: string; name: string }[];
+            const entry = list.find((e) => e.id === id);
+            if (entry) entry.name = name;
+            else list.push({ id, name });
+            fs.writeFileSync(indexPath, `${formatJson(list)}\n`, 'utf-8');
+            res.end(JSON.stringify({ ok: true }));
+          } catch (err) {
+            fail(res, 500, err instanceof Error ? err.message : String(err));
+          }
+        });
+      });
+
       server.middlewares.use('/__api/scene', (req, res) => {
         res.setHeader('Content-Type', 'application/json');
         const url = new URL(req.url ?? '', 'http://localhost');
@@ -307,13 +363,99 @@ function assetOpenPlugin(): Plugin {
   };
 }
 
+/**
+ * Dev-only dialogues API used by the Dialogue editor (dialogues.html):
+ *   GET  /__api/dialogues -> public/data/dialogues.json read straight from disk
+ *   POST /__api/dialogues -> writes { version, participants, dialogues } formatted cleanly
+ */
+function dialoguesSavePlugin(): Plugin {
+  return {
+    name: 'jueguin-dialogues-save',
+    configureServer(server) {
+      server.middlewares.use('/__api/dialogues', (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        const outPath = path.resolve(process.cwd(), 'public/data/dialogues.json');
+        if (req.method === 'GET') {
+          res.end(fs.existsSync(outPath) ? fs.readFileSync(outPath, 'utf-8') : '{"version":1,"participants":[],"dialogues":[]}');
+          return;
+        }
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end(JSON.stringify({ ok: false, error: 'Use GET or POST.' }));
+          return;
+        }
+        let body = '';
+        req.on('data', (chunk) => { body += String(chunk); });
+        req.on('end', () => {
+          try {
+            const parsed = JSON.parse(body);
+            if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.participants) || !Array.isArray(parsed.dialogues)) {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ ok: false, error: 'Expected { version, participants: [], dialogues: [] }.' }));
+              return;
+            }
+            fs.mkdirSync(path.dirname(outPath), { recursive: true });
+            fs.writeFileSync(outPath, `${formatJson(parsed)}\n`, 'utf-8');
+            res.statusCode = 200;
+            res.end(JSON.stringify({ ok: true, dialogues: parsed.dialogues.length, participants: parsed.participants.length }));
+          } catch (err) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+          }
+        });
+      });
+    },
+  };
+}
+
+/**
+ * Dev-only lighting preset API used by the Scene Inspector (Lighting -> Preset):
+ *   POST /__api/lighting-presets -> writes { version, presets: [] } to public/data/lightingPresets.json
+ * (the file is read as a static asset, /data/lightingPresets.json).
+ */
+function lightingPresetsSavePlugin(): Plugin {
+  return {
+    name: 'jueguin-lighting-presets-save',
+    configureServer(server) {
+      server.middlewares.use('/__api/lighting-presets', (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end(JSON.stringify({ ok: false, error: 'Use POST.' }));
+          return;
+        }
+        let body = '';
+        req.on('data', (chunk) => { body += String(chunk); });
+        req.on('end', () => {
+          try {
+            const parsed = JSON.parse(body);
+            if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.presets)) {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ ok: false, error: 'Expected { version, presets: [] }.' }));
+              return;
+            }
+            const outPath = path.resolve(process.cwd(), 'public/data/lightingPresets.json');
+            fs.mkdirSync(path.dirname(outPath), { recursive: true });
+            fs.writeFileSync(outPath, `${formatJson(parsed)}\n`, 'utf-8');
+            res.statusCode = 200;
+            res.end(JSON.stringify({ ok: true, count: parsed.presets.length }));
+          } catch (err) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+          }
+        });
+      });
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   // Compile-time debug directive: true in dev (or `vite build --mode debug`), false in production builds.
   // Rollup/esbuild dead-code eliminates every `if (__DEBUG__)` block and strips `#ifdef DEBUG` in WGSL!
   const isDebug = mode !== 'production';
 
   return {
-    plugins: [entitiesSavePlugin(), sceneSavePlugin(), catalogOverridesSavePlugin(), fontAtlasSavePlugin(), textStylesSavePlugin(), assetOpenPlugin()],
+    plugins: [entitiesSavePlugin(), sceneSavePlugin(), catalogOverridesSavePlugin(), fontAtlasSavePlugin(), textStylesSavePlugin(), dialoguesSavePlugin(), lightingPresetsSavePlugin(), assetOpenPlugin()],
     define: {
       __DEBUG__: JSON.stringify(isDebug),
     },
@@ -322,7 +464,7 @@ export default defineConfig(({ mode }) => {
     build: {
       rollupOptions: {
         input: isDebug
-          ? { main: 'index.html', catalog: 'catalog.html', text: 'text.html', texts: 'texts.html' }
+          ? { main: 'index.html', catalog: 'catalog.html', text: 'text.html', texts: 'texts.html', dialogues: 'dialogues.html' }
           : { main: 'index.html' },
       },
     },

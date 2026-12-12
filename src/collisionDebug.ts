@@ -12,7 +12,7 @@ import { Wander } from './actor';
 import { COLLISION_BUILD, COLLISION_SOLID, COLLISION_WATER } from './collision';
 import { COLLISION_CELL, footOffsetOf, TILE, type PlacedProp, type VillageLevel } from './level';
 
-export type CollisionCellStatus = 'ok' | 'ghost' | 'wrongOwner' | 'missing' | 'empty';
+export type CollisionCellStatus = 'ok' | 'ghost' | 'wrongOwner' | 'missing' | 'ground' | 'empty';
 
 export interface CollisionDebugReport {
   /** Occupant id each cell should have from the props' current positions (-1 = none). */
@@ -28,6 +28,7 @@ export interface CollisionDebugReport {
 type Tint = [number, number, number, number];
 const TINT = {
   ok: [0.95, 0.28, 0.25, 0.85] as Tint,
+  ground: [1.0, 0.55, 0.15, 0.55] as Tint,
   ghost: [1.0, 0.2, 1.0, 1.0] as Tint,
   wrongOwner: [1.0, 0.6, 0.1, 1.0] as Tint,
   missing: [1.0, 0.92, 0.2, 1.0] as Tint,
@@ -61,7 +62,7 @@ export function buildCollisionReport(level: VillageLevel): CollisionDebugReport 
   const report: CollisionDebugReport = { expected, solid: 0, ghost: 0, wrongOwner: 0, missing: 0, playerInside: false };
   for (let i = 0; i < expected.length; i++) {
     const st = cellStatus(level, report, i);
-    if (st === 'ok' || st === 'ghost' || st === 'wrongOwner') report.solid++;
+    if (st === 'ok' || st === 'ghost' || st === 'wrongOwner' || st === 'ground') report.solid++;
     if (st === 'ghost') report.ghost++;
     else if (st === 'wrongOwner') report.wrongOwner++;
     else if (st === 'missing') report.missing++;
@@ -83,6 +84,8 @@ function cellStatus(level: VillageLevel, report: CollisionDebugReport, idx: numb
   const solid = (g.flags[idx] & COLLISION_SOLID) !== 0;
   const exp = report.expected[idx];
   if (solid) {
+    // Background collision (Inspector > Background) with no prop on it
+    if (exp < 0 && g.occupantId[idx] < 0 && g.groundFlags[idx] !== 0) return 'ground';
     if (exp < 0) return 'ghost';
     return g.occupantId[idx] === exp ? 'ok' : 'wrongOwner';
   }
@@ -110,6 +113,7 @@ export function describeCollisionCellAt(level: VillageLevel, x: number, y: numbe
   if (!lastReport) return line;
   const st = cellStatus(level, lastReport, idx);
   if (st !== 'empty' && st !== 'missing') line += ` · occupant ${propLabel(level, g.occupantId[idx])}`;
+  if (st === 'ground' || (st !== 'empty' && g.groundFlags[idx] !== 0)) line += ' · background collision';
   if (st === 'ghost') line += ' · GHOST (no prop footprint here)';
   else if (st === 'wrongOwner') line += ` · WRONG OWNER (should be ${propLabel(level, lastReport.expected[idx])})`;
   else if (st === 'missing') line += ` · MISSING (${propLabel(level, lastReport.expected[idx])} should block here)`;

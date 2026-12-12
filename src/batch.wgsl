@@ -92,7 +92,8 @@ fn vs_main(
 
   let camPos = select(g.cameraPos, round(g.cameraPos * g.zoom) / g.zoom, g.pixelSnap > 0.5);
   var screenPx = (worldPos - camPos) * g.zoom + g.screenSize * 0.5;
-  if (g.pixelSnap > 0.5 && abs(s.rotation) < 0.0001) {
+  // Snap unrotated quads and quarter turns (e.g. turned ground tiles): their corners stay on the pixel grid
+  if (g.pixelSnap > 0.5 && abs(sin(2.0 * s.rotation)) < 0.0001) {
     screenPx = round(screenPx);
   }
 

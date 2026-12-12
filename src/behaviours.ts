@@ -31,10 +31,27 @@ export interface EntityParamDef {
   default: string;
 }
 
-export type BehaviourParamDef = NumberParamDef | EntityParamDef;
+/** Reference to a dialogue by id ('' = none), picked from public/data/dialogues.json. */
+export interface DialogueParamDef {
+  kind: 'dialogue';
+  key: string;
+  label: string;
+  hint?: string;
+  default: string;
+}
+
+export type BehaviourParamDef = NumberParamDef | EntityParamDef | DialogueParamDef;
 
 export function isEntityParam(p: BehaviourParamDef): p is EntityParamDef {
   return p.kind === 'entity';
+}
+
+export function isDialogueParam(p: BehaviourParamDef): p is DialogueParamDef {
+  return p.kind === 'dialogue';
+}
+
+export function isStringRefParam(p: BehaviourParamDef): p is EntityParamDef | DialogueParamDef {
+  return p.kind === 'entity' || p.kind === 'dialogue';
 }
 
 export interface BehaviourTypeDef {
@@ -103,16 +120,17 @@ export const BEHAVIOUR_TYPES = {
   },
   seekPlayer: {
     label: 'Seek Player',
-    description: 'Walks up to the player when a thrown entity crushes another one, hops in front of them, then wanders around that spot.',
+    description: 'Walks up to the player when an instance of the chosen entity dies (punched or crushed by a thrown object), hops in front of them (and optionally starts a dialogue), then wanders around that spot.',
     params: [
-      { kind: 'entity', key: 'whenCrushed', label: 'When crushed', default: '', hint: 'Entity whose crushing triggers it' },
-      { kind: 'entity', key: 'crushedBy', label: 'Crushed by', default: '', hint: 'Thrown entity that has to do the crushing' },
+      { kind: 'entity', key: 'whenDies', label: 'When dies', default: '', hint: 'Entity whose death (any cause) triggers it' },
       { key: 'speed', label: 'Speed', unit: 'px/s', min: 1, max: 200, step: 1, default: 32 },
       { key: 'arriveDist', label: 'Arrive dist', unit: 'px', min: 4, max: 64, step: 1, default: 18, hint: 'Stops once its feet are this close to the player' },
       { key: 'giveUpTime', label: 'Give up after', unit: 's', min: 1, max: 60, step: 1, default: 12, hint: 'E.g. no way around an obstacle' },
       { key: 'hops', label: 'Hops', unit: '', min: 0, max: 10, step: 1, default: 4, hint: 'Celebration hops on arrival' },
       { key: 'hopTime', label: 'Hop time', unit: 's', min: 0.1, max: 1, step: 0.05, default: 0.3 },
       { key: 'hopHeight', label: 'Hop height', unit: 'px', min: 0, max: 16, step: 1, default: 5 },
+      { kind: 'dialogue', key: 'dialogue', label: 'Dialogue', default: '', hint: 'Dialogue started on reaching the player the first time (hops still play)' },
+      { kind: 'dialogue', key: 'dialogueRepeat', label: 'Dialogue 2+', default: '', hint: 'Dialogue from the second trigger on (empty = repeat the first one)' },
     ],
   },
   firefly: {
@@ -134,15 +152,22 @@ export const BEHAVIOUR_TYPES = {
     description: 'Can be lifted (E) by an entity with Lift & Throw and thrown; it knocks out any creature it lands on.',
     params: [],
   },
+  triggerDialogue: {
+    label: 'Trigger Dialogue',
+    description: 'Starts the chosen dialogue when the player interacts (E) while facing this entity.',
+    params: [
+      { kind: 'dialogue', key: 'dialogue', label: 'Dialogue', default: '', hint: 'Dialogue to start when interacted with (E)' },
+    ],
+  },
 } as const satisfies Record<string, BehaviourTypeDef>;
 
 export type BehaviourType = keyof typeof BEHAVIOUR_TYPES;
 
 type ParamDefsOf<T extends BehaviourType> = (typeof BEHAVIOUR_TYPES)[T]['params'][number];
 
-/** Parameter values of a behaviour type, keyed by its schema keys (entity references are ids). */
+/** Parameter values of a behaviour type, keyed by its schema keys (entity / dialogue references are ids). */
 export type BehaviourParams<T extends BehaviourType> = {
-  [P in ParamDefsOf<T> as P['key']]: P extends { kind: 'entity' } ? string : number;
+  [P in ParamDefsOf<T> as P['key']]: P extends { kind: 'entity' | 'dialogue' } ? string : number;
 };
 
 export type BehaviourParamValue = number | string;
@@ -177,9 +202,13 @@ export function normalizeBehaviours(raw: unknown): EntityBehaviour[] | undefined
     if (!item || typeof item !== 'object' || !isBehaviourType(item.type) || seen.has(item.type)) continue;
     seen.add(item.type);
     const src = (item.params && typeof item.params === 'object' ? item.params : {}) as Record<string, unknown>;
+    // Seek Player used to fire on "whenCrushed by crushedBy": now any death of `whenDies` triggers it
+    if (item.type === 'seekPlayer' && src.whenDies === undefined && typeof src.whenCrushed === 'string') {
+      src.whenDies = src.whenCrushed;
+    }
     const params: Record<string, BehaviourParamValue> = {};
     for (const p of behaviourSchema(item.type).params) {
-      if (isEntityParam(p)) {
+      if (isStringRefParam(p)) {
         params[p.key] = typeof src[p.key] === 'string' ? (src[p.key] as string) : p.default;
         continue;
       }

@@ -1,10 +1,14 @@
-// Text editor (texts.html): list of named text styles (public/data/textStyles.json) on the left, a live WebGPU
-// preview of the selected style's sample text in the centre and its options in the Inspector on the right.
-// Explicit Save (Ctrl+S) / Discard and snapshot undo / redo (Ctrl+Z / Ctrl+Y), like the Scene editor; dev-only page (saves through the /__api/text-styles Vite middleware).
+// Text editor (texts.html): Scene-editor-style floating docks over a full-viewport WebGPU preview stage.
+//   - Left dock (F3): Text Styles list (filter, + Add / Dup / Remove)
+//   - Bottom-center dock (F4): Animations workspace (Intro / Idle / Outro)
+//   - Right dock (F1): Inspector for the selected text style
+// Explicit Save (Ctrl+S) / Discard and snapshot undo / redo (Ctrl+Z / Ctrl+Y), like the Scene editor; dev-only page (saves through /__api/text-styles).
+import { installDockResizers } from './dockResize';
 import { initGpu, resizeCanvasToDisplay, type Gpu } from './gpu';
 import { installGlobalErrorHandlers, reportError } from './errorOverlay';
 import { mountTopbar } from './topbar';
 import { UndoHistory, isTextEditing } from './undoHistory';
+import { TextAnimationEditor } from './textAnimationEditor';
 import { TextRenderer } from './textRenderer';
 import {
   DEFAULT_TEXT_FONT,
@@ -20,6 +24,7 @@ import {
 
 const SELECTED_KEY = 'jueguin.textEditor.selected';
 const PREVIEW_KEY = 'jueguin.textEditor.preview.v1';
+const DOCK_SIZES_KEY = 'jueguin.textEditor.dockSizes.v1';
 const ZOOMS = [0.5, 1, 2, 3, 4];
 
 interface PreviewSettings {
@@ -38,8 +43,15 @@ let savedJson = '';
 let selected: TextStyleDef | null = null;
 let fonts: string[] = [DEFAULT_TEXT_FONT];
 let saving = false;
+let filterText = '';
+let lastSelId = '';
 
+const outlinerDock = document.getElementById('outliner-root') as HTMLElement;
+const browserDock = document.getElementById('browser-root') as HTMLElement;
+const inspectorDock = document.getElementById('debug-root') as HTMLElement;
 const listEl = document.getElementById('style-list') as HTMLDivElement;
+const countEl = document.getElementById('style-count') as HTMLSpanElement;
+const filterEl = document.getElementById('style-filter') as HTMLInputElement;
 const inspectorEl = document.getElementById('inspector') as HTMLElement;
 const stageBarEl = document.getElementById('stage-bar') as HTMLDivElement;
 const stageInfoEl = document.getElementById('stage-info') as HTMLDivElement;
@@ -47,6 +59,29 @@ const canvas = document.getElementById('stage-canvas') as HTMLCanvasElement;
 const btnAdd = document.getElementById('btn-add') as HTMLButtonElement;
 const btnDup = document.getElementById('btn-dup') as HTMLButtonElement;
 const btnDel = document.getElementById('btn-del') as HTMLButtonElement;
+
+// ---------- Docks (collapse + F1 / F3 / F4 + resize handles, matching Scene editor) ----------
+
+function setupDock(dock: HTMLElement, hotkey: string, bodyCollapsedClass: string): void {
+  const toggle = () => {
+    const collapsed = dock.classList.toggle('collapsed');
+    document.body.classList.toggle(bodyCollapsedClass, collapsed);
+  };
+  dock.querySelector('.dock-collapse')?.addEventListener('click', toggle);
+  window.addEventListener('keydown', (e) => {
+    if (e.code === hotkey) {
+      e.preventDefault();
+      toggle();
+    }
+  });
+}
+
+setupDock(outlinerDock, 'F3', 'outliner-collapsed');
+setupDock(browserDock, 'F4', 'browser-collapsed');
+setupDock(inspectorDock, 'F1', 'inspector-collapsed');
+
+const animEditor = new TextAnimationEditor(browserDock, () => edited());
+installDockResizers(undefined, DOCK_SIZES_KEY);
 
 // Top bar: same actions and look as the Scene editor (Undo / Redo, status pill, Save turning green when dirty, Discard)
 const topbar = mountTopbar('text');
@@ -257,9 +292,15 @@ function edited(): void {
   else syncToolbar();
 }
 
-// ---------- List ----------
+// ---------- Left dock: Text Styles list ----------
+
+filterEl.addEventListener('input', () => {
+  filterText = filterEl.value.trim().toLowerCase();
+  renderList();
+});
 
 function renderList(): void {
+  countEl.textContent = String(styles.length);
   listEl.replaceChildren();
   if (styles.length === 0) {
     const empty = document.createElement('div');
@@ -268,18 +309,35 @@ function renderList(): void {
     listEl.append(empty);
     return;
   }
+  let shown = 0;
   for (const def of styles) {
-    const item = document.createElement('div');
-    item.className = `item${def === selected ? ' selected' : ''}${idProblem(def) ? ' invalid' : ''}`;
+    if (filterText && !def.name.toLowerCase().includes(filterText) && !def.id.toLowerCase().includes(filterText)) {
+      continue;
+    }
+    shown++;
+    const rowEl = document.createElement('div');
+    rowEl.className = `ol-row${def === selected ? ' active' : ''}${idProblem(def) ? ' invalid' : ''}`;
+    rowEl.title = `${def.name || '(unnamed)'} (${def.id})`;
     const name = document.createElement('span');
-    name.className = 'name';
+    name.className = 'ol-name';
     name.textContent = def.name || '(unnamed)';
     const id = document.createElement('span');
-    id.className = 'id';
+    id.className = 'ol-meta';
     id.textContent = def.id;
-    item.append(name, id);
-    item.addEventListener('click', () => select(def));
-    listEl.append(item);
+    rowEl.append(name, id);
+    rowEl.addEventListener('click', () => select(def));
+    listEl.append(rowEl);
+  }
+  if (shown === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'empty';
+    empty.textContent = 'No matching styles.';
+    listEl.append(empty);
+  }
+  const selKey = selected ? `${styles.indexOf(selected)}:${selected.id}` : '';
+  if (selKey !== lastSelId) {
+    lastSelId = selKey;
+    listEl.querySelector('.ol-row.active')?.scrollIntoView({ block: 'nearest' });
   }
 }
 
@@ -288,6 +346,7 @@ function select(def: TextStyleDef | null): void {
   if (def) localStorage.setItem(SELECTED_KEY, def.id);
   renderList();
   renderInspector();
+  animEditor.setStyle(def);
   syncToolbar();
 }
 
@@ -334,7 +393,7 @@ window.addEventListener('beforeunload', (e) => {
   if (isDirty()) e.preventDefault();
 });
 
-// ---------- Inspector ----------
+// ---------- Right dock: Inspector ----------
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -559,6 +618,31 @@ function renderStageBar(): void {
   stageBarEl.append(zoom, el('span', 'lbl', 'Bg'), bg);
 }
 
+/** Unobstructed stage rect (in canvas-relative CSS px) between the open floating docks. */
+function getVisibleStageRect(): { left: number; top: number; width: number; height: number } {
+  const cr = canvas.getBoundingClientRect();
+  let left = 0;
+  let right = cr.width;
+  const top = 0;
+  let bottom = cr.height;
+
+  if (!outlinerDock.classList.contains('collapsed')) {
+    left = Math.max(left, outlinerDock.getBoundingClientRect().right - cr.left);
+  }
+  if (!inspectorDock.classList.contains('collapsed')) {
+    right = Math.min(right, inspectorDock.getBoundingClientRect().left - cr.left);
+  }
+  if (!browserDock.classList.contains('collapsed')) {
+    bottom = Math.min(bottom, browserDock.getBoundingClientRect().top - cr.top);
+  }
+  return {
+    left,
+    top,
+    width: Math.max(1, right - left),
+    height: Math.max(1, bottom - top),
+  };
+}
+
 const rendererPromises = new Map<string, Promise<TextRenderer>>();
 const readyRenderers = new Map<string, TextRenderer>();
 
@@ -587,8 +671,12 @@ async function start(): Promise<void> {
   const gpu = await initGpu(canvas);
   await loadStyles();
   let lastInfo = '';
+  let lastFrameMs = performance.now();
 
-  const frame = () => {
+  const frame = (nowMs: number) => {
+    const dt = Math.min(0.1, Math.max(0, (nowMs - lastFrameMs) / 1000));
+    lastFrameMs = nowMs;
+
     resizeCanvasToDisplay(canvas);
     const W = canvas.width;
     const H = canvas.height;
@@ -605,12 +693,18 @@ async function start(): Promise<void> {
     if (def && r) {
       const dpr = window.devicePixelRatio || 1;
       const shaped = r.shape(def.sample, toShapeOptions(def));
-      const base = toGlyphInstance(def);
-      r.begin();
-      for (const g of shaped.glyphs) r.push(g, base);
+      const animated = animEditor.tickAndPush(dt, r, def, shaped);
+      if (!animated) {
+        const base = toGlyphInstance(def);
+        r.begin();
+        for (const g of shaped.glyphs) r.push(g, base);
+      }
       const scale = (def.size * dpr * preview.zoom) / r.layout.fontPx;
-      const originX = Math.round((W - shaped.width * scale) / 2);
-      const originY = Math.round((H - shaped.height * scale) / 2);
+      const vp = getVisibleStageRect();
+      const centerX = (vp.left + vp.width * 0.5) * dpr;
+      const centerY = (vp.top + vp.height * 0.5) * dpr;
+      const originX = Math.round(centerX - (shaped.width * scale) * 0.5);
+      const originY = Math.round(centerY - (shaped.height * scale) * 0.5);
       r.render(encoder, view, W, H, originX, originY, scale, toRendererStyle(def));
       info = `${def.size}px · ${(def.size / r.layout.fontPx).toFixed(3)} of ${r.layout.fontPx}px atlas · ` +
         `${Math.round(shaped.width * scale / dpr)}×${Math.round(shaped.height * scale / dpr)} px · ${shaped.glyphs.length} glyphs`;
