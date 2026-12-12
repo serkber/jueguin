@@ -1,3 +1,4 @@
+import './projectBoot';
 import { initGpu, resizeCanvasToDisplay } from './gpu';
 import { clearErrors, installGlobalErrorHandlers, reportError } from './errorOverlay';
 import { Camera2D } from './camera';

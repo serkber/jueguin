@@ -4,13 +4,17 @@
 // Usage: put `<header id="app-topbar"></header>` (optionally with `.tb-center` / `.tb-right` children holding
 // the page's own controls) at the top of <body>, then call `mountTopbar('<page>')`.
 
+import { createStorageBadge, STORAGE_BADGE_CSS } from './projectStorage';
+
 export type TopbarPage = 'scene' | 'catalog' | 'text' | 'dialogues';
 
+// Relative to the site's base path ('/' in dev, '/<repo>/' on GitHub Pages)
+const BASE = import.meta.env.BASE_URL;
 const NAV: { page: TopbarPage; label: string; href: string }[] = [
-  { page: 'scene', label: 'Scene', href: '/' },
-  { page: 'catalog', label: 'Catalog', href: '/catalog.html' },
-  { page: 'text', label: 'Text', href: '/texts.html' },
-  { page: 'dialogues', label: 'Dialogues', href: '/dialogues.html' },
+  { page: 'scene', label: 'Scene', href: BASE },
+  { page: 'catalog', label: 'Catalog', href: `${BASE}catalog.html` },
+  { page: 'text', label: 'Text', href: `${BASE}texts.html` },
+  { page: 'dialogues', label: 'Dialogues', href: `${BASE}dialogues.html` },
 ];
 
 export const TOPBAR_HEIGHT = 40;
@@ -55,7 +59,7 @@ export function mountTopbar(active: TopbarPage): TopbarSlots {
   if (!document.getElementById('app-topbar-style')) {
     const style = document.createElement('style');
     style.id = 'app-topbar-style';
-    style.textContent = TOPBAR_CSS;
+    style.textContent = TOPBAR_CSS + (__DEBUG__ ? STORAGE_BADGE_CSS : '');
     document.head.appendChild(style);
   }
 
@@ -76,6 +80,9 @@ export function mountTopbar(active: TopbarPage): TopbarSlots {
   left.innerHTML =
     `<span class="tb-brand">Jueguin</span>` +
     NAV.map((n) => `<a class="tb-nav${n.page === active ? ' active' : ''}" href="${n.href}">${n.label}</a>`).join('');
+  // Where files are saved (dev server or project folder), see src/projectStorage.ts
+  const badge = __DEBUG__ ? createStorageBadge() : null;
+  if (badge) left.appendChild(badge);
 
   if (!center) {
     center = document.createElement('div');

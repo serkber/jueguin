@@ -2,6 +2,8 @@
 // centre stage, and the Inspector (right, F1) with the tile grid inspector, animation preview, frame overrides
 // (Save frames / Ctrl+S), audio preview and role tagging. Same floating-dock layout as the Scene and Text editors.
 
+import './projectBoot';
+import { projectStorageMode } from './projectStorage';
 import { AssetBrowser, type AssetBg } from './assetBrowser';
 import { loadAssetCatalog, type AssetItem, type CatalogOverrides, type GridHint } from './assetCatalog';
 import { installDockResizers } from './dockResize';
@@ -89,8 +91,27 @@ async function main() {
     showToast(`Copied ${full}`);
   }
 
+  /**
+   * Opens an asset in a new browser tab. With a project folder the file only exists for this page (its service
+   * worker reads it from the folder), so the tab gets a blob copy.
+   */
+  async function openInTab(url: string): Promise<void> {
+    if (projectStorageMode() !== 'folder') {
+      window.open(url, '_blank');
+      return;
+    }
+    const tab = window.open('', '_blank');
+    const blob = await (await fetch(url)).blob();
+    if (tab) tab.location.href = URL.createObjectURL(blob);
+  }
+
   /** Opens an asset with the OS default app (or shows it in Explorer); falls back to a browser tab. */
   async function openAsset(item: AssetItem, mode: 'app' | 'folder'): Promise<void> {
+    // Without the dev server (project folder picked in the browser) there is no way to launch OS apps
+    if (projectStorageMode() === 'folder') {
+      await openInTab(item.url);
+      return;
+    }
     try {
       const r = await fetch(`/__api/open-asset?path=${encodeURIComponent(item.path)}&mode=${mode}`);
       const json = await r.json().catch(() => ({ ok: false }));
@@ -102,7 +123,7 @@ async function main() {
     } catch {
       showToast('Dev server API unavailable; opening in a tab');
     }
-    window.open(item.url, '_blank');
+    await openInTab(item.url);
   }
 
   let assignments = loadAssignments();
@@ -658,7 +679,7 @@ async function main() {
     if (selectedItem) void openAsset(selectedItem, 'folder');
   });
   document.querySelector('#btn-open-tab')!.addEventListener('click', () => {
-    if (selectedItem) window.open(selectedItem.url, '_blank');
+    if (selectedItem) void openInTab(selectedItem.url);
   });
 
   document.querySelector('#btn-save-role')!.addEventListener('click', saveCurrentAssignment);

@@ -6,6 +6,7 @@
 //     an unconnected output ends the dialogue)
 //   - Right dock (F1): Context-sensitive Inspector (Dialogue, Node, or Participant + CC0 Faceset library picker)
 
+import './projectBoot';
 import {
   createDefaultDialogue,
   createDefaultParticipant,

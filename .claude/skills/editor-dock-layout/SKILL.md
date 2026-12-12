@@ -89,5 +89,6 @@ Use the exact selector IDs below so `installDockResizers()` attaches drag handle
 2. **Error Console (`src/errorOverlay.ts`):** Include `<section id="error-panel" class="hidden">` (`#err-copy`, `#err-clear`, `#error-list`) with `user-select: text`, call `installGlobalErrorHandlers()` at startup, and report GPU/IO failures via `reportError(...)`.
 3. **Dev-only Vite Routing (`vite.config.ts`):**
    - Put disk persistence behind `/__api/<resource>` Vite dev middleware (`formatJson` for clean diffs).
+   - Make `import './projectBoot';` the first import of the new page's entry script, and add any new save route to `src/projectApi.ts` (not as a separate Vite middleware), so the page also works on a picked project folder without the dev server.
    - Add new dev tool HTML entry points ONLY to the `isDebug` branch of `build.rollupOptions.input` in `vite.config.ts` so production builds (`npx.cmd vite build`) ship only `index.html`.
 4. **Verification:** Run `npx.cmd tsc --noEmit` and `npx.cmd vite build` (PowerShell 5.1: `.cmd` shims, `;` + `$LASTEXITCODE`, never `&&` / `||`).

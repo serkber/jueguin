@@ -3,6 +3,7 @@
 //   - Bottom-center dock (F4): Animations workspace (Intro / Idle / Outro)
 //   - Right dock (F1): Inspector for the selected text style
 // Explicit Save (Ctrl+S) / Discard and snapshot undo / redo (Ctrl+Z / Ctrl+Y), like the Scene editor; dev-only page (saves through /__api/text-styles).
+import './projectBoot';
 import { installDockResizers } from './dockResize';
 import { initGpu, resizeCanvasToDisplay, type Gpu } from './gpu';
 import { installGlobalErrorHandlers, reportError } from './errorOverlay';
@@ -86,7 +87,7 @@ installDockResizers(undefined, DOCK_SIZES_KEY);
 // Top bar: same actions and look as the Scene editor (Undo / Redo, status pill, Save turning green when dirty, Discard)
 const topbar = mountTopbar('text');
 topbar.right.innerHTML = `
-  <a class="tb-nav" href="/text.html" title="Glyph atlas tests and Bake">Text Lab</a>
+  <a class="tb-nav" href="${import.meta.env.BASE_URL}text.html" title="Glyph atlas tests and Bake">Text Lab</a>
   <button id="tx-undo" class="tb-btn" title="Undo (Ctrl+Z)" disabled>&#8630;</button>
   <button id="tx-redo" class="tb-btn" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" disabled>&#8631;</button>
   <span id="tx-status" class="save-pill">Saved</span>

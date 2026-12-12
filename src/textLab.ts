@@ -1,5 +1,6 @@
 // Text Lab: standalone test page comparing glyph atlas encodings (Canvas 2D stroke SDF, EDT SDF, blur)
 // rendered through a WebGPU instanced-quad text pipeline (src/text.wgsl).
+import './projectBoot';
 import { initGpu, resizeCanvasToDisplay } from './gpu';
 import { installGlobalErrorHandlers, reportError } from './errorOverlay';
 import { preprocessWgsl } from './wgslPreprocessor';
@@ -35,7 +36,7 @@ const METHODS: MethodRow[] = [
 
 const settings = {
   text: 'Hola, aventurero! ¿Qué tal?\nJueguin 0123 AVWA fi & @ ñ',
-  fontFamily: 'Pixelta',
+  fontFamily: 'CutePixel',
   fontWeight: 'normal',
   fontPx: 64,
   spread: 18,
@@ -66,7 +67,6 @@ const settings = {
 
 /** Fonts shipped in public/fonts (see public/fonts/SOURCE.md), loaded before the first atlas build. */
 const BUNDLED_FONTS = [
-  { family: 'Pixelta', url: '/fonts/Pixelta.ttf' },
   { family: 'CutePixel', url: '/fonts/CutePixel.ttf' },
 ];
 
