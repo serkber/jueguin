@@ -1,4 +1,4 @@
-// __DEBUG__-only Scene → Outliner (left dock, F3): every entity instance in the scene plus the player spawn.
+// __DEBUG__-only Scene → Outliner (left dock, F3): the player plus every entity instance in the scene.
 // Click selects (shown in Inspector → Entities), double-click centers the camera on it.
 
 import type { VillageLevel } from './level';
@@ -67,8 +67,8 @@ export class SceneOutliner {
   }
 
   private selectRow(key: string): void {
-    if (key === 'spawn') {
-      this.inspector.select({ kind: 'spawn' });
+    if (key === 'player') {
+      this.inspector.select({ kind: 'player' });
       return;
     }
     const prop = this.level.getProps().find((p) => p.id === Number(key));
@@ -79,11 +79,13 @@ export class SceneOutliner {
     const props = this.level.getProps();
     this.elCount.textContent = String(props.length);
     const sel = this.inspector.selection;
-    const selKey = sel ? (sel.kind === 'spawn' ? 'spawn' : String(sel.prop.id)) : '';
+    const selKey = sel ? (sel.kind === 'player' ? 'player' : String(sel.prop.id)) : '';
     const rows: string[] = [];
-    if (!this.filter || 'player spawn'.includes(this.filter)) {
-      rows.push(`<div class="ol-row ol-spawn${selKey === 'spawn' ? ' active' : ''}" data-sel="spawn">
-        <span>Player spawn</span><span class="ol-meta">${Math.round(this.level.spawn.x)}, ${Math.round(this.level.spawn.y)}</span></div>`);
+    const playerName = this.level.player.def.name;
+    if (!this.filter || playerName.toLowerCase().includes(this.filter) || this.level.playerBaseId.toLowerCase().includes(this.filter)) {
+      rows.push(`<div class="ol-row ol-spawn${selKey === 'player' ? ' active' : ''}" data-sel="player" title="${esc(this.level.playerBaseId)} · start position">
+        <span class="ol-name">${esc(playerName)}${this.level.playerLocal ? ' <span class="ol-local" title="Has its own copy of the entity">&bull;</span>' : ''}</span>
+        <span class="ol-meta">${Math.round(this.level.spawn.x)}, ${Math.round(this.level.spawn.y)}</span></div>`);
     }
     for (const p of props) {
       const name = p.stamp.name;

@@ -1,6 +1,7 @@
 // Entity Editor — Live WebGPU preview + interactive sub-tile (8x8px) shadow & collision footprint editor.
 // Shares the exact same SpriteBatcher, Lighting Presets, and EntityDef registry as the main game.
 
+import { behavioursHtml, wireBehaviours } from './behaviourInspector';
 import { mountTopbar } from './topbar';
 import { initGpu, loadTextureInfo, resizeCanvasToDisplay, type TextureInfo } from './gpu';
 import { SpriteBatcher, type VolumeShape } from './spriteBatcher';
@@ -486,12 +487,30 @@ async function main() {
           <button id="btn-light-add" class="btn mini">+ Add light</button>
         </div>
       </div>
+      ${ent.behaviours?.length ? `
+      <div class="sec" id="sec-behaviours">
+        <div class="sec-title">
+          <span>Behaviours</span>
+          <span class="mono">${ent.behaviours.length}</span>
+        </div>
+        ${behavioursHtml(ent)}
+      </div>` : ''}
     `;
 
     drawSheetMiniPreview();
 
     // Wire inspector fields
     const byId = <T extends HTMLElement>(id: string) => elInspector.querySelector<T>(`#${id}`)!;
+
+    const secBehaviours = elInspector.querySelector<HTMLElement>('#sec-behaviours');
+    if (secBehaviours) {
+      wireBehaviours(secBehaviours, (type, key, value) => {
+        const b = ent.behaviours?.find((x) => x.type === type);
+        if (!b) return;
+        b.params[key] = value;
+        persist();
+      });
+    }
 
     byId<HTMLInputElement>('f-name').addEventListener('input', (ev) => {
       ent.name = (ev.target as HTMLInputElement).value;

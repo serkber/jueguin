@@ -1,5 +1,100 @@
 [
   {
+    "id": "player",
+    "name": "Player",
+    "category": "character",
+    "albedoUrl": "/library/ninja-adventure/characters/7.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": true,
+    "receiveSpriteAo": false,
+    "shadowShape": "cylinder",
+    "shadowDepth": 0.25,
+    "shadowCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "collisionCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "sprite": {
+      "frameW": 16,
+      "frameH": 16,
+      "idle": {
+        "row": 0,
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        }
+      },
+      "walk": {
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        },
+        "frames": 4,
+        "fps": 9
+      },
+      "jumpRow": 5
+    },
+    "behaviours": [
+      {
+        "type": "playerInput",
+        "params": {}
+      },
+      {
+        "type": "locomotion",
+        "params": {
+          "maxSpeed": 78,
+          "acceleration": 2000,
+          "deceleration": 2000,
+          "feetHalfW": 5,
+          "feetHalfH": 4
+        }
+      },
+      {
+        "type": "attack",
+        "params": {
+          "reach": 10,
+          "hitBoxHalf": 6,
+          "swingTime": 0.22
+        }
+      },
+      {
+        "type": "carryThrow",
+        "params": {
+          "liftReach": 10,
+          "liftBoxHalf": 6,
+          "carryHeight": 12,
+          "carrySpeedScale": 0.75,
+          "throwSpeed": 150,
+          "throwUpSpeed": 70,
+          "gravity": 420
+        }
+      },
+      {
+        "type": "builder",
+        "params": {
+          "celebrateTime": 0.55,
+          "jumpTime": 0.18,
+          "jumpHeight": 4
+        }
+      }
+    ]
+  },
+  {
     "id": "cabinWood",
     "name": "Wooden Cabin",
     "category": "building",

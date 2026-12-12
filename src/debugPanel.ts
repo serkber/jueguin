@@ -843,7 +843,7 @@ export class DebugPanel {
         this.drag = { kind: 'spawn' };
         this.dragOffsetX = this.level.spawn.x - w.x;
         this.dragOffsetY = this.level.spawn.y - w.y;
-        this.entities.select({ kind: 'spawn' });
+        this.entities.select({ kind: 'player' });
       } else {
         this.entities.select(null);
         return;

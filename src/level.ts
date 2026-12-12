@@ -8,7 +8,8 @@
 
 import { loadTextureInfo, type TextureInfo } from './gpu';
 import type { SpriteBatcher } from './spriteBatcher';
-import { isDown } from './input';
+import { Actor, Attack, Builder, CarryThrow, type ActorWorld, type WorldBox } from './actor';
+import { isPlayerEntity } from './behaviours';
 import { playVowelO } from './sfx';
 import { TileCollisionGrid, type TileCell } from './collision';
 import { clearCollisionReport, renderCollisionDebug } from './collisionDebug';
@@ -21,6 +22,7 @@ import {
   getDirShadow,
   resolveEntityLight,
   loadEntityMapAsync,
+  PLAYER_ENTITY_ID,
   shadowBaseFromMask,
   shadowSpanXFromMask,
   type EntityDef,
@@ -103,17 +105,6 @@ const SMOKE_FRAME_PX = 32;
 const SMOKE_FPS = 12;
 const SMOKE_LIFETIME = SMOKE_FRAMES / SMOKE_FPS;
 
-/** Reach of the player's melee hit box in front of their feet (world px). */
-const ATTACK_REACH = 10;
-const ATTACK_BOX_HALF = 6;
-
-/** Lift & throw (entities with `throwable: true`). */
-const CARRY_HEIGHT = 12;        // px between the player's feet and the bottom of the carried object
-const CARRY_SPEED_SCALE = 0.75; // walking slows down while carrying
-const THROW_SPEED = 150;        // horizontal px/sec
-const THROW_UP_SPEED = 70;      // initial upward px/sec
-const THROW_GRAVITY = 420;      // px/sec^2  (~0.45 s flight, ~4 tiles)
-
 /** An object in flight after being thrown: (x, y) is its ground position, z its height above it. */
 interface ThrownObject {
   stamp: EntityDef;
@@ -123,12 +114,16 @@ interface ThrownObject {
   vx: number;
   vy: number;
   vz: number;
+  gravity: number; // px/sec^2
 }
 
-/** "Build placed" animation (characters/7.png): row 5 = jump pose per direction, row 6 col 1 = arms-raised pose. */
-const PLACE_ANIM_TIME = 0.55;
-const PLACE_JUMP_TIME = 0.18;
-const PLACE_JUMP_HEIGHT = 4;
+/**
+ * Player sheet rows (Ninja Adventure character layout, 4 direction columns x 7 rows of 16x16): rows 0-3 walk cycle,
+ * row 4 swing / throw pose, row 5 jump pose (or `sprite.jumpRow`), row 6 col 1 arms raised (build celebration).
+ */
+const PLAYER_SWING_ROW = 4;
+const PLAYER_CHEER_ROW = 6;
+const PLAYER_CHEER_COL = 1;
 
 interface GroundTile {
   col: number; // tile column / row in the ground (or decal) tileset
@@ -179,7 +174,7 @@ function uvFromTiles(tex: TextureInfo, col: number, row: number, wTiles = 1, hTi
   ];
 }
 
-export class VillageLevel {
+export class VillageLevel implements ActorWorld {
   mapCols = 34;
   mapRows = 24;
   worldWidth = this.mapCols * TILE;
@@ -188,24 +183,21 @@ export class VillageLevel {
   sceneId = '';
   sceneName = '';
   sceneTitle = '';
-  /** Player start position (feet, world px). Edited by dragging the player in the Scene editor. */
+  /**
+   * The player instance's position in the scene file (feet, world px): where it stands while editing and where
+   * Play starts. Edited by dragging the player in the Scene editor.
+   */
   readonly spawn = { x: 17 * TILE, y: 13 * TILE };
+  /** Base entity of the player instance (entities.json). */
+  playerBaseId = PLAYER_ENTITY_ID;
+  /** True when the player instance has its own copy of its entity (edited in Scene → Entities, saved in the scene). */
+  playerLocal = false;
   private groundTileset = FLOOR_URL;
   private groundTilesetColumns = 22;
   private groundTileIds: number[][] = [];
 
-  readonly player = {
-    x: 17 * TILE,
-    y: 13 * TILE,
-    halfW: 5, // AABB half-width at feet (10x8 px box)
-    halfH: 4, // AABB half-height at feet
-    speed: 78, // world pixels/sec (~4.9 tiles/sec, classic 16-bit RPG pace)
-    dir: 'down' as FacingDir,
-    animTime: 0,
-    moving: false,
-    attackTimer: 0,
-    placeTimer: 0, // > 0 while playing the "build placed" animation (jump -> arms raised)
-  };
+  /** The player: an Actor driven by the behaviours of its entity (src/actor.ts). */
+  readonly player: Actor;
 
   /** When false (e.g. in build mode), Space neither swings nor destroys props. */
   attackEnabled = true;
@@ -224,10 +216,6 @@ export class VillageLevel {
   private decalEntries: { entity: string; x: number; y: number }[] = [];
   private props: PlacedProp[] = [];
   private smokePuffs: SmokePuff[] = [];
-  private attackHeld = false;
-  private liftHeld = false;
-  /** Entity the player is holding overhead (lifted with E), or null. */
-  carried: EntityDef | null = null;
   private thrown: ThrownObject[] = [];
   /** Called after a prop is destroyed by a player hit (e.g. for HUD feedback). */
   onPropDestroyed: ((p: PlacedProp) => void) | null = null;
@@ -253,6 +241,7 @@ export class VillageLevel {
       this.heroUvs.push(colUvs);
     }
     this.entityTextures.set(FLOOR_URL, texFloor);
+    this.player = new Actor(this, this.entityDefs.get(PLAYER_ENTITY_ID)!);
   }
 
   /** Replaces the world with `scene` (ground, decals, entities, spawn) and resets the runtime state. */
@@ -308,8 +297,16 @@ export class VillageLevel {
     }
     this.rebuildCollisionGrid();
 
-    this.spawn.x = scene.spawn.x;
-    this.spawn.y = scene.spawn.y;
+    // Player instance
+    const pe = scene.player;
+    const playerBase = this.entityDefs.get(pe.entity) ?? this.entityDefs.get(PLAYER_ENTITY_ID)!;
+    this.playerBaseId = pe.def || this.entityDefs.has(pe.entity) ? pe.entity : PLAYER_ENTITY_ID;
+    this.playerLocal = !!pe.def;
+    const playerDef = pe.def ? cloneEntity(pe.def) : playerBase;
+    if (pe.def) void this.ensureEntityTexture(playerDef);
+    this.player.setDef(playerDef);
+    this.spawn.x = pe.x;
+    this.spawn.y = pe.y;
     this.resetPlayer();
 
     // Keep any active stress-test walkers inside the new level bounds
@@ -321,16 +318,24 @@ export class VillageLevel {
 
   /** Puts the player back on the spawn point, idle and empty-handed. */
   resetPlayer(): void {
-    const pl = this.player;
-    pl.x = this.spawn.x;
-    pl.y = this.spawn.y;
-    pl.dir = 'down';
-    pl.moving = false;
-    pl.animTime = 0;
-    pl.attackTimer = 0;
-    pl.placeTimer = 0;
-    this.carried = null;
+    this.player.reset(this.spawn.x, this.spawn.y);
     this.thrown.length = 0;
+  }
+
+  /** Gives the player instance its own copy of its entity (first edit in the Inspector). */
+  makePlayerLocal(): void {
+    if (this.playerLocal) return;
+    this.player.setDef(cloneEntity(this.player.def));
+    this.playerLocal = true;
+  }
+
+  /** Drops the player instance's own copy so it uses the base entity again. Returns false if the base is gone. */
+  revertPlayerToBase(): boolean {
+    const base = this.entityDefs.get(this.playerBaseId);
+    if (!base) return false;
+    this.player.setDef(base);
+    this.playerLocal = false;
+    return true;
   }
 
   /** The world part of a scene file (everything but lighting, which lives in the SpriteBatcher). */
@@ -341,7 +346,12 @@ export class VillageLevel {
       name: this.sceneName,
       title: this.sceneTitle,
       size: { cols: this.mapCols, rows: this.mapRows },
-      spawn: { x: round2(this.spawn.x), y: round2(this.spawn.y) },
+      player: {
+        entity: this.playerBaseId,
+        x: round2(this.spawn.x),
+        y: round2(this.spawn.y),
+        ...(this.playerLocal ? { def: cloneEntity(this.player.def) } : {}),
+      },
       ground: {
         tileset: this.groundTileset,
         tilesetColumns: this.groundTilesetColumns,
@@ -558,11 +568,11 @@ export class VillageLevel {
   // Base Builder API (used by BuildController in src/buildMode.ts)
   // ---------------------------------------------------------------------------
 
-  /** Entity definitions the player can build (everything except flat ground decals). */
+  /** Entity definitions the player can build (everything except flat ground decals and the player itself). */
   getBuildableDefs(): EntityDef[] {
     const out: EntityDef[] = [];
     for (const def of this.entityDefs.values()) {
-      if (def.category !== 'decal') out.push(def);
+      if (def.category !== 'decal' && !isPlayerEntity(def)) out.push(def);
     }
     return out;
   }
@@ -609,8 +619,7 @@ export class VillageLevel {
     this.props.push(prop);
     const cells = this.getPropCells(prop);
     if (cells.length > 0) this.collisionGrid.stampProp(prop.id, cells);
-    this.player.placeTimer = PLACE_ANIM_TIME;
-    this.player.attackTimer = 0;
+    this.player.get(Builder)?.celebrate();
     this.spawnSmokeCloud(prop, true);
     return prop;
   }
@@ -626,14 +635,13 @@ export class VillageLevel {
   }
 
   /**
-   * Finds the prop hit by a melee swing from the player's feet in the facing direction
+   * Prop inside `box` closest to (fromX, fromY), e.g. the one hit by a melee swing or picked up
    * (optionally only props passing `accept`, e.g. throwable ones for lifting).
    */
-  findPropInAttackRange(accept?: (p: PlacedProp) => boolean): PlacedProp | null {
-    const pl = this.player;
-    const feetX = pl.x;
-    const feetY = pl.y - pl.halfH;
-    const { x0, y0, x1, y1 } = this.attackBox();
+  findPropInBox(box: WorldBox, fromX: number, fromY: number, accept?: (p: PlacedProp) => boolean): PlacedProp | null {
+    const feetX = fromX;
+    const feetY = fromY;
+    const { x0, y0, x1, y1 } = box;
 
     // 1. Collision footprint hits (exact, via the sub-tile occupant grid)
     const g = this.collisionGrid;
@@ -670,53 +678,29 @@ export class VillageLevel {
 
   /** Read-only runtime state for debug tooling (src/collisionDebug.ts). */
   getDebugState() {
-    return { props: this.props as readonly PlacedProp[], thrown: this.thrown as readonly ThrownObject[], attackBox: this.attackBox() };
-  }
-
-  /** Melee / lift hit box in front of the player's feet, in the facing direction (world px). */
-  private attackBox(): { x0: number; y0: number; x1: number; y1: number } {
-    const pl = this.player;
-    let hx = pl.x;
-    let hy = pl.y - pl.halfH;
-    if (pl.dir === 'left') hx -= ATTACK_REACH;
-    else if (pl.dir === 'right') hx += ATTACK_REACH;
-    else if (pl.dir === 'up') hy -= ATTACK_REACH;
-    else hy += ATTACK_REACH;
-    return { x0: hx - ATTACK_BOX_HALF, y0: hy - ATTACK_BOX_HALF, x1: hx + ATTACK_BOX_HALF, y1: hy + ATTACK_BOX_HALF };
+    return {
+      props: this.props as readonly PlacedProp[],
+      thrown: this.thrown as readonly ThrownObject[],
+      attackBox: this.player.get(Attack)?.hitBox ?? null,
+    };
   }
 
   // ---------------------------------------------------------------------------
-  // Lift & throw (entities with `throwable: true`)
+  // Lift & throw (entities with `throwable: true`), used by the CarryThrow behaviour
   // ---------------------------------------------------------------------------
 
-  /** Picks the prop up over the player's head: removes it from the world and frees its collision cells. */
-  private liftProp(prop: PlacedProp): void {
+  /** Picks a prop up: removes it from the world, frees its collision cells and returns its definition. */
+  pickUpProp(prop: PlacedProp): EntityDef | null {
     const idx = this.props.indexOf(prop);
-    if (idx < 0) return;
+    if (idx < 0) return null;
     this.props.splice(idx, 1);
     this.collisionGrid.clearProp(prop.id, this.getPropCells(prop));
-    this.carried = prop.stamp;
-    this.player.attackTimer = 0;
+    return prop.stamp;
   }
 
-  /** Throws the carried object in the facing direction (a short arc that shatters where it lands). */
-  private throwCarried(): void {
-    const stamp = this.carried;
-    if (!stamp) return;
-    const pl = this.player;
-    const dx = pl.dir === 'left' ? -1 : pl.dir === 'right' ? 1 : 0;
-    const dy = pl.dir === 'up' ? -1 : pl.dir === 'down' ? 1 : 0;
-    this.thrown.push({
-      stamp,
-      x: pl.x,
-      y: pl.y,
-      z: CARRY_HEIGHT,
-      vx: dx * THROW_SPEED,
-      vy: dy * THROW_SPEED,
-      vz: THROW_UP_SPEED,
-    });
-    this.carried = null;
-    this.player.attackTimer = 0.22; // reuse the swing pose as the throw pose
+  /** Starts a thrown object's arc (it shatters creatures where it lands, then becomes a prop again). */
+  launchThrown(stamp: EntityDef, x: number, y: number, z: number, vx: number, vy: number, vz: number, gravity: number): void {
+    this.thrown.push({ stamp, x, y, z, vx, vy, vz, gravity });
   }
 
   /**
@@ -730,7 +714,7 @@ export class VillageLevel {
       const prevY = t.y;
       t.x += t.vx * dt;
       t.y += t.vy * dt;
-      t.vz -= THROW_GRAVITY * dt;
+      t.vz -= t.gravity * dt;
       t.z += t.vz * dt;
 
       const hitWall = this.collisionGrid.isBlocked(Math.floor(t.x / COLLISION_CELL), Math.floor((t.y - 1) / COLLISION_CELL));
@@ -894,82 +878,10 @@ export class VillageLevel {
   }
 
   update(dt: number): void {
-    let mx = 0, my = 0;
-    if (isDown('KeyA') || isDown('ArrowLeft')) mx -= 1;
-    if (isDown('KeyD') || isDown('ArrowRight')) mx += 1;
-    if (isDown('KeyW') || isDown('ArrowUp')) my -= 1;
-    if (isDown('KeyS') || isDown('ArrowDown')) my += 1;
-
-    if (this.player.placeTimer > 0) {
-      // Plant your feet while celebrating the placed build
-      this.player.placeTimer = Math.max(0, this.player.placeTimer - dt);
-      mx = 0;
-      my = 0;
-    }
-
-    const attackDown = this.attackEnabled && isDown('Space');
-    const liftDown = this.attackEnabled && isDown('KeyE');
-    const attackPressed = attackDown && !this.attackHeld;
-    const liftPressed = liftDown && !this.liftHeld;
-    this.attackHeld = attackDown;
-    this.liftHeld = liftDown;
-
-    if (this.carried) {
-      // While carrying, E or Space throws (no attacking with a boulder overhead)
-      if (attackPressed || liftPressed) this.throwCarried();
-    } else {
-      if (attackDown) {
-        this.player.attackTimer = 0.22;
-      }
-      // Only a fresh press hits (holding Space doesn't keep destroying things)
-      if (attackPressed) {
-        const target = this.findPropInAttackRange();
-        if (target) this.destroyProp(target);
-      }
-      if (liftPressed) {
-        const target = this.findPropInAttackRange((p) => p.stamp.throwable === true);
-        if (target) this.liftProp(target);
-      }
-    }
+    this.player.update(dt);
     this.updateThrown(dt);
     this.updateSmoke(dt);
     this.updateRoamers(dt);
-    if (this.player.attackTimer > 0) {
-      this.player.attackTimer = Math.max(0, this.player.attackTimer - dt);
-    }
-
-    this.player.moving = mx !== 0 || my !== 0;
-    if (this.player.moving) {
-      const len = Math.hypot(mx, my);
-      const speed = this.player.speed * (this.carried ? CARRY_SPEED_SCALE : 1);
-      const dx = (mx / len) * speed * dt;
-      const dy = (my / len) * speed * dt;
-      if (this.collisionsEnabled) {
-        const res = this.collisionGrid.moveAabb(
-          {
-            x: this.player.x,
-            y: this.player.y - this.player.halfH,
-            halfW: this.player.halfW,
-            halfH: this.player.halfH,
-          },
-          dx,
-          dy,
-        );
-        this.player.x = res.x;
-        this.player.y = res.y + this.player.halfH;
-      } else {
-        this.player.x += dx;
-        this.player.y += dy;
-      }
-      this.player.dir = mx < 0 ? 'left' : mx > 0 ? 'right' : my < 0 ? 'up' : 'down';
-      this.player.animTime += dt;
-    } else {
-      this.player.animTime = 0;
-    }
-
-    // Clamp to world bounds
-    this.player.x = Math.max(this.player.halfW, Math.min(this.worldWidth - this.player.halfW, this.player.x));
-    this.player.y = Math.max(this.player.halfH * 2, Math.min(this.worldHeight, this.player.y));
 
     // Update optional stress-test walkers
     for (const w of this.stressWalkers) {
@@ -1347,58 +1259,70 @@ export class VillageLevel {
       });
     }
 
-    // Player character (casts shadow, does NOT receive vertical Sprite AO)
-    let heroCol = DIR_COL[this.player.dir];
-    let heroRow = this.player.attackTimer > 0
-      ? 4
-      : this.player.moving
-        ? Math.floor(this.player.animTime * 9) % 4
-        : 0;
+    // Player character, drawn from its entity's sheet and behaviour state (does NOT receive vertical Sprite AO)
+    const pl = this.player;
+    const pdef = pl.def;
+    const ps = pdef.sprite;
+    const ptex = this.getEntityTexture(pdef);
+    const fw = ps?.frameW ?? TILE;
+    const fh = ps?.frameH ?? TILE;
+    const walkCols = ps?.walk?.cols ?? ps?.idle.cols ?? DIR_COL;
+    const carry = pl.get(CarryThrow);
+    const builder = pl.get(Builder);
+    let heroCol = walkCols[pl.dir];
+    let heroRow = (pl.get(Attack)?.swingTimer ?? 0) > 0 || (carry?.throwPoseTimer ?? 0) > 0
+      ? PLAYER_SWING_ROW
+      : pl.moving
+        ? Math.floor(pl.animTime * (ps?.walk?.fps ?? 9)) % (ps?.walk?.frames ?? 4)
+        : (ps?.idle.row ?? 0);
     let heroLift = 0;
-    if (this.player.placeTimer > 0) {
-      const t = PLACE_ANIM_TIME - this.player.placeTimer;
-      if (t < PLACE_JUMP_TIME) {
-        heroRow = 5; // jump pose in the facing direction, with a small hop
-        heroLift = Math.round(Math.sin((t / PLACE_JUMP_TIME) * Math.PI) * PLACE_JUMP_HEIGHT);
+    if (builder?.busy) {
+      const t = builder.celebrateElapsed;
+      const { jumpTime, jumpHeight } = builder.params;
+      if (t < jumpTime) {
+        heroRow = ps?.jumpRow ?? 5; // jump pose in the facing direction, with a small hop
+        heroLift = Math.round(Math.sin((t / jumpTime) * Math.PI) * jumpHeight);
       } else {
-        heroRow = 6; // arms raised, facing the camera
-        heroCol = 1;
+        heroRow = PLAYER_CHEER_ROW; // arms raised, facing the camera
+        heroCol = PLAYER_CHEER_COL;
       }
     }
 
     batcher.submit({
-      texture: this.texHero,
+      texture: ptex,
       layer: 3,
       layerName: '3 · Y-Sorted World',
-      castShadow: true,
+      castShadow: pdef.castShadow,
       receiveSpriteAo: false,
-      volumeShape: 'cylinder',
-      volumeDepth: 0.25,
+      unlit: pdef.unlit,
+      volumeShape: pdef.shadowShape,
+      volumeDepth: pdef.shadowDepth,
       ySort: useYSort,
-      sortY: this.player.y,
-      x: this.player.x,
-      y: this.player.y - heroLift,
-      width: TILE,
-      height: TILE,
+      sortY: pl.y,
+      x: pl.x,
+      y: pl.y - heroLift + (ps?.footOffset ?? 0),
+      width: fw,
+      height: fh,
       pivotX: 0.5,
       pivotY: 1.0,
-      uv: uvFromTiles(this.texHero, heroCol, heroRow, 1, 1),
+      uv: frameUv(ptex, heroCol, heroRow, fw, fh),
     });
 
     // Lifted object held over the player's head (sorted just in front of the player)
-    if (this.carried) {
-      const spr = this.getEntityStaticSprite(this.carried);
+    const carried = carry?.carried;
+    if (carry && carried) {
+      const spr = this.getEntityStaticSprite(carried);
       batcher.submit({
         texture: spr.tex,
         layer: 3,
         layerName: '3 · Y-Sorted World',
         upright: true,
         receiveSpriteAo: false,
-        unlit: this.carried.unlit,
+        unlit: carried.unlit,
         ySort: useYSort,
-        sortY: this.player.y + 0.5,
-        x: this.player.x,
-        y: this.player.y - heroLift - CARRY_HEIGHT + spr.offsetY,
+        sortY: pl.y + 0.5,
+        x: pl.x,
+        y: pl.y - heroLift - carry.params.carryHeight + spr.offsetY,
         width: spr.width,
         height: spr.height,
         pivotX: 0.5,

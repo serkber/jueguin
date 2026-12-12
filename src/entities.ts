@@ -3,6 +3,7 @@
 // Edits made in entities.html persist to localStorage and load automatically in the game.
 
 import type { VolumeShape } from './spriteBatcher';
+import { cloneBehaviours, makeDefaultBehaviour, normalizeBehaviours, type EntityBehaviour } from './behaviours';
 
 export const ENTITY_TILE = 16;
 export const ENTITY_SUBDIV = 2; // 2x2 sub-tiles (8x8px each) per 16x16px visual tile
@@ -89,6 +90,11 @@ export interface EntityDef {
   unlit?: boolean;
   /** Point lights attached to the entity (torches, lamps, fires...), edited in the Entity Editor's Lights section. */
   lights?: EntityLight[];
+  /**
+   * Behaviours (Unity-style components: locomotion, attack, lift & throw...) with their parameters, see
+   * src/behaviours.ts (schemas) and src/actor.ts (runtime).
+   */
+  behaviours?: EntityBehaviour[];
 }
 
 /**
@@ -458,7 +464,38 @@ function def(
   };
 }
 
+/** Id of the player entity every scene spawns (see VillageLevel.loadScene). */
+export const PLAYER_ENTITY_ID = 'player';
+
+/** The player: Ninja Adventure character sheet (4 direction columns x 7 rows of 16x16) driven by behaviours. */
+const PLAYER_ENTITY: EntityDef = {
+  id: PLAYER_ENTITY_ID,
+  name: 'Player',
+  category: 'character',
+  albedoUrl: '/library/ninja-adventure/characters/7.png',
+  normalUrl: '',
+  col: 0,
+  row: 0,
+  w: 1,
+  h: 1,
+  castShadow: true,
+  receiveSpriteAo: false,
+  shadowShape: 'cylinder',
+  shadowDepth: 0.25,
+  shadowCells: [0, 0, 1, 1],
+  collisionCells: [0, 0, 0, 0],
+  sprite: {
+    frameW: 16,
+    frameH: 16,
+    idle: { row: 0, cols: { down: 0, up: 1, left: 2, right: 3 } },
+    walk: { cols: { down: 0, up: 1, left: 2, right: 3 }, frames: 4, fps: 9 },
+    jumpRow: 5,
+  },
+  behaviours: (['playerInput', 'locomotion', 'attack', 'carryThrow', 'builder'] as const).map(makeDefaultBehaviour),
+};
+
 export const DEFAULT_ENTITIES: EntityDef[] = [
+  PLAYER_ENTITY,
   // Buildings
   def('cabinWood',      'Wooden Cabin',       'building', 12, 6, 4, 5, { shape: 'box', depth: 0.48, colW: 3.5, colH: 1.5 }),
   def('cottageMoss',    'Mossy Cottage',      'building', 16, 5, 4, 5, { shape: 'box', depth: 0.48, colW: 3.5, colH: 1.5 }),
@@ -500,6 +537,7 @@ export function cloneEntity(e: EntityDef): EntityDef {
     collisionCells: [...e.collisionCells],
   };
   if (e.lights) out.lights = e.lights.map(cloneLight);
+  if (e.behaviours) out.behaviours = cloneBehaviours(e.behaviours);
   if (e.shadowByDir) {
     out.shadowByDir = {};
     for (const d of FACING_DIRS) {
@@ -518,7 +556,8 @@ function normalizeEntities(parsed: unknown): EntityDef[] {
   for (const d of DEFAULT_ENTITIES) byId.set(d.id, cloneEntity(d));
   for (const item of parsed) {
     if (!item || typeof item.id !== 'string') continue;
-    const base = byId.get(item.id) ?? cloneEntity(DEFAULT_ENTITIES[0]);
+    // Unknown ids start from a plain prop (DEFAULT_ENTITIES[0] is the player, with its behaviours)
+    const base = byId.get(item.id) ?? cloneEntity(DEFAULT_ENTITIES[1]);
     const w = Math.max(1, Number(item.w) || base.w);
     const h = Math.max(1, Number(item.h) || base.h);
     const expectedLen = w * ENTITY_SUBDIV * h * ENTITY_SUBDIV;
@@ -535,6 +574,7 @@ function normalizeEntities(parsed: unknown): EntityDef[] {
         : resizeMask(base.collisionCells, base.w, base.h, w, h),
       shadowByDir: normalizeShadowByDir(item.shadowByDir, expectedLen),
       lights: normalizeLights(item.lights),
+      behaviours: item.behaviours !== undefined ? normalizeBehaviours(item.behaviours) : base.behaviours,
     });
   }
   return [...byId.values()];

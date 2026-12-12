@@ -201,5 +201,5 @@ export function renderCollisionDebug(level: VillageLevel, b: SpriteBatcher): voi
   // Player feet AABB (red when stuck inside a collider) and melee / lift hit box
   const pl = level.player;
   rect(pl.x - pl.halfW, pl.y - pl.halfH * 2, pl.halfW * 2, pl.halfH * 2, report.playerInside ? TINT.playerStuck : TINT.player);
-  outline(attackBox.x0, attackBox.y0, attackBox.x1 - attackBox.x0, attackBox.y1 - attackBox.y0, TINT.attack);
+  if (attackBox) outline(attackBox.x0, attackBox.y0, attackBox.x1 - attackBox.x0, attackBox.y1 - attackBox.y0, TINT.attack);
 }

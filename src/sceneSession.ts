@@ -1,8 +1,8 @@
 // __DEBUG__-only Scene editor session: which scene is open, Unity-style Play / Pause / Reset / Stop, and explicit
 // Save (Ctrl+S) / Discard of the scene file (public/data/scenes/<id>.json).
 //
-//   Edit (stopped): the world is frozen; select / move / add entities, move the player spawn, tune the lighting.
-//   Play:  snapshots the scene, then runs the game from the spawn with the camera following the player.
+//   Edit (stopped): the world is frozen; select / move / add entities, move the player, tune the lighting.
+//   Play:  snapshots the scene, then runs the game from the player's start position with the camera following it.
 //   Pause: freezes the simulation while playing (rendering, camera and inspector keep working).
 //   Reset: restarts the play session from the snapshot.
 //   Stop:  restores the snapshot, so whatever happened (or was edited) while playing is reverted.

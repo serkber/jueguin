@@ -1,8 +1,8 @@
 // Scene files: public/data/scenes/<id>.json (+ index.json listing them).
-// A scene holds the world (size, ground tiles, decals, placed entities, player spawn) and its own lighting config.
+// A scene holds the world (size, ground tiles, decals, placed entities, the player instance) and its own lighting config.
 // Saved from the Scene editor through the dev-only `POST /__api/scene?id=<id>` endpoint (vite.config.ts).
 
-import type { EntityDef } from './entities';
+import { PLAYER_ENTITY_ID, type EntityDef } from './entities';
 import type { LightingSettings } from './spriteBatcher';
 
 export const SCENE_VERSION = 1;
@@ -43,7 +43,8 @@ export interface SceneData {
   /** Location title card shown when the scene starts playing. */
   title: string;
   size: { cols: number; rows: number };
-  spawn: { x: number; y: number };
+  /** The player instance (entity `player` by default): where it stands while editing and where Play starts. */
+  player: SceneEntity;
   lighting: SceneLighting;
   ground: {
     tileset: string;
@@ -90,6 +91,12 @@ export async function loadSceneData(id: string): Promise<SceneData> {
     throw new Error(`Scene '${id}' is not a valid scene file.`);
   }
   data.id = id;
+  // Older scene files only stored the player's start position as `spawn`
+  const legacy = data as SceneData & { spawn?: { x: number; y: number } };
+  if (!data.player || typeof data.player.entity !== 'string') {
+    data.player = { entity: PLAYER_ENTITY_ID, x: legacy.spawn?.x ?? 0, y: legacy.spawn?.y ?? 0 };
+  }
+  delete legacy.spawn;
   data.decals ??= [];
   data.entities ??= [];
   return data;

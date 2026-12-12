@@ -1,8 +1,10 @@
-// __DEBUG__-only Scene → Inspector → Entities tab: edits the selected entity instance (or the player spawn) and owns
+// __DEBUG__-only Scene → Inspector → Entities tab: edits the selected entity instance (or the player) and owns
 // the editor selection (the Outliner and the viewport select through it). Edits apply to that instance only: on its first edit the instance gets its
 // own copy of the base entity definition (saved inline in the scene file); "Revert to base" drops the copy.
 // Footprint grids and spritesheet animation are still authored on the base entity in the Entity Editor.
+// Behaviour parameters (src/behaviours.ts) are edited the same way, live: changes made while playing apply at once.
 
+import { behavioursHtml, wireBehaviours } from './behaviourInspector';
 import type { Camera2D } from './camera';
 import {
   ENTITY_SUBDIV,
@@ -16,7 +18,7 @@ import {
 import type { PlacedProp, VillageLevel } from './level';
 import type { SpriteBatcher, VolumeShape } from './spriteBatcher';
 
-export type SceneSelection = { kind: 'prop'; prop: PlacedProp } | { kind: 'spawn' } | null;
+export type SceneSelection = { kind: 'prop'; prop: PlacedProp } | { kind: 'player' } | null;
 
 const CATEGORIES: { id: EntityCategory; label: string }[] = [
   { id: 'building', label: 'Building' },
@@ -133,7 +135,7 @@ export class SceneEntityInspector {
     if (!sel) return;
     const r = sel.kind === 'prop'
       ? propSpriteRect(sel.prop)
-      : { x: this.level.spawn.x - ENTITY_TILE * 0.5, y: this.level.spawn.y - ENTITY_TILE, w: ENTITY_TILE, h: ENTITY_TILE };
+      : this.playerRect();
     const t = Math.max(0.5, 1.5 / this.camera.zoom);
     const rect = (x: number, y: number, w: number, h: number) => batcher.submit({
       texture: this.level.texShadow,
@@ -151,9 +153,18 @@ export class SceneEntityInspector {
     rect(r.x - t, r.y, t, r.h);
     rect(r.x + r.w, r.y, t, r.h);
     // Anchor (bottom-center / feet) marker
-    const ax = sel.kind === 'prop' ? sel.prop.x : this.level.spawn.x;
-    const ay = sel.kind === 'prop' ? sel.prop.y : this.level.spawn.y;
+    const ax = sel.kind === 'prop' ? sel.prop.x : this.level.player.x;
+    const ay = sel.kind === 'prop' ? sel.prop.y : this.level.player.y;
     rect(ax - 1.5, ay - 1.5, 3, 3);
+  }
+
+  /** World rect of the player sprite (follows it while playing). */
+  private playerRect(): { x: number; y: number; w: number; h: number } {
+    const pl = this.level.player;
+    const s = pl.def.sprite;
+    const w = s?.frameW ?? ENTITY_TILE;
+    const h = s?.frameH ?? ENTITY_TILE;
+    return { x: pl.x - w * 0.5, y: pl.y + (s?.footOffset ?? 0) - h, w, h };
   }
 
   /** Deletes the selected instance (Delete key in the viewport). */
@@ -181,13 +192,8 @@ export class SceneEntityInspector {
       this.elDetail.innerHTML = `<div class="dbg-sec"><span class="muted">Nothing selected. Pick an instance in the Outliner or click a sprite in the scene; add new ones from the Entities browser below.</span></div>`;
       return;
     }
-    if (sel.kind === 'spawn') {
-      this.elDetail.innerHTML = `
-        <div class="dbg-sec">
-          <div class="sec-title"><span>Player Spawn</span></div>
-          ${this.transformHtml(this.level.spawn)}
-        </div>`;
-      this.wireTransform();
+    if (sel.kind === 'player') {
+      this.renderPlayerDetail();
       return;
     }
 
@@ -276,9 +282,75 @@ export class SceneEntityInspector {
         ${lights.map((l, li) => this.lightHtml(l, li)).join('')}
         <div class="btn-row"><button id="ei-light-add" class="dbg-btn mini">+ Add light</button></div>
       </div>
+      ${this.behavioursSectionHtml(d)}
     `;
     this.wireTransform();
     this.wirePropDetail(p);
+  }
+
+  private behavioursSectionHtml(d: EntityDef): string {
+    const n = d.behaviours?.length ?? 0;
+    if (n === 0) return '';
+    return `
+      <div class="dbg-sec" id="ei-behaviours">
+        <div class="sec-title"><span>Behaviours</span><span class="mono">${n}</span></div>
+        ${behavioursHtml(d)}
+      </div>`;
+  }
+
+  /** The player instance: transform + behaviours (edits give it its own copy of the entity, like any instance). */
+  private renderPlayerDetail(): void {
+    const level = this.level;
+    const d = level.player.def;
+    const local = level.playerLocal;
+    const baseId = level.playerBaseId;
+    const hasBase = !!level.getEntityDef(baseId);
+    this.elDetail.innerHTML = `
+      <div class="dbg-sec">
+        <div class="sec-title">
+          <span>${esc(d.name)}</span>
+          <span id="ei-badge" class="tag">${local ? 'Own copy' : 'Uses base'}</span>
+        </div>
+        <div class="row-between">
+          <span class="muted">Base <code class="mono">${esc(baseId)}</code></span>
+          ${hasBase ? `<a class="dbg-link" href="/entities.html?entity=${encodeURIComponent(baseId)}" title="Open the base entity in the Entity Editor">Edit base &rarr;</a>` : '<span class="muted">(base missing)</span>'}
+        </div>
+        <div id="ei-local-note" class="muted${local ? '' : ' hidden'}" style="font-size:10.5px;">
+          The player in this scene has its own copy of the entity: edits to the base don't reach it.
+        </div>
+        <div class="btn-row">
+          <button id="ei-revert" class="dbg-btn mini${local && hasBase ? '' : ' hidden'}" title="Drop this scene's copy and use the base entity again">Revert to base</button>
+        </div>
+      </div>
+
+      <div class="dbg-sec">
+        <div class="sec-title"><span>Transform</span><span class="muted">${this.hooks.isEditing() ? 'Start position' : 'Start position (playing)'}</span></div>
+        ${this.transformHtml(level.spawn)}
+      </div>
+      ${this.behavioursSectionHtml(d) || '<div class="dbg-sec"><span class="muted">No behaviours.</span></div>'}
+    `;
+    this.wireTransform();
+    const q = <T extends HTMLElement>(id: string) => this.elDetail.querySelector<T>(`#${id}`)!;
+    q('ei-revert').addEventListener('click', () => {
+      if (!level.revertPlayerToBase()) return;
+      this.hooks.onEdited();
+      this.render();
+    });
+    const sec = this.elDetail.querySelector<HTMLElement>('#ei-behaviours');
+    if (sec) {
+      wireBehaviours(sec, (type, key, value) => {
+        const wasLocal = level.playerLocal;
+        level.makePlayerLocal();
+        const b = level.player.def.behaviours?.find((x) => x.type === type);
+        if (b) b.params[key] = value;
+        this.hooks.onEdited();
+        if (!wasLocal) {
+          q('ei-badge').textContent = 'Own copy';
+          q('ei-local-note').classList.remove('hidden');
+          if (hasBase) q('ei-revert').classList.remove('hidden');
+        }
+      });
+    }
   }
 
   private transformHtml(pos: { x: number; y: number }): string {
@@ -499,6 +571,17 @@ export class SceneEntityInspector {
           const n = Number(el.value);
           val.textContent = key === 'radius' || key === 'height' ? n.toFixed(0) : n.toFixed(2);
         }
+      });
+    }
+
+    // Behaviours
+    const sec = this.elDetail.querySelector<HTMLElement>('#ei-behaviours');
+    if (sec) {
+      wireBehaviours(sec, (type, key, value) => {
+        edit((d) => {
+          const b = d.behaviours?.find((x) => x.type === type);
+          if (b) b.params[key] = value;
+        });
       });
     }
   }

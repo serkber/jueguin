@@ -5,6 +5,7 @@ import { SpriteBatcher } from './spriteBatcher';
 import { VillageLevel } from './level';
 import { DebugPanel } from './debugPanel';
 import { BuildController } from './buildMode';
+import { Builder } from './actor';
 import { TextRenderer } from './textRenderer';
 import { LocationTitle } from './locationTitle';
 import { loadSceneData, loadSceneIndex } from './scene';
@@ -92,7 +93,8 @@ async function main() {
   // Production: load the first scene and play right away.
   let session: SceneSession | null = null;
   let debugPanel: DebugPanel | null = null;
-  const build = new BuildController(level, abortController.signal, () => !session || session.simulating);
+  // Build mode needs a playing scene and a player entity with the Builder behaviour
+  const build = new BuildController(level, abortController.signal, () => (!session || session.simulating) && !!level.player.get(Builder));
 
   if (__DEBUG__) {
     const topbar = mountTopbar('scene');

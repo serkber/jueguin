@@ -4,6 +4,7 @@
 
 import type { Camera2D } from './camera';
 import type { EntityCategory, EntityDef } from './entities';
+import { isPlayerEntity } from './behaviours';
 import { createEntityThumb } from './entityThumbs';
 import type { VillageLevel } from './level';
 import type { SceneEntityInspector } from './sceneEntityInspector';
@@ -36,7 +37,8 @@ export class EntityBrowser {
     private readonly onCollapsedChange: (collapsed: boolean) => void,
     signal?: AbortSignal,
   ) {
-    const defs = level.getEntityDefs();
+    // The player is part of every scene already (one instance, moved in the viewport), so it isn't placeable
+    const defs = level.getEntityDefs().filter((d) => !isPlayerEntity(d));
     const counts = new Map<string, number>();
     for (const d of defs) counts.set(d.category, (counts.get(d.category) ?? 0) + 1);
 
