@@ -1,5 +1,6 @@
 // In-game Debug Suite (__DEBUG__ builds only — completely stripped from production builds).
 
+import { collisionHudText } from './collisionDebug';
 import type { Camera2D } from './camera';
 import { LEVEL_LIST, type LevelId, type PlacedProp, type VillageLevel } from './level';
 import {
@@ -107,6 +108,8 @@ export class DebugPanel {
   private draggedProp: PlacedProp | null = null;
   private dragOffsetX = 0;
   private dragOffsetY = 0;
+  /** Mouse position in world px while over the game canvas (null when outside), for the collision debug HUD. */
+  private mouseWorld: { x: number; y: number } | null = null;
 
   constructor(
     private readonly batcher: SpriteBatcher,
@@ -122,6 +125,9 @@ export class DebugPanel {
       if (e.code === 'F1') {
         e.preventDefault();
         this.toggleCollapse();
+      } else if (e.code === 'F2') {
+        e.preventDefault();
+        this.setCollisionDebug(!this.level.showColliders);
       }
     }, { signal: this.signal });
   }
@@ -138,6 +144,17 @@ export class DebugPanel {
       document.querySelector<HTMLCanvasElement>('#game')!.style.cursor = '';
       this.setFollowPlayer(true);
     }
+  }
+
+  private setCollisionDebug(on: boolean): void {
+    this.level.showColliders = on;
+    const chk = this.root.querySelector<HTMLInputElement>('#opt-colliders');
+    if (chk) chk.checked = on;
+  }
+
+  /** HUD lines for the collision debug mode (empty when it's off). */
+  collisionHudText(): string {
+    return collisionHudText(this.level, this.mouseWorld);
   }
 
   private setFollowPlayer(follow: boolean): void {
@@ -383,7 +400,13 @@ export class DebugPanel {
             <label class="chk-row"><input id="opt-snap" type="checkbox" checked /><span>Pixel-perfect snap</span></label>
             <label class="chk-row"><input id="opt-ysort" type="checkbox" checked /><span>Y-Sort world layer</span></label>
             <label class="chk-row"><input id="opt-collisions" type="checkbox" checked /><span>Tile grid collisions (AABB)</span></label>
-            <label class="chk-row"><input id="opt-colliders" type="checkbox" /><span>Show collision grid &amp; player AABB</span></label>
+            <label class="chk-row"><input id="opt-colliders" type="checkbox" /><span>Collision debug (F2)</span></label>
+            <div style="font-size:11px;opacity:0.7;line-height:1.45;">
+              red = solid &middot; magenta = ghost (no prop there) &middot; orange = wrong owner &middot; yellow outline = missing &middot;
+              white = drawn sprite &middot; cyan box = collision-mask area when it differs &middot; cyan dot = roamer probe &middot;
+              green / red = player feet (red = stuck) &middot; yellow = hit box. Hover a cell for details.
+            </div>
+            <button id="opt-rebuild-grid" class="dbg-btn mini" title="Re-stamp the grid from the props' current positions (dragging a prop also does this)">Rebuild collision grid</button>
             <label class="chk-row"><input id="opt-bounds" type="checkbox" /><span>Quad wireframe overlay</span></label>
             <label class="chk-row"><input id="opt-fireflies" type="checkbox" ${this.level.showFireflies ? 'checked' : ''} /><span>Additive fireflies pass</span></label>
             <label class="chk-row"><input id="opt-pause" type="checkbox" /><span>Pause simulation</span></label>
@@ -816,6 +839,7 @@ export class DebugPanel {
     }, { signal: sig });
 
     window.addEventListener('mousemove', (e) => {
+      this.mouseWorld = e.target === gameCanvas ? clientToWorld(e.clientX, e.clientY) : null;
       if (lt.mode === 'point' && e.target === gameCanvas) {
         const w = clientToWorld(e.clientX, e.clientY);
         lt.pointLightX = w.x;
@@ -888,6 +912,7 @@ export class DebugPanel {
     bindChk('#opt-ysort', (v) => { this.level.enableYSort = v; });
     bindChk('#opt-collisions', (v) => { this.level.collisionsEnabled = v; });
     bindChk('#opt-colliders', (v) => { this.level.showColliders = v; });
+    this.root.querySelector('#opt-rebuild-grid')!.addEventListener('click', () => this.level.rebuildCollisionGrid());
     bindChk('#opt-bounds', (v) => { this.batcher.showQuadBounds = v; });
     bindChk('#opt-fireflies', (v) => {
       this.level.showFireflies = v;

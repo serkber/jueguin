@@ -126,8 +126,10 @@ async function main() {
       const camMode = camera.followPlayer ? 'follow' : 'free (C: lock)';
       const passCount = stats.pass1Batches > 0 ? 3 : 1;
       hud.textContent =
-        `WASD: move · Space: attack/destroy (place in build) · E: lift/throw · B: build · MMB: pan · Wheel: zoom · F1: inspector\n` +
+        `WASD: move · Space: attack/destroy (place in build) · E: lift/throw · B: build · MMB: pan · Wheel: zoom · F1: inspector · F2: collisions\n` +
         `pos (${tileX}, ${tileY}) · cam ${camMode} · ${passCount}p / ${stats.executedDrawCalls} draws`;
+      const colHud = debugPanel.collisionHudText();
+      if (colHud) hud.textContent += `\n${colHud}`;
     }
 
     rafId = requestAnimationFrame(frame);

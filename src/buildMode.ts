@@ -8,7 +8,7 @@
 
 import type { SpriteBatcher } from './spriteBatcher';
 import type { EntityDef } from './entities';
-import { COLLISION_CELL, TILE, type VillageLevel } from './level';
+import { COLLISION_CELL, footOffsetOf, TILE, type VillageLevel } from './level';
 
 /** Gap in world px between the player's feet box and the ghost's collision footprint. */
 const FRONT_GAP = 1;
@@ -190,7 +190,8 @@ export class BuildController {
         top = Math.round((feetCy - footCy) / C) * C;
         break;
     }
-    return { x: left + def.w * TILE * 0.5, y: top + def.h * TILE };
+    // The footprint is authored on the sprite frame, which animated entities draw footOffset px below the anchor
+    return { x: left + def.w * TILE * 0.5, y: top + def.h * TILE - footOffsetOf(def) };
   }
 
   private tryPlace(): void {

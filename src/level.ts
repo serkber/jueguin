@@ -8,7 +8,8 @@
 import { loadTextureInfo, type TextureInfo } from './gpu';
 import type { SpriteBatcher } from './spriteBatcher';
 import { isDown } from './input';
-import { COLLISION_SOLID, TileCollisionGrid, type TileCell } from './collision';
+import { TileCollisionGrid, type TileCell } from './collision';
+import { clearCollisionReport, renderCollisionDebug } from './collisionDebug';
 import {
   ENTITY_CELL_PX,
   ENTITY_SUBDIV,
@@ -27,6 +28,14 @@ export const COLLISION_SUBDIV = ENTITY_SUBDIV; // 8x8px sub-tile collision cells
 export const COLLISION_CELL = ENTITY_CELL_PX;
 
 export type LevelId = 'village' | 'preview';
+
+/**
+ * Px the entity's frame is drawn below its bottom-center anchor (`sprite.footOffset`: transparent rows under
+ * the feet). Collision cells are authored on the frame, so the footprint shifts down by the same amount.
+ */
+export function footOffsetOf(stamp: EntityDef): number {
+  return stamp.sprite?.footOffset ?? 0;
+}
 
 export const LEVEL_LIST: { id: LevelId; name: string }[] = [
   { id: 'village', name: 'Abandoned Village' },
@@ -398,7 +407,7 @@ export class VillageLevel {
     const gw = s.w * COLLISION_SUBDIV;
     const gh = s.h * COLLISION_SUBDIV;
     const leftCell = Math.round((p.x - (s.w * TILE) * 0.5) / COLLISION_CELL);
-    const topCell = Math.round((p.y - s.h * TILE) / COLLISION_CELL);
+    const topCell = Math.round((p.y + footOffsetOf(s) - s.h * TILE) / COLLISION_CELL);
     const cells: TileCell[] = [];
 
     for (let r = 0; r < gh; r++) {
@@ -454,16 +463,22 @@ export class VillageLevel {
     if (!this.collisionGrid.canPlace(cells)) return false;
 
     // Reject footprints overlapping the player's feet AABB
+    return !this.cellsTouchPlayer(cells);
+  }
+
+  /** True if any of `cells` overlaps the cells under the player's feet AABB. */
+  private cellsTouchPlayer(cells: readonly TileCell[]): boolean {
     const pl = this.player;
     const minC = Math.floor((pl.x - pl.halfW) / COLLISION_CELL);
     const maxC = Math.floor((pl.x + pl.halfW - 0.001) / COLLISION_CELL);
     const minR = Math.floor((pl.y - pl.halfH * 2) / COLLISION_CELL);
     const maxR = Math.floor((pl.y - 0.001) / COLLISION_CELL);
     for (const c of cells) {
-      if (c.col >= minC && c.col <= maxC && c.row >= minR && c.row <= maxR) return false;
+      if (c.col >= minC && c.col <= maxC && c.row >= minR && c.row <= maxR) return true;
     }
-    return true;
+    return false;
   }
+
 
   /** Places a new prop and stamps its collision cells. Returns null if the spot is invalid. */
   placeProp(stamp: EntityDef, x: number, y: number): PlacedProp | null {
@@ -496,17 +511,7 @@ export class VillageLevel {
     const pl = this.player;
     const feetX = pl.x;
     const feetY = pl.y - pl.halfH;
-    let hx = feetX;
-    let hy = feetY;
-    if (pl.dir === 'left') hx -= ATTACK_REACH;
-    else if (pl.dir === 'right') hx += ATTACK_REACH;
-    else if (pl.dir === 'up') hy -= ATTACK_REACH;
-    else hy += ATTACK_REACH;
-
-    const x0 = hx - ATTACK_BOX_HALF;
-    const x1 = hx + ATTACK_BOX_HALF;
-    const y0 = hy - ATTACK_BOX_HALF;
-    const y1 = hy + ATTACK_BOX_HALF;
+    const { x0, y0, x1, y1 } = this.attackBox();
 
     // 1. Collision footprint hits (exact, via the sub-tile occupant grid)
     const g = this.collisionGrid;
@@ -539,6 +544,23 @@ export class VillageLevel {
       }
     }
     return best;
+  }
+
+  /** Read-only runtime state for debug tooling (src/collisionDebug.ts). */
+  getDebugState() {
+    return { props: this.props as readonly PlacedProp[], thrown: this.thrown as readonly ThrownObject[], attackBox: this.attackBox() };
+  }
+
+  /** Melee / lift hit box in front of the player's feet, in the facing direction (world px). */
+  private attackBox(): { x0: number; y0: number; x1: number; y1: number } {
+    const pl = this.player;
+    let hx = pl.x;
+    let hy = pl.y - pl.halfH;
+    if (pl.dir === 'left') hx -= ATTACK_REACH;
+    else if (pl.dir === 'right') hx += ATTACK_REACH;
+    else if (pl.dir === 'up') hy -= ATTACK_REACH;
+    else hy += ATTACK_REACH;
+    return { x0: hx - ATTACK_BOX_HALF, y0: hy - ATTACK_BOX_HALF, x1: hx + ATTACK_BOX_HALF, y1: hy + ATTACK_BOX_HALF };
   }
 
   // ---------------------------------------------------------------------------
@@ -1054,7 +1076,7 @@ export class VillageLevel {
     }
   }
 
-  /** Roaming animals: idle pause -> walk to a random point near home -> idle ... (stops at solid cells). */
+  /** Roaming animals: idle pause -> walk to a random point near home -> idle ... (stops at solid cells / the player). */
   private updateRoamers(dt: number): void {
     for (const p of this.props) {
       const r = p.roam;
@@ -1111,15 +1133,10 @@ export class VillageLevel {
     const cellsMoved = oldCells.length > 0
       && (oldCells[0].col !== newCells[0].col || oldCells[0].row !== newCells[0].row);
     if (cellsMoved) {
-      const pl = this.player;
-      const minC = Math.floor((pl.x - pl.halfW) / COLLISION_CELL);
-      const maxC = Math.floor((pl.x + pl.halfW - 0.001) / COLLISION_CELL);
-      const minR = Math.floor((pl.y - pl.halfH * 2) / COLLISION_CELL);
-      const maxR = Math.floor((pl.y - 0.001) / COLLISION_CELL);
       for (const c of newCells) {
         if (isSolidForMe(c.col, c.row)) return false;
-        if (c.col >= minC && c.col <= maxC && c.row >= minR && c.row <= maxR) return false;
       }
+      if (this.cellsTouchPlayer(newCells)) return false;
       g.clearProp(p.id, oldCells);
       g.stampProp(p.id, newCells);
     }
@@ -1467,45 +1484,11 @@ export class VillageLevel {
       });
     }
 
-    // --- Layer 5 (__DEBUG__): Tile Collision Grid & Player AABB Overlay (1 instanced draw call) ---
+    // --- Layer 5 (__DEBUG__): Collision debug overlay (Inspector > Scene, or F2) ---
     if (__DEBUG__ && this.showColliders) {
-      const g = this.collisionGrid;
-      const solidTint: [number, number, number, number] = [0.95, 0.28, 0.25, 0.85];
-      const playerTint: [number, number, number, number] = [0.22, 0.96, 0.62, 0.95];
-      for (let r = 0; r < g.rows; r++) {
-        for (let c = 0; c < g.cols; c++) {
-          if ((g.flags[r * g.cols + c] & COLLISION_SOLID) === 0) continue;
-          batcher.submit({
-            texture: this.texShadow,
-            pipelineId: 'debug-rect',
-            layer: 5,
-            layerName: '5 · Debug Colliders',
-            x: c * COLLISION_CELL,
-            y: r * COLLISION_CELL,
-            width: COLLISION_CELL,
-            height: COLLISION_CELL,
-            pivotX: 0,
-            pivotY: 0,
-            tint: solidTint,
-            uv: [0, 0, 1, 1],
-          });
-        }
-      }
-      // Player feet AABB
-      batcher.submit({
-        texture: this.texShadow,
-        pipelineId: 'debug-rect',
-        layer: 5,
-        layerName: '5 · Debug Colliders',
-        x: this.player.x,
-        y: this.player.y - this.player.halfH,
-        width: this.player.halfW * 2,
-        height: this.player.halfH * 2,
-        pivotX: 0.5,
-        pivotY: 0.5,
-        tint: playerTint,
-        uv: [0, 0, 1, 1],
-      });
+      renderCollisionDebug(this, batcher);
+    } else if (__DEBUG__) {
+      clearCollisionReport();
     }
   }
 }
