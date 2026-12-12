@@ -2011,7 +2011,33 @@
         "fps": 10,
         "axis": "col"
       }
-    }
+    },
+    "lights": [
+      {
+        "x": 25,
+        "y": 60,
+        "height": 28,
+        "color": [
+          1,
+          0.5529411764705883,
+          0.3607843137254902
+        ],
+        "intensity": 0.75,
+        "radius": 63,
+        "castShadow": true,
+        "shadowColor": [
+          0.06,
+          0.08,
+          0.22
+        ],
+        "shadowIntensity": 1,
+        "flicker": 0.2,
+        "flickerSpeed": 1.5,
+        "glow": true,
+        "glowSize": 12
+      }
+    ],
+    "unlit": true
   },
   {
     "id": "pig",
