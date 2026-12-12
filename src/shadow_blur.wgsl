@@ -84,16 +84,9 @@ fn fs_main(in : VsOut) -> @location(0) vec4f {
 
   var baseUv = clamp(in.uv, clampMin, clampMax);
   if (quantize) {
-    // Snap to the center of the WORLD pixel under this fragment. The grid must be anchored to world space
-    // (same camera transform as shadow_cast.wgsl), not to the screen origin: a screen-anchored grid slides
-    // against the world whenever the camera moves by a sub-art-pixel step, making the quantized penumbra
-    // crawl and flicker.
     let localUv = (baseUv - tileMin) * grid;
-    let camPos = select(g.cameraPos, round(g.cameraPos * g.zoom) / g.zoom, g.pixelSnap > 0.5);
-    let worldPx = (localUv * g.screenSize - g.screenSize * 0.5) / g.zoom + camPos;
-    let cellCenterWorld = floor(worldPx) + vec2f(0.5);
-    let cellCenterScreen = (cellCenterWorld - camPos) * g.zoom + g.screenSize * 0.5;
-    baseUv = clamp(tileMin + (cellCenterScreen / g.screenSize) / grid, clampMin, clampMax);
+    let worldGridPx = floor((localUv * g.screenSize) / g.zoom) * g.zoom + g.zoom * 0.5;
+    baseUv = clamp(tileMin + (worldGridPx / g.screenSize) / grid, clampMin, clampMax);
   }
 
   let center = textureSampleLevel(shadowMaskTex, nearestSamp, baseUv, 0.0);
