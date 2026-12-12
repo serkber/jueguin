@@ -18,7 +18,8 @@ npx.cmd vite build                      # Production build (__DEBUG__ = false, s
 - **Game + Inspector (`F1`):** `http://localhost:5173/` (`index.html` → `src/main.ts`)
 - **Entity Editor (WebGPU preview + sub-tile footprint painter):** `http://localhost:5173/entities.html` (`src/entityEditor.ts`)
 - **CC0 Asset Catalog & Spritesheet Inspector:** `http://localhost:5173/catalog.html` (`src/catalog.ts`)
-- **Dev Save API:** `POST /__api/entities` (Vite middleware in `vite.config.ts`, writes directly to `public/data/entities.json`)
+- **Text Lab (glyph atlas / SDF tests + Bake):** `http://localhost:5173/text.html` (`src/textLab.ts`). Headless bake: `text.html?bake=<Family>&name=<file>`
+- **Dev Save API:** `POST /__api/entities` (Vite middleware in `vite.config.ts`, writes directly to `public/data/entities.json`), `POST /__api/font-atlas` (writes `public/fonts/baked/<name>.png` + `.json`)
 
 ---
 
@@ -61,6 +62,9 @@ npx.cmd vite build                      # Production build (__DEBUG__ = false, s
 | `src/level.ts` | `VillageLevel` with 2 selectable levels (`Abandoned Village` & `Preview (3 Props)`), wind-drifting Z-oscillating firefly lights, stress-test walkers, prop hit-testing (`pickPropAt`). |
 | `src/lightingPresets.ts` | Built-in (`Default`, `Golden Hour`, `Moonlight`, `Overcast`, `Torchlight`) + `localStorage` custom lighting presets. |
 | `src/debugPanel.ts` | `__DEBUG__` in-game Inspector (`F1`): `Lighting`, `Scene`, `Draw Calls` scrubber, live `WGSL` editor, level selector, left-click prop dragging (`Shift` snaps 8px). |
+| `src/glyphAtlas.ts` | Glyph atlas from Canvas 2D text: layout/packing, distance-field encodings (`stroke-sdf`, `stroke-sdf-square` for pixel fonts, `chebyshev-sdf`, `edt-sdf`, `blur`, `bitmap`), `r8unorm` upload, baked atlas save format + `loadBakedGlyphAtlas()`. |
+| `src/textRenderer.ts` + `src/text_ui.wgsl` | Screen-space text: baked atlas, one instanced quad per glyph with per-glyph transform & effects (alpha, weight, blur, blocky dissolve), fill/outline/glow/shadow from the distance field. Own render pass after Pass 3 (`loadOp: 'load'`, no depth). |
+| `src/locationTitle.ts` | Animated location title card shown at game start ("Villa abandonada"). |
 | `src/errorOverlay.ts` | `__DEBUG__` selectable/copyable WebGPU validation & runtime error overlay. |
 
 ### Standalone Tools & Data
@@ -68,6 +72,8 @@ npx.cmd vite build                      # Production build (__DEBUG__ = false, s
 |---|---|
 | `entities.html` + `src/entityEditor.ts` | Standalone Entity Editor using the real WebGPU `SpriteBatcher`, lighting presets, interactive `8×8px` sub-tile grid painter (collision & shadow), alpha auto-gen, explicit `Save` to `public/data/entities.json`. |
 | `catalog.html` + `src/catalog.ts` | CC0 asset browser & animation/audio inspector for 1127 assets in `public/library/` (`public/library/catalog.json`, which records each pack's license, author and source URL; each pack folder also has a `SOURCE.md`). |
+| `text.html` + `src/textLab.ts` + `src/text.wgsl` | Text Lab: compares atlas encodings side by side, per-effect toggles, atlas viewer, Bake button. |
+| `public/fonts/` | Test fonts (`Pixelta.ttf`, `CutePixel.ttf`, license unconfirmed, see `SOURCE.md`) and `baked/` atlases loaded by the game (`cutepixel`: 64px raster, spread 18, `stroke-sdf-square`). |
 | `public/data/entities.json` | Persisted entity definitions saved from the Entity Editor. |
 | `public/library/ninja-world/map/tileset_village_abandoned_n.png` | User-generated OpenGL (`+Y` up) tangent-space normal map (`320×192`) paired with `tileset_village_abandoned.png`. |
 | `tools/fetch-free-assets.mjs` | Script that downloaded and indexed the CC0 library into `public/library/` (Pixel-Boy packs, plus `ninja-actors`: animals, characters & monsters from the full Ninja Adventure pack by Pixel-Boy & AAA, CC0). |

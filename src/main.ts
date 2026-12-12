@@ -5,6 +5,8 @@ import { SpriteBatcher } from './spriteBatcher';
 import { VillageLevel, TILE } from './level';
 import { DebugPanel } from './debugPanel';
 import { BuildController } from './buildMode';
+import { TextRenderer } from './textRenderer';
+import { LocationTitle } from './locationTitle';
 import batchShader from './batch.wgsl?raw';
 import fxGlowShader from './fx_glow.wgsl?raw';
 import shadowCastShader from './shadow_cast.wgsl?raw';
@@ -68,6 +70,16 @@ async function main() {
 
   const build = new BuildController(level, abortController.signal);
 
+  // Screen-space text from the baked CutePixel atlas (Text Lab -> Bake). Missing atlas = no text, game still runs.
+  let locationTitle: LocationTitle | null = null;
+  try {
+    const textRenderer = await TextRenderer.create(gpu.device, gpu.format, '/fonts/baked/cutepixel');
+    locationTitle = new LocationTitle(textRenderer, 'Villa abandonada');
+  } catch (err) {
+    console.warn('[Text] Location title disabled:', err);
+  }
+  if (disposed) return;
+
   if (__DEBUG__ && import.meta.hot) {
     const wireHmr = (path: string, id: string, label: string) => {
       import.meta.hot!.accept(path, async (mod) => {
@@ -107,7 +119,8 @@ async function main() {
     build.render(batcher);
 
     const encoder = gpu.device.createCommandEncoder({ label: 'frame' });
-    const stats = batcher.renderFrame(encoder, gpu.context.getCurrentTexture().createView(), {
+    const frameView = gpu.context.getCurrentTexture().createView();
+    const stats = batcher.renderFrame(encoder, frameView, {
       screenW: canvas.width,
       screenH: canvas.height,
       cameraX: camera.x,
@@ -117,6 +130,11 @@ async function main() {
       pixelSnap: camera.pixelSnap,
       clearColor: { r: 0.11, g: 0.18, b: 0.13, a: 1 },
     });
+    if (locationTitle) {
+      locationTitle.update(dt);
+      locationTitle.render(encoder, frameView, canvas.width, canvas.height, dpr);
+      if (locationTitle.done) locationTitle = null;
+    }
     gpu.device.queue.submit([encoder.finish()]);
 
     if (__DEBUG__ && debugPanel && hud) {
