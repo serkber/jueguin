@@ -276,7 +276,7 @@ async function main() {
             <option value="decal"${ent.category === 'decal' ? ' selected' : ''}>Ground Decal</option>
           </select>
         </div>
-        <label class="chk-row" title="In game: E lifts it when facing it, E / Space throws it (it shatters on landing)">
+        <label class="chk-row" title="In game: E lifts it when facing it, E / Space throws it (it lands as a prop and knocks out creatures it falls on)">
           <input id="f-throwable" type="checkbox" ${ent.throwable ? 'checked' : ''} /><span>Throwable</span>
         </label>
       </div>

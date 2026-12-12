@@ -53,7 +53,10 @@ export interface EntityDef {
   shadowCells: number[];
   collisionCells: number[];
   sprite?: EntitySpriteAnim;
-  /** The player can lift it (E, facing it), carry it overhead and throw it (E / Space); it shatters on landing. */
+  /**
+   * The player can lift it (E, facing it), carry it overhead and throw it (E / Space). It lands as a prop again
+   * and knocks out any creature (animal / walking character) it falls on, like a punch.
+   */
   throwable?: boolean;
 }
 

@@ -570,10 +570,15 @@ export class VillageLevel {
     this.player.attackTimer = 0.22; // reuse the swing pose as the throw pose
   }
 
-  /** Moves thrown objects along their arc; they shatter on landing, on a solid cell or at the world edge. */
+  /**
+   * Moves thrown objects along their arc. They land when they touch the ground, or drop right before a
+   * solid cell / the world edge.
+   */
   private updateThrown(dt: number): void {
     for (let i = this.thrown.length - 1; i >= 0; i--) {
       const t = this.thrown[i];
+      const prevX = t.x;
+      const prevY = t.y;
       t.x += t.vx * dt;
       t.y += t.vy * dt;
       t.vz -= THROW_GRAVITY * dt;
@@ -581,11 +586,86 @@ export class VillageLevel {
 
       const hitWall = this.collisionGrid.isBlocked(Math.floor(t.x / COLLISION_CELL), Math.floor((t.y - 1) / COLLISION_CELL));
       const outside = t.x < 0 || t.x > this.worldWidth || t.y < 0 || t.y > this.worldHeight;
+      if (hitWall || outside) {
+        t.x = prevX;
+        t.y = prevY;
+      }
       if (t.z <= 0 || hitWall || outside) {
         this.thrown.splice(i, 1);
-        this.spawnSmokeCloud({ id: -1, stamp: t.stamp, x: t.x, y: t.y });
+        this.landThrown(t);
       }
     }
+  }
+
+  /** Living things a thrown object crushes: animals and anything with a walk cycle (characters, monsters). */
+  private isCreature(def: EntityDef): boolean {
+    return def.category === 'animal' || def.sprite?.walk !== undefined;
+  }
+
+  /**
+   * A thrown object lands: creatures under its footprint are knocked out exactly like a punch (destroyProp),
+   * then it becomes a regular prop again at the nearest free spot (snapped to the 8px collision grid).
+   */
+  private landThrown(t: ThrownObject): void {
+    // Landing area: the object's collision footprint, or its bottom tile row if it has none
+    const cells = this.getCellsFor(t.stamp, t.x, t.y);
+    const halfW = (t.stamp.w * TILE) * 0.5;
+    const hitsArea = (x0: number, y0: number, x1: number, y1: number): boolean => {
+      if (cells.length === 0) return x1 > t.x - halfW && x0 < t.x + halfW && y1 > t.y - TILE && y0 < t.y;
+      for (const c of cells) {
+        const cx = c.col * COLLISION_CELL;
+        const cy = c.row * COLLISION_CELL;
+        if (x1 > cx && x0 < cx + COLLISION_CELL && y1 > cy && y0 < cy + COLLISION_CELL) return true;
+      }
+      return false;
+    };
+    for (const p of [...this.props]) {
+      if (!this.isCreature(p.stamp)) continue;
+      // Creature "body" box around its feet (bottom-center anchor)
+      if (hitsArea(p.x - 7, p.y - 10, p.x + 7, p.y)) this.destroyProp(p);
+    }
+
+    const spot = this.findLandingSpot(t);
+    if (!spot) {
+      // Nowhere to put it at all (fully boxed in): fall back to breaking it
+      this.spawnSmokeCloud({ id: -1, stamp: t.stamp, x: t.x, y: t.y });
+      return;
+    }
+    const prop = this.makeProp(t.stamp, spot.x, spot.y);
+    this.props.push(prop);
+    const propCells = this.getPropCells(prop);
+    if (propCells.length > 0) this.collisionGrid.stampProp(prop.id, propCells);
+    this.spawnSmokeCloud(prop, true);
+  }
+
+  /**
+   * Nearest valid bottom-center for a landed object: the landing point snapped to the 8px grid, then stepping
+   * back toward the thrower, then a small ring search around the landing point.
+   */
+  private findLandingSpot(t: ThrownObject): { x: number; y: number } | null {
+    const C = COLLISION_CELL;
+    const halfW = (t.stamp.w * TILE) * 0.5;
+    const snap = (x: number, y: number) => ({
+      x: Math.round((x - halfW) / C) * C + halfW,
+      y: Math.round(y / C) * C,
+    });
+    const len = Math.hypot(t.vx, t.vy) || 1;
+    const bx = -t.vx / len;
+    const by = -t.vy / len;
+    for (let k = 0; k <= 8; k++) {
+      const s = snap(t.x + bx * k * C, t.y + by * k * C);
+      if (this.canPlaceProp(t.stamp, s.x, s.y)) return s;
+    }
+    for (let r = 1; r <= 4; r++) {
+      for (let dy = -r; dy <= r; dy++) {
+        for (let dx = -r; dx <= r; dx++) {
+          if (Math.max(Math.abs(dx), Math.abs(dy)) !== r) continue;
+          const s = snap(t.x + dx * C, t.y + dy * C);
+          if (this.canPlaceProp(t.stamp, s.x, s.y)) return s;
+        }
+      }
+    }
+    return null;
   }
 
   /** Smoke cloud over a prop; `dust` = small puffs along the base only (used when a prop is placed). */
