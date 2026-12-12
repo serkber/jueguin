@@ -18,6 +18,9 @@ when project-wide facts change, and use this file only for Claude-specific notes
   skill).
 - **Verify before reporting done:** run `npx.cmd tsc --noEmit` after any TypeScript change and `npx.cmd vite build`
   after anything touching `__DEBUG__` code or `.wgsl` files (see the `verify-build` skill).
+- **No visual checks:** the user checks how changes look themselves. Don't start a dev server, open the browser or
+  take screenshots to look at a change; verify the build and tell them what to look at (see the `visual-check-handoff`
+  skill).
 - **Deep reference docs** (read on demand, not every session):
   - `docs/04-architecture-handoff.md` — current render pipeline, bind groups, exact struct layouts, lighting math,
     collision grid. **Read this before touching rendering, shaders or collisions.**
@@ -39,4 +42,5 @@ when project-wide facts change, and use this file only for Claude-specific notes
 | `wgsl-shader-change` | Editing or adding any `.wgsl` shader or a pipeline in `spriteBatcher.ts`. |
 | `gpu-struct-layout-change` | Adding/changing fields in `Globals`, `SpriteInstance` or `LightData`. |
 | `process-spritesheet` | Turning a raw AI-generated spritesheet (magenta background) into an engine atlas. |
+| `visual-check-handoff` | After any change that affects what's drawn. **Don't check visually; tell the user what to look at.** |
 | `git-commit-push` | Any commit / push. **Always commit and push straight to `main`; never create branches or PRs.** |
