@@ -31,6 +31,11 @@ export interface EntitySpriteAnim {
    * step through `frames` frames down the column (`axis: 'col'`) or across the row (`axis: 'row'`) at `fps`.
    */
   loop?: { frames: number; fps: number; axis: 'col' | 'row' };
+  /**
+   * For side-view sheets drawn facing LEFT only (e.g. a 2-frame pig strip): mirror the frame horizontally
+   * whenever the entity faces right.
+   */
+  mirrorRight?: boolean;
   /** If set, placed instances roam around their spawn point (px radius, px/sec speed). */
   wander?: { radius: number; speed: number };
 }

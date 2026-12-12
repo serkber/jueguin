@@ -52,6 +52,8 @@ interface RoamState {
   timer: number;
   targetX: number;
   targetY: number;
+  /** Last horizontal facing (kept while walking up/down), used by `sprite.mirrorRight` side-view sheets. */
+  faceRight: boolean;
 }
 
 /** One animated smoke puff spawned when a prop is destroyed (ninja-adventure/fx/18.png, 6 frames of 32x32). */
@@ -364,6 +366,7 @@ export class VillageLevel {
       prop.roam = {
         homeX: x, homeY: y, dir: 'down', moving: false,
         animTime: Math.random() * 10, timer: 0.5 + Math.random() * 2, targetX: x, targetY: y,
+        faceRight: Math.random() < 0.5,
       };
     }
     return prop;
@@ -1080,14 +1083,11 @@ export class VillageLevel {
       if (!stop) {
         const nx = p.x + (dx / dist) * step;
         const ny = p.y + (dy / dist) * step;
-        const col = Math.floor(nx / COLLISION_CELL);
-        const row = Math.floor((ny - 1) / COLLISION_CELL);
-        if (this.collisionGrid.isBlocked(col, row)) {
+        if (!this.tryMoveRoamer(p, nx, ny)) {
           stop = true;
         } else {
-          p.x = nx;
-          p.y = ny;
           r.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
+          if (Math.abs(dx) > 0.01) r.faceRight = dx > 0;
         }
       }
       if (stop) {
@@ -1095,6 +1095,42 @@ export class VillageLevel {
         r.timer = 1.5 + Math.random() * 3;
       }
     }
+  }
+
+  /**
+   * Moves a roaming prop to (nx, ny), carrying its collision cells along with it. Its own cells never block it;
+   * the move is refused if its feet or its new footprint would enter another solid or the player's feet box.
+   */
+  private tryMoveRoamer(p: PlacedProp, nx: number, ny: number): boolean {
+    const g = this.collisionGrid;
+    const isSolidForMe = (c: number, r: number) => g.isBlocked(c, r) && g.getOccupantAt(c, r) !== p.id;
+    if (isSolidForMe(Math.floor(nx / COLLISION_CELL), Math.floor((ny - 1) / COLLISION_CELL))) return false;
+
+    const oldCells = this.getPropCells(p);
+    const newCells = this.getPropCells({ ...p, x: nx, y: ny });
+    const cellsMoved = oldCells.length > 0
+      && (oldCells[0].col !== newCells[0].col || oldCells[0].row !== newCells[0].row);
+    if (cellsMoved) {
+      const pl = this.player;
+      const minC = Math.floor((pl.x - pl.halfW) / COLLISION_CELL);
+      const maxC = Math.floor((pl.x + pl.halfW - 0.001) / COLLISION_CELL);
+      const minR = Math.floor((pl.y - pl.halfH * 2) / COLLISION_CELL);
+      const maxR = Math.floor((pl.y - 0.001) / COLLISION_CELL);
+      for (const c of newCells) {
+        if (isSolidForMe(c.col, c.row)) return false;
+        if (c.col >= minC && c.col <= maxC && c.row >= minR && c.row <= maxR) return false;
+      }
+      g.clearProp(p.id, oldCells);
+      g.stampProp(p.id, newCells);
+    }
+    p.x = nx;
+    p.y = ny;
+    return true;
+  }
+
+  /** Swaps the horizontal UVs (mirrors the sprite left <-> right) when `mirror` is true. */
+  private mirrorUvIf(uv: [number, number, number, number], mirror: boolean): [number, number, number, number] {
+    return mirror ? [uv[2], uv[1], uv[0], uv[3]] : uv;
   }
 
   /** Draws an entity that uses a character-style spritesheet (idle pose / walk cycle per direction). */
@@ -1138,7 +1174,7 @@ export class VillageLevel {
       height: s.frameH,
       pivotX: 0.5,
       pivotY: 1.0,
-      uv: frameUv(tex, col, row, s.frameW, s.frameH),
+      uv: this.mirrorUvIf(frameUv(tex, col, row, s.frameW, s.frameH), s.mirrorRight === true && p.roam?.faceRight === true),
     });
   }
 
