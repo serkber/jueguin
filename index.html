@@ -32,6 +32,7 @@
       canvas#game {
         display: block; position: fixed; left: 0; top: var(--topbar-h, 0px);
         width: 100vw; height: calc(100vh - var(--topbar-h, 0px));
+        outline: none; /* focusable (tabindex) so the game gets the keyboard on Play, no focus ring */
       }
 
       /* Collision debug readout (F2) only */
@@ -322,7 +323,7 @@
     </style>
   </head>
   <body>
-    <canvas id="game"></canvas>
+    <canvas id="game" tabindex="-1"></canvas>
     <div id="hud"></div>
     <section id="error-panel" class="hidden">
       <div class="err-header">

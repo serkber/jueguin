@@ -78,6 +78,12 @@ async function main() {
   }
   if (disposed) return;
   let locationTitle: LocationTitle | null = null;
+  // Give the game the keyboard when it starts playing, so the player moves without clicking the canvas first
+  // (takes focus away from any Inspector input / scene picker, which make src/input.ts ignore keys).
+  const focusGame = () => {
+    window.focus();
+    canvas.focus({ preventScroll: true });
+  };
   const showLocationTitle = () => {
     locationTitle = textRenderer ? new LocationTitle(textRenderer, level.sceneTitle || level.sceneName) : null;
   };
@@ -91,7 +97,10 @@ async function main() {
   if (__DEBUG__) {
     const topbar = mountTopbar('scene');
     session = new SceneSession(level, batcher, camera, sceneIndex, topbar, {
-      onPlayStarted: showLocationTitle,
+      onPlayStarted: () => {
+        focusGame();
+        showLocationTitle();
+      },
       onPlayStopped: () => {
         build.setActive(false);
         locationTitle = null;
@@ -109,6 +118,7 @@ async function main() {
     level.loadScene(scene);
     Object.assign(batcher.lighting, normalizeLightingSettings(scene.lighting?.settings));
     camera.snapImmediate(level.player.x, level.player.y - 6);
+    focusGame();
     showLocationTitle();
   }
   if (disposed) return;
