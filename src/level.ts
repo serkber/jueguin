@@ -66,6 +66,8 @@ interface RoamState {
   faceRight: boolean;
   /** True while walking up to the player (see EntityDef.comeToPlayerWhen). */
   seekPlayer: boolean;
+  /** Seconds left of the celebration hops done on arriving in front of the player (0 = not hopping). */
+  hopTimer: number;
 }
 
 /** Roamers walking up to the player move this much faster than their wander speed... */
@@ -74,6 +76,10 @@ const SEEK_SPEED_SCALE = 2;
 const SEEK_ARRIVE_DIST = 18;
 /** Give up walking to the player after this many seconds (e.g. no way around an obstacle). */
 const SEEK_GIVE_UP_TIME = 12;
+/** On arrival in front of the player a seeking roamer hops HOP_COUNT times, HOP_TIME s each, HOP_HEIGHT px high. */
+const HOP_COUNT = 4;
+const HOP_TIME = 0.3;
+const HOP_HEIGHT = 5;
 
 /** One animated smoke puff spawned when a prop is destroyed (ninja-adventure/fx/18.png, 6 frames of 32x32). */
 interface SmokePuff {
@@ -387,6 +393,7 @@ export class VillageLevel {
         animTime: Math.random() * 10, timer: 0.5 + Math.random() * 2, targetX: x, targetY: y,
         faceRight: Math.random() < 0.5,
         seekPlayer: false,
+        hopTimer: 0,
       };
     }
     return prop;
@@ -1112,6 +1119,13 @@ export class VillageLevel {
       r.animTime += dt;
       r.timer -= dt;
 
+      if (r.hopTimer > 0) {
+        // Hopping in place in front of the player, still facing them; wander resumes once done
+        r.hopTimer = Math.max(0, r.hopTimer - dt);
+        this.faceToward(r, this.player.x - p.x, this.player.y - p.y);
+        continue;
+      }
+
       if (r.seekPlayer) {
         this.updateSeekPlayer(p, r, wander.speed * SEEK_SPEED_SCALE * dt);
         continue;
@@ -1151,6 +1165,12 @@ export class VillageLevel {
     }
   }
 
+  /** Points a roamer's facing along (dx, dy). */
+  private faceToward(r: RoamState, dx: number, dy: number): void {
+    r.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
+    if (Math.abs(dx) > 0.01) r.faceRight = dx > 0;
+  }
+
   /**
    * Walks a roamer straight toward the player, sliding along one axis when the direct step is blocked.
    * On arrival (or after SEEK_GIVE_UP_TIME) it stops facing the player and wanders around that new spot.
@@ -1160,13 +1180,12 @@ export class VillageLevel {
     const dx = pl.x - p.x;
     const dy = pl.y - p.y;
     const dist = Math.hypot(dx, dy);
-    const facePlayer = () => {
-      r.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
-      if (Math.abs(dx) > 0.01) r.faceRight = dx > 0;
-    };
+    const facePlayer = () => this.faceToward(r, dx, dy);
 
-    if (dist <= SEEK_ARRIVE_DIST || r.timer <= 0) {
+    const arrived = dist <= SEEK_ARRIVE_DIST;
+    if (arrived || r.timer <= 0) {
       facePlayer();
+      if (arrived) r.hopTimer = HOP_COUNT * HOP_TIME; // celebrate in front of the player
       r.seekPlayer = false;
       r.moving = false;
       r.homeX = p.x;
@@ -1278,6 +1297,7 @@ export class VillageLevel {
     const shadow = getDirShadow(p.stamp, dir); // per-facing footprint (falls back to the base one)
     let col = s.idle.cols[dir];
     let row = s.idle.row;
+    let lift = 0; // px the sprite is raised off the ground (hops)
     if (p.roam?.moving && s.walk) {
       const frame = Math.floor((p.roam.animTime ?? time) * s.walk.fps) % s.walk.frames;
       if (s.walk.cols) {
@@ -1287,6 +1307,14 @@ export class VillageLevel {
       } else {
         row = s.walk.rows?.[dir] ?? row;
         col = frame;
+      }
+    } else if (p.roam && p.roam.hopTimer > 0) {
+      // Hop: jump pose (if the sheet has one) and a sine arc per hop
+      const t = HOP_COUNT * HOP_TIME - p.roam.hopTimer;
+      lift = Math.round(Math.sin(((t % HOP_TIME) / HOP_TIME) * Math.PI) * HOP_HEIGHT);
+      if (s.jumpRow !== undefined) {
+        row = s.jumpRow;
+        col = s.walk?.cols?.[dir] ?? col;
       }
     } else if (s.loop && s.loop.frames > 1 && s.loop.fps > 0) {
       // Per-prop phase offset so identical looping props (e.g. several fires) don't flicker in sync
@@ -1309,7 +1337,7 @@ export class VillageLevel {
       ySort: useYSort,
       sortY: p.y,
       x: p.x,
-      y: p.y + (s.footOffset ?? 0),
+      y: p.y + (s.footOffset ?? 0) - lift,
       width: s.frameW,
       height: s.frameH,
       pivotX: 0.5,

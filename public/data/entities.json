@@ -2147,7 +2147,8 @@
       "wander": {
         "radius": 40,
         "speed": 16
-      }
+      },
+      "jumpRow": 5
     }
   },
   {
@@ -2202,7 +2203,8 @@
       "wander": {
         "radius": 40,
         "speed": 16
-      }
+      },
+      "jumpRow": 5
     },
     "comeToPlayerWhen": {
       "crushed": "boar",

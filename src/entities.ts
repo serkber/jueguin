@@ -39,6 +39,11 @@ export interface EntitySpriteAnim {
    * whenever the entity faces right.
    */
   mirrorRight?: boolean;
+  /**
+   * Row holding a jump pose, one column per direction (same columns as `walk.cols`); used while the entity hops.
+   * Row 5 in Ninja Adventure character sheets. Without it the idle frame is used for hops.
+   */
+  jumpRow?: number;
   /** If set, placed instances roam around their spawn point (px radius, px/sec speed). */
   wander?: { radius: number; speed: number };
 }
