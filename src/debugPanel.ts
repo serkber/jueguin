@@ -248,20 +248,12 @@ export class DebugPanel {
         </div>
       </div>
 
-      <div class="dbg-metrics">
-        <div class="metric"><span class="m-lbl">FPS / CPU</span><span id="m-fps" class="m-val">--</span></div>
-        <div class="metric"><span class="m-lbl">Sprites</span><span id="m-sprites" class="m-val">--</span></div>
-        <div class="metric"><span class="m-lbl">Draws</span><span id="m-draws" class="m-val">--</span></div>
-        <div class="metric"><span class="m-lbl">Swaps</span><span id="m-swaps" class="m-val">--</span></div>
-        <div class="metric"><span class="m-lbl">Buffer</span><span id="m-vram" class="m-val">--</span></div>
-      </div>
-
       <div class="dbg-body">
         <div class="dbg-tabs">
           <button data-tab="entities" class="dbg-tab active">Entities</button>
           <button data-tab="lighting" class="dbg-tab">Lighting</button>
           <button data-tab="debug" class="dbg-tab">Debug</button>
-          <button data-tab="inspector" class="dbg-tab">Draw Calls</button>
+          <button data-tab="inspector" class="dbg-tab">Performance</button>
           <button data-tab="shader" class="dbg-tab">WGSL</button>
         </div>
 
@@ -354,11 +346,6 @@ export class DebugPanel {
         <section id="tab-debug" class="dbg-pane hidden">
           <div class="dbg-sec">
             <div class="sec-title"><span>Camera &amp; World</span></div>
-            <div class="slider-row">
-              <span class="s-lbl">Zoom</span>
-              <input id="opt-zoom" type="range" min="1" max="6" step="0.5" value="${this.camera.zoom}" />
-              <span id="opt-zoom-val" class="mono" style="min-width:38px;text-align:right;">${this.camera.zoom}&times;</span>
-            </div>
             <label class="chk-row"><input id="opt-follow" type="checkbox" ${this.camera.followPlayer ? 'checked' : ''} /><span>Follow player (MMB pans, C locks)</span></label>
             <label class="chk-row"><input id="opt-snap" type="checkbox" checked /><span>Pixel-perfect snap</span></label>
             <label class="chk-row"><input id="opt-ysort" type="checkbox" checked /><span>Y-Sort world layer</span></label>
@@ -403,8 +390,19 @@ export class DebugPanel {
             </div>
           </div>
         </section>
-        <!-- TAB 3: DRAW CALL INSPECTOR -->
+        <!-- TAB: PERFORMANCE (frame metrics + draw call inspector) -->
         <section id="tab-inspector" class="dbg-pane hidden">
+          <div class="dbg-sec">
+            <div class="sec-title"><span>Frame</span></div>
+            <div class="dbg-metrics">
+              <div class="metric"><span class="m-lbl">FPS / CPU</span><span id="m-fps" class="m-val">--</span></div>
+              <div class="metric"><span class="m-lbl">Sprites</span><span id="m-sprites" class="m-val">--</span></div>
+              <div class="metric"><span class="m-lbl">Draws</span><span id="m-draws" class="m-val">--</span></div>
+              <div class="metric"><span class="m-lbl">Swaps</span><span id="m-swaps" class="m-val">--</span></div>
+              <div class="metric"><span class="m-lbl">Buffer</span><span id="m-vram" class="m-val">--</span></div>
+            </div>
+          </div>
+
           <div class="dbg-sec">
             <div class="sec-title">
               <span>Step Scrubber</span>
@@ -792,22 +790,19 @@ export class DebugPanel {
     bindChk('#sh-raw', (v) => { lt.showRawMask = v; });
     bindChk('#lt-norm-vis', (v) => { lt.showNormals = v; });
 
-    const zoomEl = this.root.querySelector<HTMLInputElement>('#opt-zoom')!;
-    const zoomVal = this.root.querySelector<HTMLElement>('#opt-zoom-val')!;
-    zoomEl.addEventListener('input', () => {
-      this.camera.zoom = Number(zoomEl.value);
-      zoomVal.textContent = `${this.camera.zoom}×`;
-    });
-
-    // --- Viewport mouse: wheel zoom, MMB pan, left-click select + drag (props and the player spawn) ---
+    // --- Viewport mouse: wheel zoom (toward the cursor), MMB pan, left-click select + drag (props and the player spawn) ---
     const gameCanvas = document.querySelector<HTMLCanvasElement>('#game')!;
     const sig = this.signal;
     window.addEventListener('wheel', (e) => {
       if (e.target !== gameCanvas) return;
       const next = Math.max(1, Math.min(6, this.camera.zoom + (e.deltaY < 0 ? 0.5 : -0.5)));
-      this.camera.zoom = next;
-      zoomEl.value = String(next);
-      zoomVal.textContent = `${next}×`;
+      if (next === this.camera.zoom) return;
+      const rect = gameCanvas.getBoundingClientRect();
+      this.camera.zoomAt(
+        next,
+        e.clientX - rect.left - rect.width * 0.5,
+        e.clientY - rect.top - rect.height * 0.5,
+      );
     }, { passive: true, signal: sig });
 
     const clientToWorld = (clientX: number, clientY: number) => {

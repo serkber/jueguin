@@ -22,6 +22,19 @@ export class Camera2D {
     this.y -= dyCss / this.zoom;
   }
 
+  /**
+   * Sets the zoom keeping the world point under the cursor fixed on screen. `dxCss` / `dyCss` are the cursor offset
+   * from the canvas center in CSS pixels. While following the player the follow would undo the shift, so the zoom
+   * stays centered on the player.
+   */
+  zoomAt(nextZoom: number, dxCss: number, dyCss: number): void {
+    if (!this.followPlayer) {
+      this.x += dxCss / this.zoom - dxCss / nextZoom;
+      this.y += dyCss / this.zoom - dyCss / nextZoom;
+    }
+    this.zoom = nextZoom;
+  }
+
   snapImmediate(targetX: number, targetY: number): void {
     this.x = targetX;
     this.y = targetY;
