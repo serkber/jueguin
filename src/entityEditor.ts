@@ -673,6 +673,7 @@ async function main() {
         layerName: '3 · Preview Entity',
         castShadow: ent.castShadow,
         receiveSpriteAo: ent.receiveSpriteAo,
+        upright: ent.category !== 'decal',
         volumeShape: ent.shadowShape,
         volumeDepth: ent.shadowDepth,
         ySort: true,

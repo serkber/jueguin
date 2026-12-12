@@ -26,6 +26,11 @@ export interface EntitySpriteAnim {
   idle: { row: number; cols: Record<FacingDir, number> };
   /** Walk cycle: one row per direction, `frames` columns played at `fps`. */
   walk?: { rows: Record<FacingDir, number>; frames: number; fps: number };
+  /**
+   * Looping animation played while not walking (e.g. fire, torches): starting at the idle frame,
+   * step through `frames` frames down the column (`axis: 'col'`) or across the row (`axis: 'row'`) at `fps`.
+   */
+  loop?: { frames: number; fps: number; axis: 'col' | 'row' };
   /** If set, placed instances roam around their spawn point (px radius, px/sec speed). */
   wander?: { radius: number; speed: number };
 }

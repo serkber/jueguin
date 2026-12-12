@@ -936,6 +936,11 @@ export class VillageLevel {
     if (p.roam?.moving && s.walk) {
       row = s.walk.rows[dir];
       col = Math.floor((p.roam.animTime ?? time) * s.walk.fps) % s.walk.frames;
+    } else if (s.loop && s.loop.frames > 1 && s.loop.fps > 0) {
+      // Per-prop phase offset so identical looping props (e.g. several fires) don't flicker in sync
+      const step = Math.floor((time + p.id * 0.37) * s.loop.fps) % s.loop.frames;
+      if (s.loop.axis === 'col') row += step;
+      else col += step;
     }
     batcher.submit({
       texture: tex,
@@ -943,6 +948,7 @@ export class VillageLevel {
       layerName: '3 · Y-Sorted World',
       castShadow: p.stamp.castShadow,
       receiveSpriteAo: p.stamp.receiveSpriteAo,
+      upright: p.stamp.category !== 'decal',
       volumeShape: p.stamp.shadowShape,
       volumeDepth: p.stamp.shadowDepth,
       ySort: useYSort,
@@ -1023,6 +1029,7 @@ export class VillageLevel {
         layerName: '3 · Y-Sorted World',
         castShadow: p.stamp.castShadow,
         receiveSpriteAo: p.stamp.receiveSpriteAo,
+        upright: p.stamp.category !== 'decal',
         volumeShape: p.stamp.shadowShape,
         volumeDepth: p.stamp.shadowDepth,
         ySort: useYSort,

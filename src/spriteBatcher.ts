@@ -41,7 +41,12 @@ export interface SpriteCommand {
   layerName: string;
   castShadow?: boolean;
   receiveSpriteAo?: boolean;    // default true for upright casters; set false on characters
-  volumeDepth?: number;         // 0..0.78: fraction of sprite height representing ground footprint depth (-Y)
+  /**
+   * Upright sprite that does NOT cast a shadow (e.g. fire, magic FX props). Without this, non-casters are
+   * lit like flat ground (they receive the shadow atlas + ground contact AO). Ignored when castShadow is true.
+   */
+  upright?: boolean;
+  volumeDepth?: number;        // 0..0.78: fraction of sprite height representing ground footprint depth (-Y)
   volumeShape?: VolumeShape;    // 'box' (buildings/walls) or 'cylinder' (trees/characters)
   ySort?: boolean;
   sortY?: number;
@@ -162,6 +167,7 @@ interface InternalCommand {
   layerName: string;
   castShadow: boolean;
   receiveSpriteAo: boolean;
+  upright: boolean;
   volumeShape: VolumeShape;
   volumeDepth: number;
   ySort: boolean;
@@ -737,6 +743,7 @@ export class SpriteBatcher {
         layerName: '',
         castShadow: false,
         receiveSpriteAo: true,
+        upright: false,
         volumeShape: 'cylinder',
         volumeDepth: 0.32,
         ySort: false,
@@ -759,6 +766,7 @@ export class SpriteBatcher {
     slot.layerName = cmd.layerName;
     slot.castShadow = cmd.castShadow === true;
     slot.receiveSpriteAo = cmd.receiveSpriteAo !== false;
+    slot.upright = cmd.upright === true;
     slot.volumeShape = cmd.volumeShape ?? 'cylinder';
     slot.volumeDepth = cmd.volumeDepth ?? 0.32;
     slot.ySort = cmd.ySort === true;
@@ -1036,8 +1044,12 @@ export class SpriteBatcher {
       const c = this.orderedCommands[i];
       const o = i * FLOATS_PER_INSTANCE;
       const tint = c.tint;
-      const volDepth = c.castShadow ? c.volumeDepth : 0;
-      const skipAoOffset = c.castShadow && !c.receiveSpriteAo ? 2.0 : 0.0;
+      // |volumeParam| encoding read by batch.wgsl: 0 = flat ground (receives shadow atlas + contact AO),
+      // (0, 1.5) = upright WITH vertical Sprite AO, >= 1.5 = upright WITHOUT it. Upright non-casters use a
+      // tiny non-zero depth so they are never shaded as ground.
+      const isUpright = c.castShadow || c.upright;
+      const volDepth = c.castShadow ? c.volumeDepth : (c.upright ? 0.01 : 0);
+      const skipAoOffset = isUpright && !c.receiveSpriteAo ? 2.0 : 0.0;
       const packed = volDepth + skipAoOffset;
       const signedVolume = c.volumeShape === 'box' ? packed : -packed;
 
@@ -1175,7 +1187,8 @@ export class SpriteBatcher {
     };
 
     // 7. Execute PASS 1: Offscreen Volumetric Shadow Mask
-    if (useShadows && targets && p1Count > 0) {
+    // Runs (as a bare clear) even with zero casters, otherwise the atlas keeps the previous frame's shadows.
+    if (useShadows && targets) {
       const pass1 = encoder.beginRenderPass({
         label: 'pass1-shadow-mask',
         colorAttachments: [{
