@@ -1,7 +1,7 @@
 // Abandoned Village test level using:
 //   - public/library/ninja-world/map/tileset_village_abandoned.png (buildings, ruins, trees, statues, props)
 //   - public/library/ninja-world/map/tileset_floor.png (companion forest grass & dirt paths)
-//   - PLAYER_SHEET_URL (player & optional stress-test clones; any Ninja Adventure character sheet works)
+//   - public/library/ninja-adventure/characters/7.png (player & optional stress-test clones)
 //   - public/library/ninja-world/character/Shadow.png (character drop shadow)
 //   - public/library/ninja-adventure/fx/18.png (smoke puff strip used when a prop is destroyed)
 
@@ -103,7 +103,7 @@ interface ThrownObject {
   vz: number;
 }
 
-/** "Build placed" animation (player sheet): row 5 = jump pose per direction, row 6 col 1 = arms-raised pose. */
+/** "Build placed" animation (characters/7.png): row 5 = jump pose per direction, row 6 col 1 = arms-raised pose. */
 const PLACE_ANIM_TIME = 0.55;
 const PLACE_JUMP_TIME = 0.18;
 const PLACE_JUMP_HEIGHT = 4;
@@ -164,14 +164,7 @@ interface StressWalker {
   phase: number;
 }
 
-/**
- * Player spritesheet. Any Ninja Adventure character sheet works (64x112 = 4 cols x 7 rows of 16x16):
- * rows 0-3 = walk cycle, row 4 = attack, row 5 = jump, row 6 col 1 = arms raised.
- * Previously '/library/ninja-adventure/characters/7.png'.
- */
-const PLAYER_SHEET_URL = '/library/ninja-actors/Character/Master/SpriteSheet.png';
-
-// Direction columns in the player sheet:
+// Direction columns in ninja-adventure/characters/7.png (64x112 = 4 cols x 7 rows of 16x16):
 // Col 0 = Down, Col 1 = Up, Col 2 = Left, Col 3 = Right
 export type FacingDir = 'down' | 'up' | 'left' | 'right';
 const DIR_COL: Record<FacingDir, number> = { down: 0, up: 1, left: 2, right: 3 };
@@ -327,7 +320,7 @@ export class VillageLevel {
       loadTextureInfo(device, '/library/ninja-world/map/tileset_village_abandoned.png', 'tileset_village_abandoned.png'),
       loadTextureInfo(device, '/library/ninja-world/map/tileset_village_abandoned_n.png', 'tileset_village_abandoned_n.png'),
       loadTextureInfo(device, '/library/ninja-world/map/tileset_floor.png', 'tileset_floor.png'),
-      loadTextureInfo(device, PLAYER_SHEET_URL, 'player sheet'),
+      loadTextureInfo(device, '/library/ninja-adventure/characters/7.png', 'characters/7.png'),
       loadTextureInfo(device, '/library/ninja-world/character/Shadow.png', 'Shadow.png'),
       loadTextureInfo(device, '/library/ninja-adventure/fx/18.png', 'fx/18.png (smoke)'),
       loadEntityMapAsync(),
