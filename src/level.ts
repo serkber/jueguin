@@ -64,7 +64,16 @@ interface RoamState {
   targetY: number;
   /** Last horizontal facing (kept while walking up/down), used by `sprite.mirrorRight` side-view sheets. */
   faceRight: boolean;
+  /** True while walking up to the player (see EntityDef.comeToPlayerWhen). */
+  seekPlayer: boolean;
 }
+
+/** Roamers walking up to the player move this much faster than their wander speed... */
+const SEEK_SPEED_SCALE = 2;
+/** ...and stop once their feet are this close to the player's feet (world px). */
+const SEEK_ARRIVE_DIST = 18;
+/** Give up walking to the player after this many seconds (e.g. no way around an obstacle). */
+const SEEK_GIVE_UP_TIME = 12;
 
 /** One animated smoke puff spawned when a prop is destroyed (ninja-adventure/fx/18.png, 6 frames of 32x32). */
 interface SmokePuff {
@@ -377,6 +386,7 @@ export class VillageLevel {
         homeX: x, homeY: y, dir: 'down', moving: false,
         animTime: Math.random() * 10, timer: 0.5 + Math.random() * 2, targetX: x, targetY: y,
         faceRight: Math.random() < 0.5,
+        seekPlayer: false,
       };
     }
     return prop;
@@ -630,6 +640,19 @@ export class VillageLevel {
     return def.category === 'animal' || def.category === 'character' || def.sprite?.walk !== undefined;
   }
 
+  /** A thrown `by` object crushed `victim`: send every roamer whose comeToPlayerWhen matches to the player. */
+  private onCrushed(victim: EntityDef, by: EntityDef): void {
+    for (const p of this.props) {
+      const rule = p.stamp.comeToPlayerWhen;
+      const r = p.roam;
+      if (!rule || !r || rule.crushed !== victim.id || rule.by !== by.id) continue;
+      r.seekPlayer = true;
+      r.moving = true;
+      r.timer = SEEK_GIVE_UP_TIME;
+      r.animTime = 0;
+    }
+  }
+
   /**
    * A thrown object lands: creatures under its footprint are knocked out exactly like a punch (destroyProp),
    * then it becomes a regular prop again at the nearest free spot (snapped to the 8px collision grid).
@@ -650,7 +673,10 @@ export class VillageLevel {
     for (const p of [...this.props]) {
       if (!this.isCreature(p.stamp)) continue;
       // Creature "body" box around its feet (bottom-center anchor)
-      if (hitsArea(p.x - 7, p.y - 10, p.x + 7, p.y)) this.destroyProp(p);
+      if (hitsArea(p.x - 7, p.y - 10, p.x + 7, p.y)) {
+        this.destroyProp(p);
+        this.onCrushed(p.stamp, t.stamp);
+      }
     }
 
     const spot = this.findLandingSpot(t);
@@ -1086,6 +1112,11 @@ export class VillageLevel {
       r.animTime += dt;
       r.timer -= dt;
 
+      if (r.seekPlayer) {
+        this.updateSeekPlayer(p, r, wander.speed * SEEK_SPEED_SCALE * dt);
+        continue;
+      }
+
       if (!r.moving) {
         if (r.timer > 0) continue;
         const a = Math.random() * Math.PI * 2;
@@ -1118,6 +1149,39 @@ export class VillageLevel {
         r.timer = 1.5 + Math.random() * 3;
       }
     }
+  }
+
+  /**
+   * Walks a roamer straight toward the player, sliding along one axis when the direct step is blocked.
+   * On arrival (or after SEEK_GIVE_UP_TIME) it stops facing the player and wanders around that new spot.
+   */
+  private updateSeekPlayer(p: PlacedProp, r: RoamState, step: number): void {
+    const pl = this.player;
+    const dx = pl.x - p.x;
+    const dy = pl.y - p.y;
+    const dist = Math.hypot(dx, dy);
+    const facePlayer = () => {
+      r.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
+      if (Math.abs(dx) > 0.01) r.faceRight = dx > 0;
+    };
+
+    if (dist <= SEEK_ARRIVE_DIST || r.timer <= 0) {
+      facePlayer();
+      r.seekPlayer = false;
+      r.moving = false;
+      r.homeX = p.x;
+      r.homeY = p.y;
+      r.timer = 3 + Math.random() * 2; // linger a moment next to the player
+      return;
+    }
+
+    const ux = dx / dist;
+    const uy = dy / dist;
+    const moved = this.tryMoveRoamer(p, p.x + ux * step, p.y + uy * step)
+      || (Math.abs(ux) > 0.01 && this.tryMoveRoamer(p, p.x + Math.sign(ux) * step, p.y))
+      || (Math.abs(uy) > 0.01 && this.tryMoveRoamer(p, p.x, p.y + Math.sign(uy) * step));
+    r.moving = moved;
+    if (moved) facePlayer();
   }
 
   /**

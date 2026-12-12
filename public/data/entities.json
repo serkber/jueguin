@@ -2203,6 +2203,10 @@
         "radius": 40,
         "speed": 16
       }
+    },
+    "comeToPlayerWhen": {
+      "crushed": "boar",
+      "by": "boulder"
     }
   }
 ]

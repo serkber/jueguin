@@ -62,6 +62,12 @@ export interface EntityDef {
   collisionCells: number[];
   sprite?: EntitySpriteAnim;
   /**
+   * Roaming entities only: walk up to the player whenever a thrown `by` entity (id) crushes a `crushed`
+   * entity (id), e.g. { crushed: 'boar', by: 'boulder' }. On arrival it stops facing the player and then
+   * resumes wandering around that spot.
+   */
+  comeToPlayerWhen?: { crushed: string; by: string };
+  /**
    * Per-facing shadow footprints for directional spritesheets (`sprite` set). `shadowCells` / `shadowDepth`
    * are the `down` footprint and the fallback for any direction missing here.
    */
