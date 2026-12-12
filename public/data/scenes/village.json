@@ -206,7 +206,8 @@
     { "entity": "boar", "x": 312, "y": 272 },
     { "entity": "master", "x": 312.67, "y": 201.83 },
     { "entity": "oldMan3", "x": 223, "y": 208.5 },
-    { "entity": "boulder", "x": 254.33, "y": 274.17 }
+    { "entity": "boulder", "x": 254.33, "y": 274.17 },
+    { "entity": "firefly", "x": 502.33, "y": 257.83 }
   ],
   "lighting": {
     "preset": "default",

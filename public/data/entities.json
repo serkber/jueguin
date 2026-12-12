@@ -1722,7 +1722,7 @@
     "w": 3,
     "h": 3,
     "castShadow": true,
-    "receiveSpriteAo": false,
+    "receiveSpriteAo": true,
     "shadowShape": "cylinder",
     "shadowDepth": 0.3333333333333333,
     "shadowCells": [
@@ -2430,7 +2430,7 @@
         "params": {
           "radius": 28,
           "speed": 1,
-          "height": 24,
+          "height": 25,
           "heightAmp": 10,
           "size": 12,
           "twinkle": 0.35
