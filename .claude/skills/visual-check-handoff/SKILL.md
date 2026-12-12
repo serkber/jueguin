@@ -26,9 +26,14 @@ changes there, so they can see the change right away.
      key such as `F1`, `B`, `N`).
    - What should look different, and what should look exactly the same as before (regressions to watch for).
    - Any setting that makes it easier to see (e.g. a lighting preset, `Show raw shadow buffer`, `Orbit sun`).
-3. **Say it's unchecked.** State that the change has not been checked visually, so it's clear the user's look is
+3. **End with a clickable link.** The very last line of the closing message is the full URL of the page to look
+   at, e.g. `**http://localhost:5173/entities.html**`. The user misses links buried mid-message, so put it at the
+   end even if the route was already named in "Qué mirar". Check whether port `5173` is listening
+   (`Get-NetTCPConnection -LocalPort 5173 -State Listen`); if it isn't, give the command to start it
+   (`npx.cmd vite --port 5173 --strictPort`) right before the link.
+4. **Say it's unchecked.** State that the change has not been checked visually, so it's clear the user's look is
    the remaining step. Don't describe how it looks as if you had seen it.
-4. If the user later reports what they saw, fix from their description (ask for a screenshot only if the
+5. If the user later reports what they saw, fix from their description (ask for a screenshot only if the
    description isn't enough).
 
 Exception: if the user explicitly asks Claude to look at it in a browser in this conversation, do so for that
