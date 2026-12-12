@@ -8,6 +8,7 @@
 
 import type { SpriteBatcher } from './spriteBatcher';
 import type { EntityDef } from './entities';
+import { createEntityThumb } from './entityThumbs';
 import { COLLISION_CELL, footOffsetOf, TILE, type VillageLevel } from './level';
 
 /** Gap in world px between the player's feet box and the ghost's collision footprint. */
@@ -48,6 +49,8 @@ export class BuildController {
   constructor(
     private readonly level: VillageLevel,
     signal: AbortSignal,
+    /** Build mode can only be entered while this returns true (the Scene editor allows it only while playing). */
+    private readonly isAllowed: () => boolean = () => true,
   ) {
     this.defs = level.getBuildableDefs();
 
@@ -74,26 +77,11 @@ export class BuildController {
   }
 
   private buildSlots(container: HTMLElement): void {
-    // One <img> per spritesheet URL (village tileset, animal sheets, ...)
-    const images = new Map<string, HTMLImageElement>();
-    const imageFor = (url: string): HTMLImageElement => {
-      let img = images.get(url);
-      if (!img) {
-        img = new Image();
-        img.src = url;
-        images.set(url, img);
-      }
-      return img;
-    };
     this.defs.forEach((def, i) => {
-      const img = imageFor(this.level.getEntityTexture(def).url);
       const btn = document.createElement('button');
       btn.className = 'bb-slot';
       btn.title = def.name;
-      const cv = document.createElement('canvas');
-      cv.width = def.w * TILE;
-      cv.height = def.h * TILE;
-      btn.appendChild(cv);
+      btn.appendChild(createEntityThumb(def, this.level.getEntityTexture(def).url));
       if (i < 9) {
         const key = document.createElement('span');
         key.className = 'bb-key';
@@ -106,20 +94,6 @@ export class BuildController {
       btn.addEventListener('click', () => this.select(i));
       container.appendChild(btn);
       this.slots.push(btn);
-
-      const draw = () => {
-        const ctx = cv.getContext('2d')!;
-        ctx.imageSmoothingEnabled = false;
-        if (def.sprite) {
-          // Animated entity: show its idle-down frame scaled into the slot
-          const s = def.sprite;
-          ctx.drawImage(img, s.idle.cols.down * s.frameW, s.idle.row * s.frameH, s.frameW, s.frameH, 0, 0, cv.width, cv.height);
-        } else {
-          ctx.drawImage(img, def.col * TILE, def.row * TILE, cv.width, cv.height, 0, 0, cv.width, cv.height);
-        }
-      };
-      if (img.complete && img.naturalWidth > 0) draw();
-      else img.addEventListener('load', draw, { once: true });
     });
   }
 
@@ -209,7 +183,7 @@ export class BuildController {
     window.addEventListener('keydown', (e) => {
       if (isEditable(e.target) || e.repeat) return;
       if (e.code === 'KeyB') {
-        this.setActive(!this.active);
+        if (this.active || this.isAllowed()) this.setActive(!this.active);
         return;
       }
       if (!this.active) return;

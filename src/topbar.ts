@@ -1,0 +1,81 @@
+// Shared top bar for the dev tools: Scene · Entities · Catalog navigation on the left, a centered slot
+// (e.g. the Scene's Play / Pause / Reset / Stop toolbar) and a right slot for page actions (Save, Discard...).
+//
+// Usage: put `<header id="app-topbar"></header>` (optionally with `.tb-center` / `.tb-right` children holding
+// the page's own controls) at the top of <body>, then call `mountTopbar('<page>')`.
+
+export type TopbarPage = 'scene' | 'entities' | 'catalog';
+
+const NAV: { page: TopbarPage; label: string; href: string }[] = [
+  { page: 'scene', label: 'Scene', href: '/' },
+  { page: 'entities', label: 'Entities', href: '/entities.html' },
+  { page: 'catalog', label: 'Catalog', href: '/catalog.html' },
+];
+
+export const TOPBAR_HEIGHT = 40;
+
+const TOPBAR_CSS = `
+:root { --topbar-h: ${TOPBAR_HEIGHT}px; }
+#app-topbar {
+  height: var(--topbar-h); flex-shrink: 0; box-sizing: border-box;
+  display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px;
+  padding: 0 12px; background: #18181c; border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif; color: #e4e4e7;
+  font-variant-numeric: tabular-nums; position: relative; z-index: 30;
+}
+#app-topbar .tb-left, #app-topbar .tb-center, #app-topbar .tb-right { display: flex; align-items: center; gap: 6px; min-width: 0; }
+#app-topbar .tb-right { justify-content: flex-end; }
+#app-topbar .tb-brand { font-weight: 600; font-size: 12.5px; color: #f4f4f5; margin-right: 8px; letter-spacing: 0.01em; }
+#app-topbar .tb-nav {
+  color: #9898a2; text-decoration: none; font-size: 11.5px; font-weight: 500;
+  padding: 4px 10px; border: 1px solid transparent; border-radius: 3px;
+}
+#app-topbar .tb-nav:hover { color: #e4e4e7; background: #2a2a30; }
+#app-topbar .tb-nav.active { color: #fff; background: #2c2c33; border-color: rgba(255, 255, 255, 0.18); }
+`;
+
+export interface TopbarSlots {
+  root: HTMLElement;
+  center: HTMLElement;
+  right: HTMLElement;
+}
+
+/** Fills `#app-topbar` (creating it at the top of <body> if missing) and returns its center / right slots. */
+export function mountTopbar(active: TopbarPage): TopbarSlots {
+  if (!document.getElementById('app-topbar-style')) {
+    const style = document.createElement('style');
+    style.id = 'app-topbar-style';
+    style.textContent = TOPBAR_CSS;
+    document.head.appendChild(style);
+  }
+
+  let root = document.getElementById('app-topbar');
+  if (!root) {
+    root = document.createElement('header');
+    root.id = 'app-topbar';
+    document.body.prepend(root);
+  }
+  document.body.classList.add('has-topbar');
+
+  let center = root.querySelector<HTMLElement>(':scope > .tb-center');
+  let right = root.querySelector<HTMLElement>(':scope > .tb-right');
+  root.querySelector(':scope > .tb-left')?.remove();
+
+  const left = document.createElement('nav');
+  left.className = 'tb-left';
+  left.innerHTML =
+    `<span class="tb-brand">Jueguin</span>` +
+    NAV.map((n) => `<a class="tb-nav${n.page === active ? ' active' : ''}" href="${n.href}">${n.label}</a>`).join('');
+
+  if (!center) {
+    center = document.createElement('div');
+    center.className = 'tb-center';
+  }
+  if (!right) {
+    right = document.createElement('div');
+    right.className = 'tb-right';
+  }
+  // Fixed order: left, center, right (grid columns)
+  root.append(left, center, right);
+  return { root, center, right };
+}

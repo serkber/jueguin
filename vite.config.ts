@@ -43,6 +43,85 @@ function entitiesSavePlugin(): Plugin {
 }
 
 /**
+ * Pretty JSON for hand-readable data files: arrays of primitives (e.g. a row of ground tiles) and short
+ * objects stay on one line, everything else is indented by 2 spaces.
+ */
+function formatJson(value: unknown, indent = ''): string {
+  const inline = (v: unknown): string => {
+    if (Array.isArray(v)) return `[${v.map(inline).join(', ')}]`;
+    if (v && typeof v === 'object') {
+      return `{ ${Object.entries(v).map(([k, x]) => `${JSON.stringify(k)}: ${inline(x)}`).join(', ')} }`;
+    }
+    return JSON.stringify(v) ?? 'null';
+  };
+  if (value === null || typeof value !== 'object') return JSON.stringify(value) ?? 'null';
+  const primitiveArray = Array.isArray(value) && value.every((x) => x === null || typeof x !== 'object');
+  const oneLine = inline(value);
+  if (primitiveArray || oneLine.length + indent.length <= 100) return oneLine;
+  const next = `${indent}  `;
+  if (Array.isArray(value)) return `[\n${value.map((x) => next + formatJson(x, next)).join(',\n')}\n${indent}]`;
+  const entries = Object.entries(value).filter(([, x]) => x !== undefined);
+  return `{\n${entries.map(([k, x]) => `${next}${JSON.stringify(k)}: ${formatJson(x, next)}`).join(',\n')}\n${indent}}`;
+}
+
+/**
+ * Dev-only scene file API used by the Scene editor:
+ *   GET  /__api/scene?id=<id> -> public/data/scenes/<id>.json read straight from disk
+ *   POST /__api/scene?id=<id> -> writes the posted scene object to public/data/scenes/<id>.json
+ */
+function sceneSavePlugin(): Plugin {
+  return {
+    name: 'jueguin-scene-save',
+    configureServer(server) {
+      server.middlewares.use('/__api/scene', (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        const url = new URL(req.url ?? '', 'http://localhost');
+        const id = url.searchParams.get('id') ?? '';
+        if (!/^[A-Za-z0-9_-]+$/.test(id)) {
+          res.statusCode = 400;
+          res.end(JSON.stringify({ ok: false, error: `Invalid scene id '${id}'.` }));
+          return;
+        }
+        const outPath = path.resolve(process.cwd(), 'public/data/scenes', `${id}.json`);
+        if (req.method === 'GET') {
+          if (!fs.existsSync(outPath)) {
+            res.statusCode = 404;
+            res.end(JSON.stringify({ ok: false, error: `No scene file for '${id}'.` }));
+            return;
+          }
+          res.end(fs.readFileSync(outPath, 'utf-8'));
+          return;
+        }
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end(JSON.stringify({ ok: false, error: 'Use GET or POST.' }));
+          return;
+        }
+        let body = '';
+        req.on('data', (chunk) => { body += String(chunk); });
+        req.on('end', () => {
+          try {
+            const parsed = JSON.parse(body);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || !parsed.size || !parsed.ground) {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ ok: false, error: 'Expected a scene object with size and ground.' }));
+              return;
+            }
+            fs.mkdirSync(path.dirname(outPath), { recursive: true });
+            fs.writeFileSync(outPath, `${formatJson(parsed)}\n`, 'utf-8');
+            res.statusCode = 200;
+            res.end(JSON.stringify({ ok: true, path: `public/data/scenes/${id}.json` }));
+          } catch (err) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+          }
+        });
+      });
+    },
+  };
+}
+
+/**
  * Dev-only middleware letting the Asset Catalog explicitly save per-asset frame/grid overrides
  * to public/data/catalog-overrides.json (kept outside public/library so re-fetching assets never wipes them).
  */
@@ -179,7 +258,7 @@ export default defineConfig(({ mode }) => {
   const isDebug = mode !== 'production';
 
   return {
-    plugins: [entitiesSavePlugin(), catalogOverridesSavePlugin(), fontAtlasSavePlugin(), assetOpenPlugin()],
+    plugins: [entitiesSavePlugin(), sceneSavePlugin(), catalogOverridesSavePlugin(), fontAtlasSavePlugin(), assetOpenPlugin()],
     define: {
       __DEBUG__: JSON.stringify(isDebug),
     },

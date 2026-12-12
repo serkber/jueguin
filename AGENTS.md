@@ -15,11 +15,12 @@ npx.cmd vite build                      # Production build (__DEBUG__ = false, s
 ```
 
 ### Live Dev Routes
-- **Game + Inspector (`F1`):** `http://localhost:5173/` (`index.html` → `src/main.ts`)
+- **Scene editor + Inspector (`F1`):** `http://localhost:5173/` (`index.html` → `src/main.ts`; `?scene=<id>` opens a scene). Starts **stopped** (edit mode); Unity-style `Play / Pause / Reset / Stop` in the top bar (`Ctrl+P`, `Ctrl+Shift+P`), `Save` / `Discard` (`Ctrl+S`). Three collapsible docks: Outliner (left, `F3`), Inspector (right, `F1`), Entity browser (bottom, `F4`). The old controls help box is gone; `#hud` only shows the collision debug readout (`F2`). Stop reverts everything changed while playing. Production builds skip the editor and play the first scene right away.
+- **Shared top bar** (`src/topbar.ts`): `Scene · Entities · Catalog` on every tool page; pages put their own actions in its center / right slots.
 - **Entity Editor (WebGPU preview + sub-tile footprint painter):** `http://localhost:5173/entities.html` (`src/entityEditor.ts`)
 - **CC0 Asset Catalog & Spritesheet Inspector:** `http://localhost:5173/catalog.html` (`src/catalog.ts`)
 - **Text Lab (glyph atlas / SDF tests + Bake):** `http://localhost:5173/text.html` (`src/textLab.ts`). Headless bake: `text.html?bake=<Family>&name=<file>`
-- **Dev Save API:** `POST /__api/entities` (Vite middleware in `vite.config.ts`, writes directly to `public/data/entities.json`), `POST /__api/font-atlas` (writes `public/fonts/baked/<name>.png` + `.json`)
+- **Dev Save API:** `POST /__api/entities` (Vite middleware in `vite.config.ts`, writes directly to `public/data/entities.json`), `GET` / `POST /__api/scene?id=<id>` (reads / writes `public/data/scenes/<id>.json`, compact formatting via `formatJson`), `POST /__api/font-atlas` (writes `public/fonts/baked/<name>.png` + `.json`)
 
 ---
 
@@ -31,12 +32,13 @@ npx.cmd vite build                      # Production build (__DEBUG__ = false, s
 4. **Explicit Save over auto-save:** For editors/tools (like Entity Editor), prefer explicit **Save (`Ctrl+S`)** + **Discard** buttons rather than auto-saving every click so the user can experiment freely.
 5. **Collisions:** Pure **AABB** (no circles, including the player's feet box) on a **single-threaded** sub-tile (`8×8px`) collision grid (`TileCollisionGrid`). Do **not** move collisions to a Web Worker (save Workers for A* pathfinding / procedural gen / heavy base simulation later).
 6. **Character AO:** Characters (`player`, `stressWalkers`) must **not** receive vertical Sprite Ground AO (`receiveSpriteAo: false`).
-7. **Fireflies:** Disabled by default (`showFireflies = false` in `src/level.ts`), toggleable from `Lighting → Firefly Lights (N)` or `Scene`.
+7. **Fireflies:** Removed from the game and the UI. The code is archived, unused, in `src/fireflies.ts` (`FireflySwarm`) in case it comes back as a scene effect.
 8. **Lighting model:** Strictly decoupled 3-channel model:
    - **Scene Ambient** affects everything (modulated by ground contact AO).
    - **Per-light Direct** affects **only** lit areas.
    - **Per-light Shadow** affects **only** shadowed / back-facing areas.
-   - Default preset values in `src/lightingPresets.ts` (`Default`) were hand-tuned by the user — do not overwrite them unless asked.
+   - Each scene stores its **own lighting** (`lighting.settings` in its scene file); presets are templates applied from `Lighting → Preset`. `Ambient` and `Directional` light can each be switched off (`ambientEnabled` / `directEnabled`).
+   - Default preset values in `src/lightingPresets.ts` (`Default`) were hand-tuned by the user — do not overwrite them in code unless asked. The user overwrites presets (built-ins included) from the Inspector: overwrites are stored in `localStorage` (`jueguin.lightingPresetOverrides.v1`), `Revert` restores the code values.
 
 ---
 
@@ -59,12 +61,21 @@ npx.cmd vite build                      # Production build (__DEBUG__ = false, s
 | `src/collision.ts` | `TileCollisionGrid` (`Uint8Array` flags + `Int32Array` occupantId) & axis-separated AABB `moveAabb()` resolver. |
 | `src/collisionDebug.ts` | `__DEBUG__`-only collision debug mode (`F2` / `Scene → Collision debug`): 8px grid, cells colored by consistency with the props' current footprints (ok / ghost / wrong owner / missing), drawn-sprite vs collision-mask rects, roamer probes, player feet AABB & hit box, hover HUD readout. Tree-shaken from production. |
 | `src/entities.ts` | Shared `EntityDef` registry (`public/data/entities.json`), sub-tile `8×8px` shadow & collision masks (shadow optionally per facing direction via `shadowByDir` / `getDirShadow()` for directional spritesheets), alpha-based `autoGenerateMaskFromImage()`. |
-| `src/level.ts` | `VillageLevel` with 2 selectable levels (`Abandoned Village` & `Preview (3 Props)`), wind-drifting Z-oscillating firefly lights, stress-test walkers, prop hit-testing (`pickPropAt`). |
-| `src/lightingPresets.ts` | Built-in (`Default`, `Golden Hour`, `Moonlight`, `Overcast`, `Torchlight`) + `localStorage` custom lighting presets. |
-| `src/debugPanel.ts` | `__DEBUG__` in-game Inspector (`F1`): `Lighting`, `Scene`, `Draw Calls` scrubber, live `WGSL` editor, level selector, left-click prop dragging (`Shift` snaps 8px). |
+| `src/level.ts` | `VillageLevel`: scene runtime (`loadScene()` / `toSceneData()`), player, roaming animals, attack / lift & throw, stress-test walkers, prop hit-testing (`pickPropAt`), instance editing API (`addEntityInstance`, `makeInstanceLocal`, `revertInstanceToBase`). |
+| `src/scene.ts` | Scene file format (`SceneData`: size, spawn, lighting, ground tiles, decals, entity instances) + load / save. Files: `public/data/scenes/index.json` and `<id>.json`. An instance is `{ entity, x, y }`, plus a full `def` copy once edited on its own (no per-field overrides). |
+| `src/sceneSession.ts` | `__DEBUG__` Scene editor session: Play / Pause / Reset / Stop (snapshot + restore), scene picker, dirty tracking, Save / Discard. |
+| `src/sceneEntityInspector.ts` | `__DEBUG__` Inspector `Entities` tab (first tab): owns the editor selection; per-instance properties + world position, player spawn, duplicate / delete / revert, `Edit base →` link (`/entities.html?entity=<id>`), selection outline. |
+| `src/sceneOutliner.ts` | `__DEBUG__` Outliner dock (left, `F3`): all instances + player spawn; click selects, double-click focuses. |
+| `src/entityBrowser.ts` | `__DEBUG__` Entity browser dock (bottom, between Outliner and Inspector, `F4`): entity thumbnails with text + category filter; drag a thumbnail into the viewport to place it (no click-to-add). |
+| `src/dockResize.ts` | `__DEBUG__` drag-to-resize handles on the docks' inner edges (CSS vars `--outliner-w` / `--inspector-w` / `--browser-h`, saved in `localStorage`; double-click resets). |
+| `src/entityThumbs.ts` | Entity thumbnail canvases (build hotbar + Entity browser). |
+| `src/topbar.ts` | Shared dev top bar (`mountTopbar(page)`). |
+| `src/fireflies.ts` | Archived, unused firefly lights (see rule 7). |
+| `src/lightingPresets.ts` | Built-in (`Default`, `Golden Hour`, `Moonlight`, `Overcast`, `Torchlight`) + `localStorage` custom presets and built-in overwrites (`overwriteLightingPreset`, `saveLightingPresetAs`, `revertBuiltinLightingPreset`), `normalizeLightingSettings()`. |
+| `src/debugPanel.ts` | `__DEBUG__` Inspector (`F1`): `Lighting` (scene lighting: presets, Ambient & Directional Light, Shadows & Shading), `Entities`, `Debug` (camera, collisions, buffer views, batcher benchmark), `Draw Calls` scrubber, live `WGSL` editor; viewport left-click select + drag (`Shift` snaps 8px, `Del` deletes). |
 | `src/glyphAtlas.ts` | Glyph atlas from Canvas 2D text: layout/packing, distance-field encodings (`stroke-sdf`, `stroke-sdf-square` for pixel fonts, `chebyshev-sdf`, `edt-sdf`, `blur`, `bitmap`), `r8unorm` upload, baked atlas save format + `loadBakedGlyphAtlas()`. |
 | `src/textRenderer.ts` + `src/text_ui.wgsl` | Screen-space text: baked atlas, one instanced quad per glyph with per-glyph transform & effects (alpha, weight, blur, blocky dissolve), fill/outline/glow/shadow from the distance field. Own render pass after Pass 3 (`loadOp: 'load'`, no depth). |
-| `src/locationTitle.ts` | Animated location title card shown at game start ("Villa abandonada"). |
+| `src/locationTitle.ts` | Animated location title card shown when a scene starts playing (scene `title`, e.g. "Villa abandonada"). |
 | `src/errorOverlay.ts` | `__DEBUG__` selectable/copyable WebGPU validation & runtime error overlay. |
 
 ### Standalone Tools & Data
@@ -75,6 +86,7 @@ npx.cmd vite build                      # Production build (__DEBUG__ = false, s
 | `text.html` + `src/textLab.ts` + `src/text.wgsl` | Text Lab: compares atlas encodings side by side, per-effect toggles, atlas viewer, Bake button. |
 | `public/fonts/` | Test fonts (`Pixelta.ttf`, `CutePixel.ttf`, license unconfirmed, see `SOURCE.md`) and `baked/` atlases loaded by the game (`cutepixel`: 64px raster, spread 18, `stroke-sdf-square`). |
 | `public/data/entities.json` | Persisted entity definitions saved from the Entity Editor. |
+| `public/data/scenes/` | Scene files saved from the Scene editor (`index.json` lists them). |
 | `public/library/ninja-world/map/tileset_village_abandoned_n.png` | User-generated OpenGL (`+Y` up) tangent-space normal map (`320×192`) paired with `tileset_village_abandoned.png`. |
 | `tools/fetch-free-assets.mjs` | Script that downloaded and indexed the CC0 library into `public/library/` (Pixel-Boy packs, plus `ninja-actors`: animals, characters & monsters from the full Ninja Adventure pack by Pixel-Boy & AAA, CC0). |
 
@@ -101,4 +113,4 @@ See [`docs/04-architecture-handoff.md`](docs/04-architecture-handoff.md) for ful
 1. **Base Builder Placement Mode:** Build menu picking from `EntityDef`, translucent ghost preview snapped to `8px`/`16px` grid, green/red validity feedback via `collisionGrid.canPlace(cells)`, place/demolish updating `TileCollisionGrid` incrementally (`stampProp` / `clearProp`).
 2. **Per-Cell Shadow Footprint Extrusion:** Use the `shadowCells` mask already authored in the Entity Editor to drive custom non-rectangular 2.5D shadow shapes (e.g., hollow archways, L-shaped buildings) in `shadow_cast.wgsl`.
 3. **Web Worker A* Pathfinding:** Share `TileCollisionGrid.flags` (`Uint8Array`) with a Worker for villager/enemy navigation around player-built structures.
-4. **Map / Save Serialization:** Serialize placed buildings, ground tiles, and level state to JSON alongside `public/data/entities.json`.
+4. **Scene editing:** ground tile painting, new scene creation, per-field instance overrides; runtime save games (scene files already hold the authored level).

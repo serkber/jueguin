@@ -1,6 +1,7 @@
-// Abandoned Village test level using:
+// Scene runtime: the world loaded from a scene file (public/data/scenes/<id>.json, see src/scene.ts) plus the
+// gameplay simulation (player, roaming animals, attacks, lift & throw, smoke). Uses:
 //   - public/library/ninja-world/map/tileset_village_abandoned.png (buildings, ruins, trees, statues, props)
-//   - public/library/ninja-world/map/tileset_floor.png (companion forest grass & dirt paths)
+//   - public/library/ninja-world/map/tileset_floor.png (ground tiles; the scene file names its ground tileset)
 //   - public/library/ninja-adventure/characters/7.png (player & optional stress-test clones)
 //   - public/library/ninja-world/character/Shadow.png (character drop shadow)
 //   - public/library/ninja-adventure/fx/18.png (smoke puff strip used when a prop is destroyed)
@@ -11,7 +12,9 @@ import { isDown } from './input';
 import { playVowelO } from './sfx';
 import { TileCollisionGrid, type TileCell } from './collision';
 import { clearCollisionReport, renderCollisionDebug } from './collisionDebug';
+import type { SceneData } from './scene';
 import {
+  cloneEntity,
   ENTITY_CELL_PX,
   ENTITY_SUBDIV,
   ENTITY_TILE,
@@ -25,12 +28,11 @@ import {
 
 const VILLAGE_ALBEDO_URL = '/library/ninja-world/map/tileset_village_abandoned.png';
 const VILLAGE_NORMAL_URL = '/library/ninja-world/map/tileset_village_abandoned_n.png';
+const FLOOR_URL = '/library/ninja-world/map/tileset_floor.png';
 
 export const TILE = ENTITY_TILE;
 export const COLLISION_SUBDIV = ENTITY_SUBDIV; // 8x8px sub-tile collision cells (2x2 per 16px visual tile)
 export const COLLISION_CELL = ENTITY_CELL_PX;
-
-export type LevelId = 'village' | 'preview';
 
 /**
  * Px the entity's frame is drawn below its bottom-center anchor (`sprite.footOffset`: transparent rows under
@@ -40,14 +42,14 @@ export function footOffsetOf(stamp: EntityDef): number {
   return stamp.sprite?.footOffset ?? 0;
 }
 
-export const LEVEL_LIST: { id: LevelId; name: string }[] = [
-  { id: 'village', name: 'Abandoned Village' },
-  { id: 'preview', name: 'Preview (3 Props)' },
-];
-
 export interface PlacedProp {
   id: number;
+  /** Id of the base entity in entities.json. */
+  baseId: string;
+  /** Definition used to draw / collide: the shared base entity, or this instance's own copy when `local`. */
   stamp: EntityDef;
+  /** True when `stamp` is an instance-local copy (edited in Scene → Entities); saved inline in the scene file. */
+  local?: boolean;
   x: number; // bottom-center world X in pixels
   y: number; // bottom-center world Y in pixels (also Y-sort baseline!)
   /** Runtime roaming state for animated entities with `sprite.wander` (e.g. animals). */
@@ -129,52 +131,11 @@ const PLACE_JUMP_TIME = 0.18;
 const PLACE_JUMP_HEIGHT = 4;
 
 interface GroundTile {
-  col: number;
+  col: number; // tile column / row in the ground (or decal) tileset
   row: number;
   x: number; // top-left world X
   y: number; // top-left world Y
 }
-
-export interface FireflyLightSettings {
-  castShadows: boolean;
-  intensity: number;
-  shadowColor: [number, number, number];
-  shadowIntensity: number;
-  radius: number;
-  avgZ: number;
-  zAmp: number;
-  speedScale: number;
-  windAngleDeg: number;
-}
-
-interface Firefly {
-  x: number;
-  y: number;
-  driftSpeed: number;
-  flutterAmp: number;
-  flutterFreq: number;
-  zOffset: number;
-  zSpeed: number;
-  zPhase: number;
-  phase: number;
-  rgb: [number, number, number];
-  color: [number, number, number, number];
-}
-
-const FIREFLY_PALETTE: [number, number, number][] = [
-  [1.00, 0.78, 0.24], // warm gold
-  [0.22, 0.92, 1.00], // electric cyan
-  [1.00, 0.34, 0.72], // neon magenta
-  [0.32, 1.00, 0.56], // emerald green
-  [1.00, 0.48, 0.22], // coral amber
-  [0.64, 0.44, 1.00], // soft violet
-  [0.42, 0.76, 1.00], // sky azure
-  [0.86, 1.00, 0.28], // lime chartreuse
-  [1.00, 0.32, 0.38], // ruby crimson
-  [0.24, 1.00, 0.84], // seafoam mint
-  [1.00, 0.66, 0.88], // blossom pink
-  [1.00, 0.90, 0.48], // pale lemon
-];
 
 interface StressWalker {
   x: number;
@@ -223,7 +184,15 @@ export class VillageLevel {
   mapRows = 24;
   worldWidth = this.mapCols * TILE;
   worldHeight = this.mapRows * TILE;
-  currentLevelId: LevelId = 'village';
+  /** Loaded scene (id / name / location title / ground) — see loadScene(). */
+  sceneId = '';
+  sceneName = '';
+  sceneTitle = '';
+  /** Player start position (feet, world px). Edited by dragging the player in the Scene editor. */
+  readonly spawn = { x: 17 * TILE, y: 13 * TILE };
+  private groundTileset = FLOOR_URL;
+  private groundTilesetColumns = 22;
+  private groundTileIds: number[][] = [];
 
   readonly player = {
     x: 17 * TILE,
@@ -241,31 +210,19 @@ export class VillageLevel {
   /** When false (e.g. in build mode), Space neither swings nor destroys props. */
   attackEnabled = true;
 
-  showFireflies = false;
   enableYSort = true;
   collisionsEnabled = true;
   showColliders = false;
   collisionGrid = new TileCollisionGrid(34 * COLLISION_SUBDIV, 24 * COLLISION_SUBDIV, COLLISION_CELL);
   private nextPropId = 1;
   private entityDefs: Map<string, EntityDef>;
-  private fireflyTime = 0;
-  readonly fireflyLights: FireflyLightSettings = {
-    castShadows: true,
-    intensity: 1.25,
-    shadowColor: [0.06, 0.08, 0.22],
-    shadowIntensity: 0.0,
-    radius: 46,
-    avgZ: 28,
-    zAmp: 14,
-    speedScale: 1.0,
-    windAngleDeg: 15,
-  };
   private stressWalkers: StressWalker[] = [];
 
   private groundTiles: GroundTile[] = [];
   private groundDecals: GroundTile[] = [];
+  /** Decals as saved in the scene file (entity id + top-left px), kept for serialization. */
+  private decalEntries: { entity: string; x: number; y: number }[] = [];
   private props: PlacedProp[] = [];
-  private fireflies: Firefly[] = [];
   private smokePuffs: SmokePuff[] = [];
   private attackHeld = false;
   private liftHeld = false;
@@ -278,6 +235,7 @@ export class VillageLevel {
   private static readonly WALKER_TINT: [number, number, number, number] = [0.85, 0.95, 1.0, 1.0];
 
   private constructor(
+    private readonly device: GPUDevice,
     readonly texVillage: TextureInfo,
     readonly texFloor: TextureInfo,
     readonly texHero: TextureInfo,
@@ -294,44 +252,65 @@ export class VillageLevel {
       }
       this.heroUvs.push(colUvs);
     }
-    this.setLevel('village');
+    this.entityTextures.set(FLOOR_URL, texFloor);
   }
 
-  setLevel(id: LevelId): void {
-    this.currentLevelId = id;
+  /** Replaces the world with `scene` (ground, decals, entities, spawn) and resets the runtime state. */
+  loadScene(scene: SceneData): void {
+    this.sceneId = scene.id;
+    this.sceneName = scene.name;
+    this.sceneTitle = scene.title ?? scene.name;
+    this.mapCols = Math.max(1, Math.floor(scene.size.cols));
+    this.mapRows = Math.max(1, Math.floor(scene.size.rows));
+    this.worldWidth = this.mapCols * TILE;
+    this.worldHeight = this.mapRows * TILE;
+    this.collisionGrid = new TileCollisionGrid(this.mapCols * COLLISION_SUBDIV, this.mapRows * COLLISION_SUBDIV, COLLISION_CELL);
+
+    // Ground
+    this.groundTileset = scene.ground.tileset || FLOOR_URL;
+    this.groundTilesetColumns = Math.max(1, scene.ground.tilesetColumns || 22);
+    this.groundTileIds = scene.ground.tiles.map((row) => [...row]);
     this.groundTiles.length = 0;
+    for (let r = 0; r < this.mapRows; r++) {
+      const row = this.groundTileIds[r] ?? [];
+      for (let c = 0; c < this.mapCols; c++) {
+        const id = row[c] ?? 0;
+        this.groundTiles.push({ col: id % this.groundTilesetColumns, row: Math.floor(id / this.groundTilesetColumns), x: c * TILE, y: r * TILE });
+      }
+    }
+    void this.ensureTexture(this.groundTileset);
+
+    // Decals (flat 1x1 tiles of decal entities)
+    this.decalEntries = scene.decals.map((d) => ({ ...d }));
     this.groundDecals.length = 0;
+    for (const d of this.decalEntries) {
+      const def = this.entityDefs.get(d.entity);
+      if (def) this.groundDecals.push({ col: def.col, row: def.row, x: d.x, y: d.y });
+    }
+
+    // Entities
     this.props.length = 0;
-    this.fireflies.length = 0;
     this.smokePuffs.length = 0;
     this.nextPropId = 1;
-
-    if (id === 'preview') {
-      this.mapCols = 16;
-      this.mapRows = 12;
-      this.worldWidth = this.mapCols * TILE;
-      this.worldHeight = this.mapRows * TILE;
-      this.collisionGrid = new TileCollisionGrid(this.mapCols * COLLISION_SUBDIV, this.mapRows * COLLISION_SUBDIV, COLLISION_CELL);
-      this.buildPreviewLayout();
-      this.player.x = 8 * TILE;
-      this.player.y = 9.5 * TILE;
-    } else {
-      this.mapCols = 34;
-      this.mapRows = 24;
-      this.worldWidth = this.mapCols * TILE;
-      this.worldHeight = this.mapRows * TILE;
-      this.collisionGrid = new TileCollisionGrid(this.mapCols * COLLISION_SUBDIV, this.mapRows * COLLISION_SUBDIV, COLLISION_CELL);
-      this.buildVillageLayout();
-      this.player.x = 17 * TILE;
-      this.player.y = 13 * TILE;
+    for (const e of scene.entities) {
+      const base = this.entityDefs.get(e.entity);
+      if (!base && !e.def) {
+        console.warn(`Scene '${scene.id}': unknown entity '${e.entity}' skipped`);
+        continue;
+      }
+      const stamp = e.def ? cloneEntity(e.def) : base!;
+      const prop = this.makeProp(stamp, e.x, e.y, e.entity);
+      if (e.def) {
+        prop.local = true;
+        void this.ensureEntityTexture(stamp);
+      }
+      this.props.push(prop);
     }
     this.rebuildCollisionGrid();
 
-    this.player.dir = 'down';
-    this.player.moving = false;
-    this.player.animTime = 0;
-    this.carried = null;
-    this.thrown.length = 0;
+    this.spawn.x = scene.spawn.x;
+    this.spawn.y = scene.spawn.y;
+    this.resetPlayer();
 
     // Keep any active stress-test walkers inside the new level bounds
     for (const w of this.stressWalkers) {
@@ -340,11 +319,50 @@ export class VillageLevel {
     }
   }
 
+  /** Puts the player back on the spawn point, idle and empty-handed. */
+  resetPlayer(): void {
+    const pl = this.player;
+    pl.x = this.spawn.x;
+    pl.y = this.spawn.y;
+    pl.dir = 'down';
+    pl.moving = false;
+    pl.animTime = 0;
+    pl.attackTimer = 0;
+    pl.placeTimer = 0;
+    this.carried = null;
+    this.thrown.length = 0;
+  }
+
+  /** The world part of a scene file (everything but lighting, which lives in the SpriteBatcher). */
+  toSceneData(): Omit<SceneData, 'lighting'> {
+    return {
+      version: 1,
+      id: this.sceneId,
+      name: this.sceneName,
+      title: this.sceneTitle,
+      size: { cols: this.mapCols, rows: this.mapRows },
+      spawn: { x: round2(this.spawn.x), y: round2(this.spawn.y) },
+      ground: {
+        tileset: this.groundTileset,
+        tilesetColumns: this.groundTilesetColumns,
+        tiles: this.groundTileIds.map((row) => [...row]),
+      },
+      decals: this.decalEntries.map((d) => ({ ...d })),
+      entities: this.props.map((p) => ({
+        entity: p.baseId,
+        x: round2(p.x),
+        y: round2(p.y),
+        ...(p.local ? { def: cloneEntity(p.stamp) } : {}),
+      })),
+    };
+  }
+
+  /** Loads the shared textures and entity definitions; call loadScene() before rendering. */
   static async load(device: GPUDevice): Promise<VillageLevel> {
     const [texVillage, texVillageNormal, texFloor, texHero, texShadow, texSmoke, entityDefs] = await Promise.all([
       loadTextureInfo(device, '/library/ninja-world/map/tileset_village_abandoned.png', 'tileset_village_abandoned.png'),
       loadTextureInfo(device, '/library/ninja-world/map/tileset_village_abandoned_n.png', 'tileset_village_abandoned_n.png'),
-      loadTextureInfo(device, '/library/ninja-world/map/tileset_floor.png', 'tileset_floor.png'),
+      loadTextureInfo(device, FLOOR_URL, 'tileset_floor.png'),
       loadTextureInfo(device, '/library/ninja-adventure/characters/7.png', 'characters/7.png'),
       loadTextureInfo(device, '/library/ninja-world/character/Shadow.png', 'Shadow.png'),
       loadTextureInfo(device, '/library/ninja-adventure/fx/18.png', 'fx/18.png (smoke)'),
@@ -366,12 +384,89 @@ export class VillageLevel {
         console.warn(`Entity '${def.id}': failed to load ${def.albedoUrl}, using the village tileset`, err);
       }
     }
-    return new VillageLevel(texVillage, texFloor, texHero, texShadow, texSmoke, entityDefs, entityTextures);
+    return new VillageLevel(device, texVillage, texFloor, texHero, texShadow, texSmoke, entityDefs, entityTextures);
+  }
+
+  /** Loads (once) a texture by URL into the shared cache; failures are logged and fall back to the village tileset. */
+  private async ensureTexture(url: string, normalUrl?: string): Promise<void> {
+    if (!url || this.entityTextures.has(url)) return;
+    try {
+      const tex = await loadTextureInfo(this.device, url, url.split('/').pop());
+      if (normalUrl && normalUrl !== VILLAGE_NORMAL_URL) {
+        tex.normalMap = await loadTextureInfo(this.device, normalUrl, normalUrl.split('/').pop()).catch(() => undefined);
+      }
+      this.entityTextures.set(url, tex);
+    } catch (err) {
+      console.warn(`Failed to load texture ${url}`, err);
+    }
+  }
+
+  /** Makes sure an entity's spritesheet is loaded (e.g. after an instance's albedo URL was edited). */
+  ensureEntityTexture(def: EntityDef): Promise<void> {
+    return this.ensureTexture(def.albedoUrl, def.normalUrl);
+  }
+
+  // ---------------------------------------------------------------------------
+  // Scene editor API (src/sceneEntityInspector.ts, src/debugPanel.ts)
+  // ---------------------------------------------------------------------------
+
+  getProps(): readonly PlacedProp[] {
+    return this.props;
+  }
+
+  getEntityDef(id: string): EntityDef | undefined {
+    return this.entityDefs.get(id);
+  }
+
+  /** Every base entity definition (entities.json), in file order. */
+  getEntityDefs(): EntityDef[] {
+    return [...this.entityDefs.values()];
+  }
+
+  /** Adds an instance of a base entity at a bottom-center world position (no validity check, no effects). */
+  addEntityInstance(baseId: string, x: number, y: number, ownDef?: EntityDef): PlacedProp | null {
+    const base = this.entityDefs.get(baseId);
+    if (!base && !ownDef) return null;
+    const prop = this.makeProp(ownDef ? cloneEntity(ownDef) : base!, x, y, baseId);
+    if (ownDef) prop.local = true;
+    this.props.push(prop);
+    this.rebuildCollisionGrid();
+    return prop;
+  }
+
+  /** Removes an instance without effects (editor delete). */
+  removeEntityInstance(prop: PlacedProp): void {
+    const idx = this.props.indexOf(prop);
+    if (idx < 0) return;
+    this.props.splice(idx, 1);
+    this.rebuildCollisionGrid();
+  }
+
+  /** Gives an instance its own copy of its entity definition (first edit in the instance inspector). */
+  makeInstanceLocal(prop: PlacedProp): void {
+    if (prop.local) return;
+    prop.stamp = cloneEntity(prop.stamp);
+    prop.local = true;
+  }
+
+  /** Drops an instance's own copy so it uses the shared base entity again. Returns false if the base is gone. */
+  revertInstanceToBase(prop: PlacedProp): boolean {
+    const base = this.entityDefs.get(prop.baseId);
+    if (!base) return false;
+    prop.stamp = base;
+    prop.local = false;
+    this.rebuildCollisionGrid();
+    return true;
   }
 
   /** Albedo texture used to draw an entity (falls back to the village tileset). */
   getEntityTexture(def: EntityDef): TextureInfo {
     return this.entityTextures.get(def.albedoUrl) ?? this.texVillage;
+  }
+
+  /** Ground tileset texture (falls back to tileset_floor.png while loading / if missing). */
+  private get texGround(): TextureInfo {
+    return this.entityTextures.get(this.groundTileset) ?? this.texFloor;
   }
 
   /**
@@ -394,8 +489,8 @@ export class VillageLevel {
   }
 
   /** Creates a placed prop, attaching roaming state for entities that wander. */
-  private makeProp(stamp: EntityDef, x: number, y: number): PlacedProp {
-    const prop: PlacedProp = { id: this.nextPropId++, stamp, x, y };
+  private makeProp(stamp: EntityDef, x: number, y: number, baseId = stamp.id): PlacedProp {
+    const prop: PlacedProp = { id: this.nextPropId++, baseId, stamp, x, y };
     if (stamp.sprite?.wander) {
       prop.roam = {
         homeX: x, homeY: y, dir: 'down', moving: false,
@@ -474,7 +569,7 @@ export class VillageLevel {
 
   /** Collision cells a prop of `stamp` would occupy if its bottom-center were placed at (x, y). */
   getCellsFor(stamp: EntityDef, x: number, y: number): TileCell[] {
-    return this.getPropCells({ id: -1, stamp, x, y });
+    return this.getPropCells({ id: -1, baseId: stamp.id, stamp, x, y });
   }
 
   /**
@@ -698,7 +793,7 @@ export class VillageLevel {
     const spot = this.findLandingSpot(t);
     if (!spot) {
       // Nowhere to put it at all (fully boxed in): fall back to breaking it
-      this.spawnSmokeCloud({ id: -1, stamp: t.stamp, x: t.x, y: t.y });
+      this.spawnSmokeCloud({ id: -1, baseId: t.stamp.id, stamp: t.stamp, x: t.x, y: t.y });
       return;
     }
     const prop = this.makeProp(t.stamp, spot.x, spot.y);
@@ -798,213 +893,6 @@ export class VillageLevel {
     return best;
   }
 
-  private buildVillageLayout(): void {
-    // Deterministic PRNG so the village looks identical every reload
-    let seed = 1337;
-    const rand = () => {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      return seed / 0x100000000;
-    };
-
-    // Dirt road mask: central plaza + crossroad paths leading north/south/east/west
-    const isDirt = (c: number, r: number): boolean => {
-      const inPlaza = c >= 13 && c <= 20 && r >= 10 && r <= 15;
-      const inHorizRoad = r >= 12 && r <= 13 && c >= 3 && c <= 30;
-      const inVertRoad = c >= 16 && c <= 17 && r >= 4 && r <= 21;
-      return inPlaza || inHorizRoad || inVertRoad;
-    };
-
-    const grassVariants: [number, number][] = [
-      [11, 12], [11, 12], [11, 12], [15, 12],
-      [12, 12], [13, 12], [14, 12],
-    ];
-
-    const ent = (id: string): EntityDef => this.entityDefs.get(id)!;
-
-    // Build ground tile grid using 3x3 grass-to-dirt autotile box (cols 11..13, rows 7..9)
-    for (let r = 0; r < this.mapRows; r++) {
-      for (let c = 0; c < this.mapCols; c++) {
-        let col = 11, row = 12;
-        if (isDirt(c, r)) {
-          const n = isDirt(c, r - 1);
-          const s = isDirt(c, r + 1);
-          const w = isDirt(c - 1, r);
-          const e = isDirt(c + 1, r);
-
-          const dx = !w ? 0 : !e ? 2 : 1;
-          const dy = !n ? 0 : !s ? 2 : 1;
-          col = 11 + dx;
-          row = 7 + dy;
-
-          // Occasional pebble detail inside pure interior dirt tiles
-          if (dx === 1 && dy === 1 && rand() < 0.14) {
-            col = rand() < 0.5 ? 11 : 12;
-            row = 11;
-          }
-        } else {
-          const pick = grassVariants[Math.floor(rand() * grassVariants.length)];
-          col = pick[0];
-          row = pick[1];
-
-          // Scatter flat tufts and stepping stones from tileset_village_abandoned
-          if (rand() < 0.1) {
-            const decalIds = ['grassTuftA', 'grassTuftB', 'pebblesA', 'pebblesB', 'pebblesC'];
-            const d = ent(decalIds[Math.floor(rand() * decalIds.length)]);
-            this.groundDecals.push({ col: d.col, row: d.row, x: c * TILE, y: r * TILE });
-          }
-        }
-        this.groundTiles.push({ col, row, x: c * TILE, y: r * TILE });
-      }
-    }
-
-    // Place abandoned village buildings, shrines, statues, wells, ruins & surrounding forest trees
-    const addProp = (id: string, tileX: number, tileY: number) => {
-      const stamp = ent(id);
-      if (!stamp) return;
-      this.props.push(this.makeProp(stamp, tileX * TILE, tileY * TILE));
-    };
-
-    // Main village buildings around the central plaza
-    addProp('cabinWood', 10, 10.5);
-    addProp('cottageMoss', 23.5, 10.5);
-    addProp('stoneArch', 17, 4.5);
-    addProp('ruinShackA', 9.5, 17.5);
-    addProp('ruinShackB', 24, 18);
-
-    // Ancient statues, shrine & well inside/around the plaza
-    addProp('frogStatue', 17, 12.2);
-    addProp('golemStatue', 14.2, 9.5);
-    addProp('wellCovered', 20.5, 15);
-    addProp('wellOpen', 13.5, 15.5);
-    addProp('pillarTall', 15, 6);
-    addProp('pillarShort', 19, 6);
-    addProp('ruinedFence', 11.5, 11.5);
-    addProp('ruinedFence', 22.5, 11.5);
-
-    // Forest perimeter & overgrown trees/trunks/boulders (great for walking behind/in front of!)
-    addProp('treeTriple', 4, 5);
-    addProp('treeTripleMoss', 8.5, 4.5);
-    addProp('treeTriple', 25.5, 4.8);
-    addProp('treeTripleMoss', 30, 5.5);
-
-    addProp('treeTripleMoss', 3.5, 11);
-    addProp('treeTriple', 30.5, 11.2);
-    addProp('treeTriple', 4.2, 21);
-    addProp('treeTripleMoss', 11.5, 22);
-    addProp('treeTriple', 22.5, 22.2);
-    addProp('treeTripleMoss', 29.8, 21.5);
-
-    addProp('giantTrunk', 6.5, 16);
-    addProp('giantTrunk', 27.5, 16.5);
-    addProp('treeSingle', 6.5, 8.5);
-    addProp('treeSingleMoss', 27.5, 8.5);
-    addProp('treeSingle', 14, 19.5);
-    addProp('treeSingleMoss', 20, 19.8);
-
-    addProp('boulder', 7, 19.5);
-    addProp('boulder', 26.5, 20);
-    addProp('stumpA', 12, 14.5);
-    addProp('stumpB', 21.5, 13.8);
-
-    // Roaming animals (animated entities from public/library/custom/; skipped if the entity doesn't exist)
-    addProp('boar', 15, 16.5);
-    addProp('boar', 19.5, 17);
-
-    // 12 colored fireflies drifting across the village with the wind, wrapping at map bounds & oscillating in Z
-    for (let i = 0; i < 12; i++) {
-      const rgb = FIREFLY_PALETTE[i % FIREFLY_PALETTE.length];
-      this.fireflies.push({
-        x: (2 + rand() * (this.mapCols - 4)) * TILE,
-        y: (3 + rand() * (this.mapRows - 6)) * TILE,
-        driftSpeed: 18 + rand() * 14,
-        flutterAmp: 8 + rand() * 10,
-        flutterFreq: 1.2 + rand() * 1.4,
-        zOffset: (rand() - 0.5) * 10,
-        zSpeed: 1.1 + rand() * 1.3,
-        zPhase: rand() * Math.PI * 2,
-        phase: rand() * Math.PI * 2,
-        rgb,
-        color: [rgb[0], rgb[1], rgb[2], 0.95],
-      });
-    }
-  }
-
-  private buildPreviewLayout(): void {
-    let seed = 4242;
-    const rand = () => {
-      seed = (seed * 1664525 + 1013904223) >>> 0;
-      return seed / 0x100000000;
-    };
-
-    const isDirt = (c: number, r: number): boolean =>
-      c >= 4 && c <= 11 && r >= 4 && r <= 8;
-
-    const grassVariants: [number, number][] = [
-      [11, 12], [11, 12], [11, 12], [15, 12],
-      [12, 12], [13, 12], [14, 12],
-    ];
-
-    for (let r = 0; r < this.mapRows; r++) {
-      for (let c = 0; c < this.mapCols; c++) {
-        let col = 11, row = 12;
-        if (isDirt(c, r)) {
-          const n = isDirt(c, r - 1);
-          const s = isDirt(c, r + 1);
-          const w = isDirt(c - 1, r);
-          const e = isDirt(c + 1, r);
-          const dx = !w ? 0 : !e ? 2 : 1;
-          const dy = !n ? 0 : !s ? 2 : 1;
-          col = 11 + dx;
-          row = 7 + dy;
-          if (dx === 1 && dy === 1 && rand() < 0.12) {
-            col = rand() < 0.5 ? 11 : 12;
-            row = 11;
-          }
-        } else {
-          const pick = grassVariants[Math.floor(rand() * grassVariants.length)];
-          col = pick[0];
-          row = pick[1];
-          if (rand() < 0.08) {
-            const decalIds = ['grassTuftA', 'grassTuftB', 'pebblesA', 'pebblesB'];
-            const d = this.entityDefs.get(decalIds[Math.floor(rand() * decalIds.length)])!;
-            this.groundDecals.push({ col: d.col, row: d.row, x: c * TILE, y: r * TILE });
-          }
-        }
-        this.groundTiles.push({ col, row, x: c * TILE, y: r * TILE });
-      }
-    }
-
-    const addProp = (id: string, tileX: number, tileY: number) => {
-      const stamp = this.entityDefs.get(id);
-      if (!stamp) return;
-      this.props.push(this.makeProp(stamp, tileX * TILE, tileY * TILE));
-    };
-
-    // Only the 3 requested preview props, placed close together in the center:
-    // 1) Top-left house (cabinWood), 2) Bottom-right house (ruinShackB), 3) Giant trunk/pillar next to it (giantTrunk)
-    addProp('cabinWood', 5.2, 7.4);
-    addProp('ruinShackB', 9.6, 8.2);
-    addProp('giantTrunk', 12.2, 7.6);
-
-    // 4 colored Z-oscillating fireflies drifting across the 3 preview props with the wind
-    for (let i = 0; i < 4; i++) {
-      const rgb = FIREFLY_PALETTE[i];
-      this.fireflies.push({
-        x: (2 + i * 3.5) * TILE,
-        y: (5.2 + (i % 2) * 2.8) * TILE,
-        driftSpeed: 16 + i * 3,
-        flutterAmp: 8 + (i % 2) * 4,
-        flutterFreq: 1.4 + i * 0.25,
-        zOffset: (i - 1.5) * 3,
-        zSpeed: 1.3 + i * 0.25,
-        zPhase: i * 1.5,
-        phase: i * 1.6,
-        rgb,
-        color: [rgb[0], rgb[1], rgb[2], 0.95],
-      });
-    }
-  }
-
   update(dt: number): void {
     let mx = 0, my = 0;
     if (isDown('KeyA') || isDown('ArrowLeft')) mx -= 1;
@@ -1082,33 +970,6 @@ export class VillageLevel {
     // Clamp to world bounds
     this.player.x = Math.max(this.player.halfW, Math.min(this.worldWidth - this.player.halfW, this.player.x));
     this.player.y = Math.max(this.player.halfH * 2, Math.min(this.worldHeight, this.player.y));
-
-    const step = dt * this.fireflyLights.speedScale;
-    this.fireflyTime += step;
-
-    // Drift fireflies across the map with the wind + gentle perpendicular flutter, wrapping at bounds
-    if (this.showFireflies && step > 0) {
-      const windRad = (this.fireflyLights.windAngleDeg * Math.PI) / 180;
-      const wx = Math.cos(windRad);
-      const wy = Math.sin(windRad);
-      const px = -wy;
-      const py = wx;
-      const pad = 24;
-      const spanX = this.worldWidth + pad * 2;
-      const spanY = this.worldHeight + pad * 2;
-
-      for (let i = 0; i < this.fireflies.length; i++) {
-        const f = this.fireflies[i];
-        const flutter = Math.sin(this.fireflyTime * f.flutterFreq + f.phase) * f.flutterAmp;
-        f.x += (wx * f.driftSpeed + px * flutter) * step;
-        f.y += (wy * f.driftSpeed + py * flutter) * step;
-
-        if (f.x > this.worldWidth + pad) f.x -= spanX;
-        else if (f.x < -pad) f.x += spanX;
-        if (f.y > this.worldHeight + pad) f.y -= spanY;
-        else if (f.y < -pad) f.y += spanY;
-      }
-    }
 
     // Update optional stress-test walkers
     for (const w of this.stressWalkers) {
@@ -1380,7 +1241,7 @@ export class VillageLevel {
     // --- Layer 0: Base Ground Grid (tileset_floor.png -> batches into 1 draw call!) ---
     for (const t of this.groundTiles) {
       batcher.submit({
-        texture: this.texFloor,
+        texture: this.texGround,
         layer: 0,
         layerName: '0 · Ground Floor',
         x: t.x,
@@ -1389,7 +1250,7 @@ export class VillageLevel {
         height: TILE,
         pivotX: 0,
         pivotY: 0,
-        uv: uvFromTiles(this.texFloor, t.col, t.row, 1, 1),
+        uv: uvFromTiles(this.texGround, t.col, t.row, 1, 1),
       });
     }
 
@@ -1582,7 +1443,7 @@ export class VillageLevel {
       });
     }
 
-    // --- Layer 4: Additive VFX Fireflies + Point-Light Torch Orb ---
+    // --- Layer 4: Additive VFX Point-Light Torch Orb ---
     if (batcher.lighting.enabled && batcher.lighting.mode === 'point') {
       const [lr, lg, lb] = batcher.lighting.lightColor;
       batcher.submit({
@@ -1606,47 +1467,6 @@ export class VillageLevel {
         if (p.stamp.lights) this.submitEntityLights(batcher, p, time);
       }
     }
-    if (this.showFireflies) {
-      const ff = this.fireflyLights;
-      const ft = this.fireflyTime;
-      for (const f of this.fireflies) {
-        const fx = f.x;
-        const fy = f.y;
-        const fz = Math.max(6, ff.avgZ + f.zOffset + Math.sin(ft * f.zSpeed + f.zPhase) * ff.zAmp);
-
-        // Submit this firefly as a shadowed point light oscillating in Z
-        batcher.submitLight({
-          mode: 'point',
-          x: fx,
-          y: fy,
-          height: fz,
-          radius: ff.radius,
-          directColor: f.rgb,
-          directIntensity: ff.intensity,
-          shadowColor: ff.shadowColor,
-          shadowIntensity: ff.shadowIntensity,
-          castShadow: ff.castShadows,
-        });
-
-        // Visual glowing orb floats above its ground (fx, fy) footprint according to Z height
-        const orbSize = 9 + Math.min(fz / 48, 1.5) * 5;
-        batcher.submit({
-          texture: this.texShadow,
-          pipelineId: 'fx-additive',
-          layer: 4,
-          layerName: '4 · Additive VFX',
-          x: fx,
-          y: fy - fz * 0.45,
-          width: orbSize,
-          height: orbSize,
-          pivotX: 0.5,
-          pivotY: 0.5,
-          tint: f.color,
-          uv: [0, 0, 1, 1],
-        });
-      }
-    }
-
     // --- Layer 4: Smoke clouds from destroyed props (alpha-blended, drawn above the Y-sorted world) ---
     const smokeFrameU = SMOKE_FRAME_PX / this.texSmoke.width;
     for (const s of this.smokePuffs) {
@@ -1675,4 +1495,8 @@ export class VillageLevel {
       clearCollisionReport();
     }
   }
+}
+
+function round2(n: number): number {
+  return Math.round(n * 100) / 100;
 }

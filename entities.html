@@ -25,20 +25,6 @@
         font-variant-numeric: tabular-nums;
       }
 
-      /* Top Navigation Bar */
-      .topbar {
-        height: 40px; flex-shrink: 0;
-        display: flex; align-items: center; justify-content: space-between;
-        padding: 0 12px; background: var(--bg-panel); border-bottom: 1px solid var(--line);
-      }
-      .top-left, .top-right { display: flex; align-items: center; gap: 8px; }
-      .brand { font-weight: 600; font-size: 13px; color: #f4f4f5; margin-right: 6px; }
-      .nav-link {
-        color: var(--muted); text-decoration: none; font-size: 11.5px;
-        padding: 3px 8px; border: 1px solid var(--line-input); border-radius: 3px;
-      }
-      .nav-link:hover { color: var(--text); background: var(--bg-hover); }
-      .nav-link.active { color: #fff; background: #2c2c33; border-color: rgba(255,255,255,0.22); }
       .save-pill { font-size: 11px; color: var(--muted); font-family: ui-monospace, Consolas, monospace; }
 
       .btn, select, input[type="text"], input[type="number"] {
@@ -141,14 +127,9 @@
     </style>
   </head>
   <body>
-    <header class="topbar">
-      <div class="top-left">
-        <span class="brand">Entity Editor</span>
-        <a class="nav-link" href="/">&larr; Game</a>
-        <a class="nav-link" href="/catalog.html">Catalog</a>
-        <a class="nav-link active" href="/entities.html">Entities</a>
-      </div>
-      <div class="top-right">
+    <header id="app-topbar">
+      <div class="tb-center"></div>
+      <div class="tb-right">
         <span id="save-status" class="save-pill">Saved</span>
         <button id="btn-save" class="btn mini" title="Save to public/data/entities.json (Ctrl+S)">Save</button>
         <button id="btn-discard" class="btn mini" title="Discard unsaved changes and reload from JSON" disabled>Discard</button>

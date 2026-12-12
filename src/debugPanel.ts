@@ -2,14 +2,20 @@
 
 import { collisionHudText } from './collisionDebug';
 import type { Camera2D } from './camera';
-import { LEVEL_LIST, type LevelId, type PlacedProp, type VillageLevel } from './level';
+import type { PlacedProp, VillageLevel } from './level';
 import {
   cloneLightingSettings,
   deleteCustomLightingPreset,
   loadLightingPresets,
-  saveCustomLightingPreset,
+  overwriteLightingPreset,
+  revertBuiltinLightingPreset,
+  saveLightingPresetAs,
   type LightingPreset,
 } from './lightingPresets';
+import { installDockResizers } from './dockResize';
+import { EntityBrowser } from './entityBrowser';
+import { SceneEntityInspector } from './sceneEntityInspector';
+import { SceneOutliner } from './sceneOutliner';
 import type { DrawCallRecord, FrameStats, SpriteBatcher } from './spriteBatcher';
 
 const SHADER_PRESETS: Record<string, { label: string; transform: (base: string) => string }> = {
@@ -47,7 +53,7 @@ const SHADER_PRESETS: Record<string, { label: string; transform: (base: string) 
   },
 };
 
-type PanelTab = 'lighting' | 'scene' | 'inspector' | 'shader';
+type PanelTab = 'lighting' | 'entities' | 'debug' | 'inspector' | 'shader';
 
 function rgbToHex(rgb: [number, number, number]): string {
   const c = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, '0');
@@ -63,12 +69,26 @@ function hexToRgb(hex: string): [number, number, number] {
   ];
 }
 
+/** Hooks into the Scene editor session (src/sceneSession.ts). */
+export interface DebugPanelHooks {
+  /** Something saved in the scene file changed (lighting, entities, spawn). */
+  onSceneEdited: () => void;
+  /** True while the scene is stopped (edit mode), false while playing or paused. */
+  isEditing: () => boolean;
+}
+
+/** World-px pick box around the player sprite (16x16, bottom-center on the feet). */
+const PLAYER_PICK_HALF_W = 7;
+const PLAYER_PICK_H = 16;
+
 export class DebugPanel {
-  paused = false;
   orbitSun = false;
+  readonly entities: SceneEntityInspector;
+  /** Preset the scene lighting was last picked from (saved as SceneLighting.preset). */
+  presetId = 'default';
 
   private readonly root: HTMLElement;
-  private activeTab: PanelTab = 'lighting';
+  private activeTab: PanelTab = 'entities';
   private collapsed = false;
 
   private selectedStep: number | null = null;
@@ -90,7 +110,6 @@ export class DebugPanel {
   private elSunSlider!: HTMLInputElement;
   private elSunVal!: HTMLElement;
   private elPresetSelect!: HTMLSelectElement;
-  private elPresetDelBtn!: HTMLButtonElement;
   private lightingPresets: LightingPreset[] = [];
   private fpsSmooth = 60;
   private cpuSmooth = 0.2;
@@ -105,7 +124,9 @@ export class DebugPanel {
   private isMiddlePanning = false;
   private panLastX = 0;
   private panLastY = 0;
-  private draggedProp: PlacedProp | null = null;
+  /** What the left mouse button is dragging in the viewport (a prop or the player spawn). */
+  private drag: { kind: 'prop'; prop: PlacedProp } | { kind: 'spawn' } | null = null;
+  private dragMoved = false;
   private dragOffsetX = 0;
   private dragOffsetY = 0;
   /** Mouse position in world px while over the game canvas (null when outside), for the collision debug HUD. */
@@ -115,10 +136,35 @@ export class DebugPanel {
     private readonly batcher: SpriteBatcher,
     private readonly camera: Camera2D,
     private readonly level: VillageLevel,
+    private readonly hooks: DebugPanelHooks,
     private readonly signal?: AbortSignal,
   ) {
     this.root = document.querySelector<HTMLElement>('#debug-root')!;
     this.buildUi();
+    this.entities = new SceneEntityInspector(
+      this.root.querySelector<HTMLElement>('#tab-entities')!,
+      level,
+      camera,
+      { onEdited: () => this.hooks.onSceneEdited(), isEditing: () => this.hooks.isEditing() },
+    );
+    // Left dock (instances) and bottom dock (entity thumbnails to add), each collapsible like this panel
+    new SceneOutliner(
+      document.querySelector<HTMLElement>('#outliner-root')!,
+      level,
+      this.entities,
+      (collapsed) => document.body.classList.toggle('outliner-collapsed', collapsed),
+      signal,
+    );
+    new EntityBrowser(
+      document.querySelector<HTMLElement>('#browser-root')!,
+      level,
+      this.entities,
+      camera,
+      document.querySelector<HTMLCanvasElement>('#game')!,
+      (collapsed) => document.body.classList.toggle('browser-collapsed', collapsed),
+      signal,
+    );
+    installDockResizers(signal);
     this.loadPipelineIntoEditor(this.elPipelineSelect.value);
 
     window.addEventListener('keydown', (e) => {
@@ -139,10 +185,10 @@ export class DebugPanel {
   private toggleCollapse(): void {
     this.collapsed = !this.collapsed;
     this.root.classList.toggle('collapsed', this.collapsed);
+    document.body.classList.toggle('inspector-collapsed', this.collapsed);
     if (this.collapsed) {
       this.isMiddlePanning = false;
       document.querySelector<HTMLCanvasElement>('#game')!.style.cursor = '';
-      this.setFollowPlayer(true);
     }
   }
 
@@ -157,9 +203,17 @@ export class DebugPanel {
     return collisionHudText(this.level, this.mouseWorld);
   }
 
-  private setFollowPlayer(follow: boolean): void {
+  setFollowPlayer(follow: boolean): void {
     this.camera.followPlayer = follow;
     if (this.elFollowChk) this.elFollowChk.checked = follow;
+  }
+
+  /** Shows a scene's lighting in the Lighting tab (after a scene load / Stop / Discard). */
+  setSceneLighting(presetId: string): void {
+    this.presetId = presetId;
+    this.lightingPresets = loadLightingPresets();
+    this.rebuildPresetOptions();
+    this.syncLightingUiFromSettings();
   }
 
   private switchTab(tab: PanelTab): void {
@@ -167,10 +221,9 @@ export class DebugPanel {
     this.root.querySelectorAll<HTMLButtonElement>('.dbg-tab').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === tab);
     });
-    this.root.querySelector('#tab-lighting')!.classList.toggle('hidden', tab !== 'lighting');
-    this.root.querySelector('#tab-scene')!.classList.toggle('hidden', tab !== 'scene');
-    this.root.querySelector('#tab-inspector')!.classList.toggle('hidden', tab !== 'inspector');
-    this.root.querySelector('#tab-shader')!.classList.toggle('hidden', tab !== 'shader');
+    for (const t of ['lighting', 'entities', 'debug', 'inspector', 'shader'] as const) {
+      this.root.querySelector(`#tab-${t}`)!.classList.toggle('hidden', tab !== t);
+    }
     if (tab !== 'inspector') {
       this.batcher.wantShadowReadback = false;
     }
@@ -178,7 +231,12 @@ export class DebugPanel {
 
   private buildUi(): void {
     const lt = this.batcher.lighting;
-    const ff = this.level.fireflyLights;
+    const range = (id: string, min: number, max: number, step: number, value: number, valTxt: string, label: string, title = '') => `
+      <div class="slider-row">
+        <span class="s-lbl"${title ? ` title="${title}"` : ''}>${label}</span>
+        <input id="${id}" type="range" min="${min}" max="${max}" step="${step}" value="${value}" />
+        <span id="${id}-val" class="mono" style="min-width:38px;text-align:right;">${valTxt}</span>
+      </div>`;
     this.root.innerHTML = `
       <div class="dbg-header">
         <div class="dbg-title">
@@ -186,11 +244,6 @@ export class DebugPanel {
           <span class="dbg-hint">F1</span>
         </div>
         <div class="dbg-header-actions">
-          <select id="dbg-level" title="Select level" style="padding:2px 5px;font-size:11px;">
-            ${LEVEL_LIST.map((lv) => `<option value="${lv.id}"${lv.id === this.level.currentLevelId ? ' selected' : ''}>${lv.name}</option>`).join('')}
-          </select>
-          <a class="dbg-link" href="/entities.html">Entities</a>
-          <a class="dbg-link" href="/catalog.html">Catalog</a>
           <button id="dbg-collapse" class="dbg-btn mini" title="Collapse (F1)">&ndash;</button>
         </div>
       </div>
@@ -205,198 +258,108 @@ export class DebugPanel {
 
       <div class="dbg-body">
         <div class="dbg-tabs">
-          <button data-tab="lighting" class="dbg-tab active">Lighting</button>
-          <button data-tab="scene" class="dbg-tab">Scene</button>
+          <button data-tab="entities" class="dbg-tab active">Entities</button>
+          <button data-tab="lighting" class="dbg-tab">Lighting</button>
+          <button data-tab="debug" class="dbg-tab">Debug</button>
           <button data-tab="inspector" class="dbg-tab">Draw Calls</button>
           <button data-tab="shader" class="dbg-tab">WGSL</button>
         </div>
 
-        <!-- TAB 1: LIGHTING (Scene Ambient + Per-Light Direct/Shadow + AO) -->
-        <section id="tab-lighting" class="dbg-pane">
+        <!-- TAB: SCENE LIGHTING (saved in the scene file) -->
+        <section id="tab-lighting" class="dbg-pane hidden">
           <div class="dbg-sec">
             <div class="sec-title">
               <span>Scene Lighting</span>
-              <label class="chk-row" style="text-transform:none;letter-spacing:0;font-weight:400;">
+              <label class="chk-row sec-toggle" title="Master switch: ambient, lights, shadows and AO">
                 <input id="lt-enabled" type="checkbox" ${lt.enabled ? 'checked' : ''} />
                 <span>Enabled</span>
               </label>
             </div>
-
             <div class="row-between">
               <span class="muted" style="min-width:52px;">Preset</span>
-              <select id="lt-preset" style="flex:1;"></select>
-              <button id="lt-preset-save" class="dbg-btn mini" title="Save current lighting as a preset">Save</button>
-              <button id="lt-preset-del" class="dbg-btn mini" title="Delete selected custom preset" disabled>Del</button>
+              <select id="lt-preset" style="flex:1;" title="Apply a preset to this scene's lighting"></select>
+            </div>
+            <div class="btn-row">
+              <button id="lt-preset-save" class="dbg-btn mini" title="Overwrite the selected preset with the current lighting">Save</button>
+              <button id="lt-preset-saveas" class="dbg-btn mini" title="Save the current lighting as a new preset (or overwrite the one with that name)">Save as&hellip;</button>
+              <button id="lt-preset-revert" class="dbg-btn mini" title="Restore the built-in values of this preset">Revert</button>
+              <button id="lt-preset-del" class="dbg-btn mini" title="Delete the selected custom preset">Delete</button>
+            </div>
+            <div id="lt-preset-note" class="muted" style="font-size:10.5px;"></div>
+          </div>
+
+          <div class="dbg-sec">
+            <div class="sec-title"><span>Ambient &amp; Directional Light</span></div>
+
+            <label class="chk-row sub-head"><input id="lt-amb-on" type="checkbox" ${lt.ambientEnabled ? 'checked' : ''} /><span>Ambient light</span></label>
+            <div id="lt-amb-body" class="sub-body">
+              <div class="slider-row">
+                <span class="s-lbl" title="Scene-wide ambient light — affects everything">Color</span>
+                <input id="lt-ambient" type="color" value="${rgbToHex(lt.ambientColor)}" />
+                <input id="lt-amb-int" type="range" min="0" max="1.5" step="0.02" value="${lt.ambientIntensity}" />
+                <span id="lt-amb-int-val" class="mono" style="min-width:34px;text-align:right;">${lt.ambientIntensity.toFixed(2)}</span>
+              </div>
             </div>
 
-            <div class="slider-row">
-              <span class="s-lbl" title="Scene-wide ambient light — affects everything">Ambient</span>
-              <input id="lt-ambient" type="color" value="${rgbToHex(lt.ambientColor)}" />
-              <input id="lt-amb-int" type="range" min="0" max="1.5" step="0.02" value="${lt.ambientIntensity}" />
-              <span id="lt-amb-int-val" class="mono" style="min-width:34px;text-align:right;">${lt.ambientIntensity.toFixed(2)}</span>
-            </div>
-
-            <div class="slider-row">
-              <span class="s-lbl">Contact AO</span>
-              <input id="sh-boost" type="range" min="0" max="1" step="0.02" value="${lt.contactBoost}" />
-              <span id="sh-boost-val" class="mono" style="min-width:38px;text-align:right;">${Math.round(lt.contactBoost * 100)}%</span>
+            <label class="chk-row sub-head"><input id="lt-dir-on" type="checkbox" ${lt.directEnabled ? 'checked' : ''} /><span>Directional light</span></label>
+            <div id="lt-dir-body" class="sub-body">
+              <div class="row-between">
+                <span class="muted">Mode</span>
+                <select id="sh-mode">
+                  <option value="directional" selected>Directional Sun</option>
+                  <option value="point">Point Light (Mouse)</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <span class="s-lbl" title="Direct light color — affects lit areas only">Direct</span>
+                <input id="lt-color" type="color" value="${rgbToHex(lt.lightColor)}" />
+                <input id="lt-intensity" type="range" min="0" max="2" step="0.02" value="${lt.lightIntensity}" />
+                <span id="lt-intensity-val" class="mono" style="min-width:34px;text-align:right;">${lt.lightIntensity.toFixed(2)}</span>
+              </div>
+              <div class="slider-row">
+                <span class="s-lbl" title="Shadow color — affects shadowed areas only">Shadow tint</span>
+                <input id="lt-shadow-color" type="color" value="${rgbToHex(lt.shadowColor)}" />
+                <input id="lt-shadow-int" type="range" min="0" max="2" step="0.02" value="${lt.shadowIntensity}" />
+                <span id="lt-shadow-int-val" class="mono" style="min-width:34px;text-align:right;">${lt.shadowIntensity.toFixed(2)}</span>
+              </div>
+              <div id="sh-dir-controls" style="display:flex;flex-direction:column;gap:5px;">
+                ${range('sh-angle', 0, 360, 1, lt.sunAngleDeg, `${lt.sunAngleDeg}&deg;`, 'Cast angle')}
+                ${range('sh-len', 0.1, 1.6, 0.05, lt.sunLength, lt.sunLength.toFixed(2), 'Length', 'Shadow length (sun elevation)')}
+                <label class="chk-row"><input id="sh-orbit" type="checkbox" data-nodirty /><span>Orbit sun automatically (preview)</span></label>
+              </div>
+              <div id="sh-point-controls" style="display:none;flex-direction:column;gap:5px;">
+                ${range('sh-height', 35, 220, 5, lt.pointLightHeight, `${lt.pointLightHeight}px`, 'Light Z')}
+              </div>
             </div>
           </div>
 
           <div class="dbg-sec">
-            <div class="sec-title"><span>Light #1</span></div>
-
-            <div class="slider-row">
-              <span class="s-lbl" title="Direct light color — affects lit areas only">Direct</span>
-              <input id="lt-color" type="color" value="${rgbToHex(lt.lightColor)}" />
-              <input id="lt-intensity" type="range" min="0" max="2" step="0.02" value="${lt.lightIntensity}" />
-              <span id="lt-intensity-val" class="mono" style="min-width:34px;text-align:right;">${lt.lightIntensity.toFixed(2)}</span>
-            </div>
-
-            <div class="slider-row">
-              <span class="s-lbl" title="Shadow color — affects shadowed areas only">Shadow</span>
-              <input id="lt-shadow-color" type="color" value="${rgbToHex(lt.shadowColor)}" />
-              <input id="lt-shadow-int" type="range" min="0" max="2" step="0.02" value="${lt.shadowIntensity}" />
-              <span id="lt-shadow-int-val" class="mono" style="min-width:34px;text-align:right;">${lt.shadowIntensity.toFixed(2)}</span>
-            </div>
-
-            <div class="row-between">
-              <span class="muted">Mode</span>
-              <select id="sh-mode">
-                <option value="directional" selected>Directional Sun</option>
-                <option value="point">Point Light (Mouse)</option>
-              </select>
-            </div>
-
-            <div id="sh-dir-controls" style="display:flex;flex-direction:column;gap:5px;">
-              <div class="slider-row">
-                <span class="s-lbl">Cast angle</span>
-                <input id="sh-angle" type="range" min="0" max="360" step="1" value="${lt.sunAngleDeg}" />
-                <span id="sh-angle-val" class="mono" style="min-width:38px;text-align:right;">${lt.sunAngleDeg}&deg;</span>
-              </div>
-              <div class="slider-row">
-                <span class="s-lbl">Length</span>
-                <input id="sh-len" type="range" min="0.1" max="1.6" step="0.05" value="${lt.sunLength}" />
-                <span id="sh-len-val" class="mono" style="min-width:38px;text-align:right;">${lt.sunLength.toFixed(2)}</span>
-              </div>
-              <label class="chk-row"><input id="sh-orbit" type="checkbox" /><span>Orbit sun automatically</span></label>
-            </div>
-
-            <div id="sh-point-controls" style="display:none;flex-direction:column;gap:5px;">
-              <div class="slider-row">
-                <span class="s-lbl">Light Z</span>
-                <input id="sh-height" type="range" min="35" max="220" step="5" value="${lt.pointLightHeight}" />
-                <span id="sh-height-val" class="mono" style="min-width:38px;text-align:right;">${lt.pointLightHeight}px</span>
-              </div>
-            </div>
-
-            <div class="slider-row">
-              <span class="s-lbl">Volume depth</span>
-              <input id="sh-depth" type="range" min="0" max="1.6" step="0.05" value="${lt.volumeDepthScale}" />
-              <span id="sh-depth-val" class="mono" style="min-width:38px;text-align:right;">${lt.volumeDepthScale.toFixed(2)}&times;</span>
-            </div>
-
-            <div class="slider-row">
-              <span class="s-lbl">Blur radius</span>
-              <input id="sh-blur" type="range" min="0" max="7" step="0.25" value="${lt.blurRadius}" />
-              <span id="sh-blur-val" class="mono" style="min-width:38px;text-align:right;">${lt.blurRadius.toFixed(2)}px</span>
-            </div>
-
-            <div class="slider-row">
-              <span class="s-lbl">Contact sharp</span>
-              <input id="sh-contact" type="range" min="0" max="1" step="0.05" value="${lt.contactHardening}" />
-              <span id="sh-contact-val" class="mono" style="min-width:38px;text-align:right;">${Math.round(lt.contactHardening * 100)}%</span>
-            </div>
-
-            <label class="chk-row"><input id="sh-quant" type="checkbox" /><span>Pixel-grid quantized penumbra</span></label>
-            <label class="chk-row"><input id="sh-raw" type="checkbox" /><span>Show raw shadow buffer (R/G/B)</span></label>
-          </div>
-
-          <div class="dbg-sec">
-            <div class="sec-title">
-              <span>Firefly Lights (N)</span>
-              <div class="btn-row" style="text-transform:none;letter-spacing:0;font-weight:400;gap:8px;">
-                <label class="chk-row"><input id="ff-enabled" type="checkbox" ${this.level.showFireflies ? 'checked' : ''} /><span>On</span></label>
-                <label class="chk-row"><input id="ff-shadows" type="checkbox" ${ff.castShadows ? 'checked' : ''} /><span>Shadows</span></label>
-              </div>
-            </div>
-
-            <div class="slider-row">
-              <span class="s-lbl">Intensity</span>
-              <input id="ff-int" type="range" min="0" max="3" step="0.05" value="${ff.intensity}" />
-              <span id="ff-int-val" class="mono" style="min-width:38px;text-align:right;">${ff.intensity.toFixed(2)}</span>
-            </div>
-
-            <div class="slider-row">
-              <span class="s-lbl" title="Shadow tint cast by firefly lights">Shadow</span>
-              <input id="ff-shad-col" type="color" value="${rgbToHex(ff.shadowColor)}" />
-              <input id="ff-shad-int" type="range" min="0" max="1.5" step="0.02" value="${ff.shadowIntensity}" />
-              <span id="ff-shad-int-val" class="mono" style="min-width:34px;text-align:right;">${ff.shadowIntensity.toFixed(2)}</span>
-            </div>
-
-            <div class="slider-row">
-              <span class="s-lbl">Radius</span>
-              <input id="ff-radius" type="range" min="16" max="140" step="2" value="${ff.radius}" />
-              <span id="ff-radius-val" class="mono" style="min-width:38px;text-align:right;">${ff.radius}px</span>
-            </div>
-
-            <div class="slider-row">
-              <span class="s-lbl">Avg Z</span>
-              <input id="ff-z" type="range" min="8" max="120" step="2" value="${ff.avgZ}" />
-              <span id="ff-z-val" class="mono" style="min-width:38px;text-align:right;">${ff.avgZ}px</span>
-            </div>
-
-            <div class="slider-row">
-              <span class="s-lbl">Z osc</span>
-              <input id="ff-zamp" type="range" min="0" max="40" step="1" value="${ff.zAmp}" />
-              <span id="ff-zamp-val" class="mono" style="min-width:38px;text-align:right;">&plusmn;${ff.zAmp}px</span>
-            </div>
-
-            <div class="slider-row">
-              <span class="s-lbl">Speed</span>
-              <input id="ff-speed" type="range" min="0" max="3" step="0.05" value="${ff.speedScale}" />
-              <span id="ff-speed-val" class="mono" style="min-width:38px;text-align:right;">${ff.speedScale.toFixed(2)}&times;</span>
-            </div>
-
-            <div class="slider-row">
-              <span class="s-lbl">Wind dir</span>
-              <input id="ff-wind" type="range" min="0" max="360" step="1" value="${ff.windAngleDeg}" />
-              <span id="ff-wind-val" class="mono" style="min-width:38px;text-align:right;">${ff.windAngleDeg}&deg;</span>
-            </div>
-          </div>
-
-          <div class="dbg-sec">
-            <div class="sec-title"><span>Normal Map &amp; Sprite AO</span></div>
-            <div class="slider-row">
-              <span class="s-lbl" title="Normal map relief strength (0 = flat)">Normal str</span>
-              <input id="lt-norm-str" type="range" min="0" max="2.5" step="0.05" value="${lt.normalStrength}" />
-              <span id="lt-norm-str-val" class="mono" style="min-width:38px;text-align:right;">${lt.normalStrength.toFixed(2)}&times;</span>
-            </div>
-            <div class="slider-row">
-              <span class="s-lbl">Sprite AO</span>
-              <input id="sh-sao" type="range" min="0" max="1" step="0.05" value="${lt.spriteAoStrength}" />
-              <span id="sh-sao-val" class="mono" style="min-width:38px;text-align:right;">${Math.round(lt.spriteAoStrength * 100)}%</span>
-            </div>
-            <div class="slider-row">
-              <span class="s-lbl">AO height</span>
-              <input id="sh-sao-h" type="range" min="2" max="40" step="1" value="${lt.spriteAoHeight}" />
-              <span id="sh-sao-h-val" class="mono" style="min-width:38px;text-align:right;">${lt.spriteAoHeight}px</span>
-            </div>
+            <div class="sec-title"><span>Shadows &amp; Shading</span></div>
+            ${range('lt-norm-str', 0, 2.5, 0.05, lt.normalStrength, `${lt.normalStrength.toFixed(2)}&times;`, 'Normal str', 'Normal map relief strength (0 = flat)')}
+            ${range('sh-sao', 0, 1, 0.05, lt.spriteAoStrength, `${Math.round(lt.spriteAoStrength * 100)}%`, 'Sprite AO')}
+            ${range('sh-sao-h', 2, 40, 1, lt.spriteAoHeight, `${lt.spriteAoHeight}px`, 'AO height')}
+            ${range('sh-boost', 0, 3, 0.05, lt.contactBoost, `${Math.round(lt.contactBoost * 100)}%`, 'Contact AO', 'Extra darkening in tight ground crevices')}
+            ${range('sh-depth', 0, 1.6, 0.05, lt.volumeDepthScale, `${lt.volumeDepthScale.toFixed(2)}&times;`, 'Volume depth')}
+            ${range('sh-blur', 0, 7, 0.25, lt.blurRadius, `${lt.blurRadius.toFixed(2)}px`, 'Blur radius')}
+            ${range('sh-contact', 0, 1, 0.05, lt.contactHardening, `${Math.round(lt.contactHardening * 100)}%`, 'Contact sharp')}
+            <label class="chk-row"><input id="sh-quant" type="checkbox" ${lt.pixelQuantize ? 'checked' : ''} /><span>Pixel-grid quantized penumbra</span></label>
             <label class="chk-row"><input id="lt-norm-flipy" type="checkbox" ${lt.flipNormalY ? 'checked' : ''} /><span>Flip normal Y (DirectX)</span></label>
-            <label class="chk-row"><input id="lt-norm-vis" type="checkbox" ${lt.showNormals ? 'checked' : ''} /><span>Show normal map buffer</span></label>
           </div>
         </section>
 
-        <!-- TAB 2: SCENE & BATCHER -->
-        <section id="tab-scene" class="dbg-pane hidden">
+        <!-- TAB: SCENE ENTITY INSTANCES (src/sceneEntityInspector.ts) -->
+        <section id="tab-entities" class="dbg-pane"></section>
+
+        <!-- TAB: DEBUG (camera, collisions, buffer views, batcher benchmark) -->
+        <section id="tab-debug" class="dbg-pane hidden">
           <div class="dbg-sec">
-            <div class="sec-title"><span>Camera &amp; Scene</span></div>
+            <div class="sec-title"><span>Camera &amp; World</span></div>
             <div class="slider-row">
               <span class="s-lbl">Zoom</span>
               <input id="opt-zoom" type="range" min="1" max="6" step="0.5" value="${this.camera.zoom}" />
               <span id="opt-zoom-val" class="mono" style="min-width:38px;text-align:right;">${this.camera.zoom}&times;</span>
             </div>
-            <label class="chk-row"><input id="opt-follow" type="checkbox" checked /><span>Follow player (MMB pans, C locks)</span></label>
+            <label class="chk-row"><input id="opt-follow" type="checkbox" ${this.camera.followPlayer ? 'checked' : ''} /><span>Follow player (MMB pans, C locks)</span></label>
             <label class="chk-row"><input id="opt-snap" type="checkbox" checked /><span>Pixel-perfect snap</span></label>
             <label class="chk-row"><input id="opt-ysort" type="checkbox" checked /><span>Y-Sort world layer</span></label>
             <label class="chk-row"><input id="opt-collisions" type="checkbox" checked /><span>Tile grid collisions (AABB)</span></label>
@@ -408,8 +371,12 @@ export class DebugPanel {
             </div>
             <button id="opt-rebuild-grid" class="dbg-btn mini" title="Re-stamp the grid from the props' current positions (dragging a prop also does this)">Rebuild collision grid</button>
             <label class="chk-row"><input id="opt-bounds" type="checkbox" /><span>Quad wireframe overlay</span></label>
-            <label class="chk-row"><input id="opt-fireflies" type="checkbox" ${this.level.showFireflies ? 'checked' : ''} /><span>Additive fireflies pass</span></label>
-            <label class="chk-row"><input id="opt-pause" type="checkbox" /><span>Pause simulation</span></label>
+          </div>
+
+          <div class="dbg-sec">
+            <div class="sec-title"><span>Lighting Buffers</span></div>
+            <label class="chk-row"><input id="sh-raw" type="checkbox" /><span>Show raw shadow buffer (R/G/B)</span></label>
+            <label class="chk-row"><input id="lt-norm-vis" type="checkbox" /><span>Show normal map buffer</span></label>
           </div>
 
           <div class="dbg-sec">
@@ -436,7 +403,6 @@ export class DebugPanel {
             </div>
           </div>
         </section>
-
         <!-- TAB 3: DRAW CALL INSPECTOR -->
         <section id="tab-inspector" class="dbg-pane hidden">
           <div class="dbg-sec">
@@ -508,10 +474,10 @@ export class DebugPanel {
     this.elSunSlider = this.root.querySelector('#sh-angle')!;
     this.elSunVal = this.root.querySelector('#sh-angle-val')!;
     this.elPresetSelect = this.root.querySelector('#lt-preset')!;
-    this.elPresetDelBtn = this.root.querySelector('#lt-preset-del')!;
 
     this.lightingPresets = loadLightingPresets();
-    this.rebuildPresetOptions('default');
+    this.rebuildPresetOptions();
+    this.syncSubSectionStates();
 
     this.elPipelineSelect = this.root.querySelector('#wgsl-pipeline')!;
     this.elShaderEditor = this.root.querySelector('#wgsl-editor')!;
@@ -529,25 +495,50 @@ export class DebugPanel {
     this.wireEvents();
   }
 
-  private rebuildPresetOptions(selectedId: string): void {
+  private rebuildPresetOptions(): void {
     this.elPresetSelect.innerHTML = '';
     for (const p of this.lightingPresets) {
       const opt = document.createElement('option');
       opt.value = p.id;
-      opt.textContent = p.builtIn ? p.name : `${p.name} *`;
+      opt.textContent = p.builtIn ? (p.overridden ? `${p.name} (edited)` : p.name) : `${p.name} *`;
       this.elPresetSelect.appendChild(opt);
     }
-    this.elPresetSelect.value = selectedId;
-    const active = this.lightingPresets.find((p) => p.id === selectedId);
-    this.elPresetDelBtn.disabled = !active || !!active.builtIn;
+    if (!this.lightingPresets.some((p) => p.id === this.presetId)) this.presetId = 'default';
+    this.elPresetSelect.value = this.presetId;
+    this.updatePresetButtons();
+  }
+
+  private updatePresetButtons(): void {
+    const active = this.lightingPresets.find((p) => p.id === this.presetId);
+    const q = (id: string) => this.root.querySelector<HTMLButtonElement>(id)!;
+    q('#lt-preset-revert').disabled = !active?.builtIn || !active.overridden;
+    q('#lt-preset-del').disabled = !active || !!active.builtIn;
+    q('#lt-preset-save').disabled = !active;
+    const note = this.root.querySelector<HTMLElement>('#lt-preset-note')!;
+    note.textContent = !active
+      ? ''
+      : active.builtIn
+        ? active.overridden
+          ? 'Built-in preset with your saved values (Revert restores the originals).'
+          : 'Built-in preset. Save overwrites it (Revert restores it later).'
+        : 'Custom preset (stored in this browser).';
   }
 
   private applyLightingPreset(id: string): void {
     const preset = this.lightingPresets.find((p) => p.id === id);
     if (!preset) return;
-    Object.assign(this.batcher.lighting, cloneLightingSettings(preset.settings));
-    this.elPresetDelBtn.disabled = !!preset.builtIn;
+    const lt = this.batcher.lighting;
+    const keepPoint = { x: lt.pointLightX, y: lt.pointLightY };
+    Object.assign(lt, cloneLightingSettings(preset.settings));
+    // The mouse-driven point light stays where it is; buffer views are debug toggles, not preset values
+    lt.pointLightX = keepPoint.x;
+    lt.pointLightY = keepPoint.y;
+    lt.showRawMask = this.root.querySelector<HTMLInputElement>('#sh-raw')!.checked;
+    lt.showNormals = this.root.querySelector<HTMLInputElement>('#lt-norm-vis')!.checked;
+    this.presetId = id;
+    this.updatePresetButtons();
     this.syncLightingUiFromSettings();
+    this.hooks.onSceneEdited();
   }
 
   private syncLightingUiFromSettings(): void {
@@ -566,6 +557,9 @@ export class DebugPanel {
     };
 
     setChk('#lt-enabled', lt.enabled);
+    setChk('#lt-amb-on', lt.ambientEnabled);
+    setChk('#lt-dir-on', lt.directEnabled);
+    this.syncSubSectionStates();
     setVal('#lt-ambient', rgbToHex(lt.ambientColor));
     setVal('#lt-amb-int', String(lt.ambientIntensity));
     setTxt('#lt-amb-int-val', lt.ambientIntensity.toFixed(2));
@@ -615,6 +609,13 @@ export class DebugPanel {
     setTxt('#sh-sao-h-val', `${lt.spriteAoHeight}px`);
   }
 
+  /** Dims the Ambient / Directional controls while that light is switched off. */
+  private syncSubSectionStates(): void {
+    const lt = this.batcher.lighting;
+    this.root.querySelector('#lt-amb-body')!.classList.toggle('off', !lt.ambientEnabled);
+    this.root.querySelector('#lt-dir-body')!.classList.toggle('off', !lt.directEnabled);
+  }
+
   private applyInspectorState(): void {
     this.elBtnAll.classList.toggle('active', this.selectedStep === null);
     if (this.selectedStep === null) {
@@ -627,14 +628,6 @@ export class DebugPanel {
 
   private wireEvents(): void {
     this.root.querySelector('#dbg-collapse')!.addEventListener('click', () => this.toggleCollapse());
-
-    const levelSelect = this.root.querySelector<HTMLSelectElement>('#dbg-level')!;
-    levelSelect.addEventListener('change', () => {
-      this.level.setLevel(levelSelect.value as LevelId);
-      this.camera.snapImmediate(this.level.player.x, this.level.player.y - 6);
-      this.batcher.lighting.pointLightX = this.level.worldWidth * 0.5;
-      this.batcher.lighting.pointLightY = this.level.worldHeight * 0.5;
-    });
 
     this.root.querySelectorAll<HTMLButtonElement>('.dbg-tab').forEach((btn) => {
       btn.addEventListener('click', () => this.switchTab(btn.dataset.tab as PanelTab));
@@ -700,8 +693,17 @@ export class DebugPanel {
       });
     };
 
-    // Lighting controls
+    // --- Scene lighting (every edit in this tab marks the scene dirty, except [data-nodirty] / preset picks) ---
     const lt = this.batcher.lighting;
+    const lightingPane = this.root.querySelector<HTMLElement>('#tab-lighting')!;
+    const markDirty = (e: Event) => {
+      const t = e.target as HTMLElement;
+      if (t.id === 'lt-preset' || t.hasAttribute('data-nodirty')) return;
+      this.hooks.onSceneEdited();
+    };
+    lightingPane.addEventListener('input', markDirty);
+    lightingPane.addEventListener('change', markDirty);
+
     const dirControls = this.root.querySelector<HTMLElement>('#sh-dir-controls')!;
     const ptControls = this.root.querySelector<HTMLElement>('#sh-point-controls')!;
     const modeSelect = this.root.querySelector<HTMLSelectElement>('#sh-mode')!;
@@ -710,26 +712,49 @@ export class DebugPanel {
       this.applyLightingPreset(this.elPresetSelect.value);
     });
 
-    this.root.querySelector<HTMLButtonElement>('#lt-preset-save')!.addEventListener('click', () => {
-      const current = this.lightingPresets.find((p) => p.id === this.elPresetSelect.value);
-      const suggested = current && !current.builtIn ? current.name : 'Custom Preset';
-      const name = window.prompt('Preset name:', suggested);
-      if (!name || !name.trim()) return;
-      const res = saveCustomLightingPreset(name, this.batcher.lighting);
-      this.lightingPresets = res.presets;
-      this.rebuildPresetOptions(res.savedId);
+    this.root.querySelector('#lt-preset-save')!.addEventListener('click', () => {
+      const current = this.lightingPresets.find((p) => p.id === this.presetId);
+      if (!current) return;
+      if (current.builtIn && !window.confirm(`Overwrite the built-in preset "${current.name}" with the current lighting?\n(Revert restores its original values.)`)) return;
+      this.lightingPresets = overwriteLightingPreset(current.id, this.batcher.lighting);
+      this.rebuildPresetOptions();
     });
 
-    this.elPresetDelBtn.addEventListener('click', () => {
-      const id = this.elPresetSelect.value;
-      const current = this.lightingPresets.find((p) => p.id === id);
+    this.root.querySelector('#lt-preset-saveas')!.addEventListener('click', () => {
+      const current = this.lightingPresets.find((p) => p.id === this.presetId);
+      const name = window.prompt('Preset name:', current && !current.builtIn ? current.name : 'Custom Preset');
+      if (!name || !name.trim()) return;
+      const existing = this.lightingPresets.find((p) => p.name.toLowerCase() === name.trim().toLowerCase());
+      if (existing && !window.confirm(`A preset named "${existing.name}" exists. Overwrite it?`)) return;
+      const res = saveLightingPresetAs(name, this.batcher.lighting);
+      this.lightingPresets = res.presets;
+      this.presetId = res.savedId;
+      this.rebuildPresetOptions();
+      this.hooks.onSceneEdited(); // the scene now refers to this preset
+    });
+
+    this.root.querySelector('#lt-preset-revert')!.addEventListener('click', () => {
+      const current = this.lightingPresets.find((p) => p.id === this.presetId);
+      if (!current?.builtIn || !current.overridden) return;
+      if (!window.confirm(`Restore the original values of "${current.name}" and apply them to this scene?`)) return;
+      this.lightingPresets = revertBuiltinLightingPreset(current.id);
+      this.rebuildPresetOptions();
+      this.applyLightingPreset(current.id);
+    });
+
+    this.root.querySelector('#lt-preset-del')!.addEventListener('click', () => {
+      const current = this.lightingPresets.find((p) => p.id === this.presetId);
       if (!current || current.builtIn) return;
-      this.lightingPresets = deleteCustomLightingPreset(id);
-      this.rebuildPresetOptions('default');
-      this.applyLightingPreset('default');
+      if (!window.confirm(`Delete the preset "${current.name}"? The scene keeps its current lighting.`)) return;
+      this.lightingPresets = deleteCustomLightingPreset(current.id);
+      this.presetId = 'default';
+      this.rebuildPresetOptions();
+      this.hooks.onSceneEdited();
     });
 
     bindChk('#lt-enabled', (v) => { lt.enabled = v; });
+    bindChk('#lt-amb-on', (v) => { lt.ambientEnabled = v; this.syncSubSectionStates(); });
+    bindChk('#lt-dir-on', (v) => { lt.directEnabled = v; this.syncSubSectionStates(); });
 
     const elLightColor = this.root.querySelector<HTMLInputElement>('#lt-color')!;
     elLightColor.addEventListener('input', () => { lt.lightColor = hexToRgb(elLightColor.value); });
@@ -759,32 +784,14 @@ export class DebugPanel {
     bindRange('#sh-boost', '#sh-boost-val', (n) => `${Math.round(n * 100)}%`, (n) => { lt.contactBoost = n; });
     bindRange('#lt-norm-str', '#lt-norm-str-val', (n) => `${n.toFixed(2)}×`, (n) => { lt.normalStrength = n; });
     bindChk('#lt-norm-flipy', (v) => { lt.flipNormalY = v; });
-    bindChk('#lt-norm-vis', (v) => { lt.showNormals = v; });
     bindRange('#sh-sao', '#sh-sao-val', (n) => `${Math.round(n * 100)}%`, (n) => { lt.spriteAoStrength = n; });
     bindRange('#sh-sao-h', '#sh-sao-h-val', (n) => `${n}px`, (n) => { lt.spriteAoHeight = n; });
     bindChk('#sh-quant', (v) => { lt.pixelQuantize = v; });
+
+    // --- Debug tab ---
     bindChk('#sh-raw', (v) => { lt.showRawMask = v; });
+    bindChk('#lt-norm-vis', (v) => { lt.showNormals = v; });
 
-    // Firefly multi-light controls
-    const ff = this.level.fireflyLights;
-    const elFfEnabled = this.root.querySelector<HTMLInputElement>('#ff-enabled')!;
-    const elOptFireflies = this.root.querySelector<HTMLInputElement>('#opt-fireflies')!;
-    elFfEnabled.addEventListener('change', () => {
-      this.level.showFireflies = elFfEnabled.checked;
-      elOptFireflies.checked = elFfEnabled.checked;
-    });
-    bindChk('#ff-shadows', (v) => { ff.castShadows = v; });
-    bindRange('#ff-int', '#ff-int-val', (n) => n.toFixed(2), (n) => { ff.intensity = n; });
-    const elFfShadCol = this.root.querySelector<HTMLInputElement>('#ff-shad-col')!;
-    elFfShadCol.addEventListener('input', () => { ff.shadowColor = hexToRgb(elFfShadCol.value); });
-    bindRange('#ff-shad-int', '#ff-shad-int-val', (n) => n.toFixed(2), (n) => { ff.shadowIntensity = n; });
-    bindRange('#ff-radius', '#ff-radius-val', (n) => `${n}px`, (n) => { ff.radius = n; });
-    bindRange('#ff-z', '#ff-z-val', (n) => `${n}px`, (n) => { ff.avgZ = n; });
-    bindRange('#ff-zamp', '#ff-zamp-val', (n) => `±${n}px`, (n) => { ff.zAmp = n; });
-    bindRange('#ff-speed', '#ff-speed-val', (n) => `${n.toFixed(2)}×`, (n) => { ff.speedScale = n; });
-    bindRange('#ff-wind', '#ff-wind-val', (n) => `${Math.round(n)}°`, (n) => { ff.windAngleDeg = n; });
-
-    // Scene & Camera controls
     const zoomEl = this.root.querySelector<HTMLInputElement>('#opt-zoom')!;
     const zoomVal = this.root.querySelector<HTMLElement>('#opt-zoom-val')!;
     zoomEl.addEventListener('input', () => {
@@ -792,6 +799,7 @@ export class DebugPanel {
       zoomVal.textContent = `${this.camera.zoom}×`;
     });
 
+    // --- Viewport mouse: wheel zoom, MMB pan, left-click select + drag (props and the player spawn) ---
     const gameCanvas = document.querySelector<HTMLCanvasElement>('#game')!;
     const sig = this.signal;
     window.addEventListener('wheel', (e) => {
@@ -812,6 +820,11 @@ export class DebugPanel {
       };
     };
 
+    /** While editing, the player sprite stands on the spawn point and can be picked to move it. */
+    const hitsSpawn = (w: { x: number; y: number }) => this.hooks.isEditing()
+      && Math.abs(w.x - this.level.spawn.x) <= PLAYER_PICK_HALF_W
+      && w.y <= this.level.spawn.y && w.y >= this.level.spawn.y - PLAYER_PICK_H;
+
     gameCanvas.addEventListener('mousedown', (e) => {
       if (e.button === 1 && this.isOpen) {
         e.preventDefault();
@@ -821,22 +834,38 @@ export class DebugPanel {
         gameCanvas.style.cursor = 'grabbing';
         return;
       }
-      if (e.button === 0) {
-        const w = clientToWorld(e.clientX, e.clientY);
-        const hit = this.level.pickPropAt(w.x, w.y);
-        if (hit) {
-          e.preventDefault();
-          this.draggedProp = hit;
-          this.dragOffsetX = hit.x - w.x;
-          this.dragOffsetY = hit.y - w.y;
-          gameCanvas.style.cursor = 'grabbing';
-        }
+      if (e.button !== 0) return;
+      const w = clientToWorld(e.clientX, e.clientY);
+      const hit = hitsSpawn(w) ? null : this.level.pickPropAt(w.x, w.y);
+      if (hit) {
+        e.preventDefault();
+        this.drag = { kind: 'prop', prop: hit };
+        this.dragOffsetX = hit.x - w.x;
+        this.dragOffsetY = hit.y - w.y;
+        this.entities.select({ kind: 'prop', prop: hit });
+      } else if (hitsSpawn(w)) {
+        e.preventDefault();
+        this.drag = { kind: 'spawn' };
+        this.dragOffsetX = this.level.spawn.x - w.x;
+        this.dragOffsetY = this.level.spawn.y - w.y;
+        this.entities.select({ kind: 'spawn' });
+      } else {
+        this.entities.select(null);
+        return;
       }
+      this.dragMoved = false;
+      gameCanvas.style.cursor = 'grabbing';
+      if (this.activeTab !== 'entities' && this.isOpen) this.switchTab('entities');
     }, { signal: sig });
 
     gameCanvas.addEventListener('auxclick', (e) => {
       if (e.button === 1 && this.isOpen) e.preventDefault();
     }, { signal: sig });
+
+    const endDrag = () => {
+      this.drag = null;
+      gameCanvas.style.cursor = '';
+    };
 
     window.addEventListener('mousemove', (e) => {
       this.mouseWorld = e.target === gameCanvas ? clientToWorld(e.clientX, e.clientY) : null;
@@ -846,10 +875,9 @@ export class DebugPanel {
         lt.pointLightY = w.y;
       }
 
-      if (this.draggedProp) {
+      if (this.drag) {
         if ((e.buttons & 1) === 0) {
-          this.draggedProp = null;
-          gameCanvas.style.cursor = '';
+          endDrag();
           return;
         }
         const w = clientToWorld(e.clientX, e.clientY);
@@ -859,9 +887,27 @@ export class DebugPanel {
           nx = Math.round(nx / 8) * 8;
           ny = Math.round(ny / 8) * 8;
         }
-        this.draggedProp.x = nx;
-        this.draggedProp.y = ny;
-        this.level.rebuildCollisionGrid();
+        if (this.drag.kind === 'prop') {
+          const p = this.drag.prop;
+          if (p.x === nx && p.y === ny) return;
+          p.x = nx;
+          p.y = ny;
+          if (p.roam) {
+            p.roam.homeX = nx;
+            p.roam.homeY = ny;
+          }
+          this.level.rebuildCollisionGrid();
+        } else {
+          if (this.level.spawn.x === nx && this.level.spawn.y === ny) return;
+          this.level.spawn.x = nx;
+          this.level.spawn.y = ny;
+          this.level.resetPlayer();
+        }
+        if (!this.dragMoved) {
+          this.dragMoved = true;
+          this.hooks.onSceneEdited();
+        }
+        this.entities.refreshTransform();
         return;
       }
 
@@ -884,15 +930,12 @@ export class DebugPanel {
 
       if (e.target === gameCanvas) {
         const w = clientToWorld(e.clientX, e.clientY);
-        gameCanvas.style.cursor = this.level.pickPropAt(w.x, w.y) ? 'grab' : '';
+        gameCanvas.style.cursor = hitsSpawn(w) || this.level.pickPropAt(w.x, w.y) ? 'grab' : '';
       }
     }, { signal: sig });
 
     window.addEventListener('mouseup', (e) => {
-      if (e.button === 0 && this.draggedProp) {
-        this.draggedProp = null;
-        gameCanvas.style.cursor = '';
-      }
+      if (e.button === 0 && this.drag) endDrag();
       if (e.button === 1 && this.isMiddlePanning) {
         this.isMiddlePanning = false;
         gameCanvas.style.cursor = '';
@@ -904,6 +947,8 @@ export class DebugPanel {
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
       if (e.code === 'KeyC') {
         this.setFollowPlayer(true);
+      } else if (e.code === 'Delete' && this.hooks.isEditing()) {
+        this.entities.deleteSelected();
       }
     }, { signal: sig });
 
@@ -914,11 +959,6 @@ export class DebugPanel {
     bindChk('#opt-colliders', (v) => { this.level.showColliders = v; });
     this.root.querySelector('#opt-rebuild-grid')!.addEventListener('click', () => this.level.rebuildCollisionGrid());
     bindChk('#opt-bounds', (v) => { this.batcher.showQuadBounds = v; });
-    bindChk('#opt-fireflies', (v) => {
-      this.level.showFireflies = v;
-      elFfEnabled.checked = v;
-    });
-    bindChk('#opt-pause', (v) => { this.paused = v; });
     bindChk('#opt-layersplit', (v) => { this.batcher.splitByLayer = v; });
     bindChk('#opt-unbatched', (v) => { this.batcher.forceIndividualDraws = v; });
 
@@ -1022,7 +1062,7 @@ export class DebugPanel {
   }
 
   update(dt: number, stats: FrameStats): void {
-    if (this.orbitSun && !this.paused && this.batcher.lighting.mode === 'directional') {
+    if (this.orbitSun && this.batcher.lighting.mode === 'directional') {
       this.batcher.lighting.sunAngleDeg = (this.batcher.lighting.sunAngleDeg + dt * 28) % 360;
       const rounded = Math.round(this.batcher.lighting.sunAngleDeg);
       this.elSunSlider.value = String(rounded);

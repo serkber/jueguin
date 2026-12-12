@@ -1,6 +1,7 @@
 // Entity Editor — Live WebGPU preview + interactive sub-tile (8x8px) shadow & collision footprint editor.
 // Shares the exact same SpriteBatcher, Lighting Presets, and EntityDef registry as the main game.
 
+import { mountTopbar } from './topbar';
 import { initGpu, loadTextureInfo, resizeCanvasToDisplay, type TextureInfo } from './gpu';
 import { SpriteBatcher, type VolumeShape } from './spriteBatcher';
 import { cloneLightingSettings, loadLightingPresets } from './lightingPresets';
@@ -72,6 +73,7 @@ function uvFromPxRect(tex: TextureInfo, r: { x: number; y: number; w: number; h:
 const DIR_LABEL: Record<FacingDir, string> = { down: 'Down', left: 'Left', right: 'Right', up: 'Up' };
 
 async function main() {
+  mountTopbar('entities');
   const canvas = document.querySelector<HTMLCanvasElement>('#preview-canvas')!;
   const gpu = await initGpu(canvas);
 
@@ -117,7 +119,9 @@ async function main() {
   const texDummy = (await getTex('/library/ninja-world/character/Shadow.png'))!;
 
   let entities = await loadEntitiesAsync();
-  let selectedId = entities[0].id;
+  // `?entity=<id>` (e.g. the Scene inspector's "Edit base" link) preselects that entity
+  const requestedId = new URLSearchParams(location.search).get('entity');
+  let selectedId = entities.find((e) => e.id === requestedId)?.id ?? entities[0].id;
   let editMode: GridEditMode = 'none';
   /** Index into the selected entity's `lights` being edited / placed (-1 = none). */
   let selectedLight = -1;
@@ -944,6 +948,7 @@ async function main() {
   });
 
   renderList();
+  elList.querySelector('.ent-item.active')?.scrollIntoView({ block: 'center' });
   renderInspector();
   await syncEntityTextures();
 

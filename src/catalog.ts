@@ -1,5 +1,7 @@
 // Interactive CC0 Asset Catalog, Tile/Grid Inspector, Spritesheet Animator & Role Tagger.
 
+import { mountTopbar } from './topbar';
+
 interface GridHint {
   cols: number;
   rows: number;
@@ -72,6 +74,7 @@ function showToast(msg: string): void {
 }
 
 async function main() {
+  mountTopbar('catalog');
   const resp = await fetch('/library/catalog.json');
   if (!resp.ok) throw new Error(`Failed to load /library/catalog.json (HTTP ${resp.status}). Run: npm.cmd run assets:fetch`);
   const catalog: CatalogData = await resp.json();

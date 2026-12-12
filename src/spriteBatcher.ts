@@ -77,6 +77,7 @@ export interface LightingSettings {
   enabled: boolean;             // master umbrella toggle: Scene Ambient, Light, Shadows, Contact AO, Sprite AO
 
   // Scene-wide lighting (affects everything)
+  ambientEnabled: boolean;                // false = no ambient light (ambient intensity treated as 0)
   ambientColor: [number, number, number]; // Scene Ambient RGB [0..1]
   ambientIntensity: number;               // Scene Ambient multiplier (0..1.5)
   contactBoost: number;                   // extra ambient darkening in tight ground crevices (blurred G channel)
@@ -87,6 +88,7 @@ export interface LightingSettings {
   showNormals: boolean;                   // [__DEBUG__ only] render unpacked normals directly
 
   // Per-light properties (ready to generalize into a lights[] array)
+  directEnabled: boolean;                 // false = Light #1 adds neither direct light nor shadow tint (its contact AO stays)
   mode: 'directional' | 'point';
   lightColor: [number, number, number];   // Direct light RGB [0..1] — lit areas only
   lightIntensity: number;                 // Direct light multiplier (0..2)
@@ -841,9 +843,10 @@ export class SpriteBatcher {
       height: lt.mode === 'directional' ? 0 : lt.pointLightHeight,
       radius: lt.mode === 'directional' ? 0 : lt.pointLightHeight * 1.45,
       directColor: lt.lightColor,
-      directIntensity: lt.lightIntensity,
+      directIntensity: lt.directEnabled ? lt.lightIntensity : 0,
       shadowColor: lt.shadowColor,
-      shadowIntensity: lt.shadowIntensity,
+      shadowIntensity: lt.directEnabled ? lt.shadowIntensity : 0,
+      // Kept casting even when disabled: light 0's shadow tile also carries the ground contact AO
       castShadow: true,
     };
 
@@ -1135,7 +1138,7 @@ export class SpriteBatcher {
       lt.spriteAoHeight,
       useLighting ? 1 : 0,
       0,
-      lt.ambientColor[0], lt.ambientColor[1], lt.ambientColor[2], lt.ambientIntensity,
+      lt.ambientColor[0], lt.ambientColor[1], lt.ambientColor[2], lt.ambientEnabled ? lt.ambientIntensity : 0,
     ]);
     this.device.queue.writeBuffer(this.globalsBuffer, 0, this.globalsData);
 

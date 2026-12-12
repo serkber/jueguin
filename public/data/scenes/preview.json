@@ -1,0 +1,78 @@
+{
+  "version": 1,
+  "id": "preview",
+  "name": "Preview (3 Props)",
+  "title": "Preview",
+  "size": { "cols": 16, "rows": 12 },
+  "spawn": { "x": 128, "y": 152 },
+  "lighting": {
+    "preset": "default",
+    "settings": {
+      "enabled": true,
+      "ambientEnabled": true,
+      "directEnabled": true,
+      "ambientColor": [0.3411764705882353, 0.5254901960784314, 1],
+      "ambientIntensity": 0.4,
+      "contactBoost": 0.7,
+      "spriteAoStrength": 0.75,
+      "spriteAoHeight": 19,
+      "normalStrength": 1,
+      "flipNormalY": false,
+      "showNormals": false,
+      "mode": "directional",
+      "lightColor": [1, 0.9411764705882353, 0.8],
+      "lightIntensity": 1,
+      "shadowColor": [0.27450980392156865, 0.403921568627451, 0.7647058823529411],
+      "shadowIntensity": 1.5,
+      "sunAngleDeg": 144,
+      "sunLength": 0.65,
+      "pointLightX": 128,
+      "pointLightY": 96,
+      "pointLightHeight": 95,
+      "blurRadius": 2.25,
+      "contactHardening": 0.85,
+      "volumeDepthScale": 1,
+      "pixelQuantize": false,
+      "showRawMask": false
+    }
+  },
+  "ground": {
+    "tileset": "/library/ninja-world/map/tileset_floor.png",
+    "tilesetColumns": 22,
+    "tiles": [
+      [278, 276, 275, 278, 275, 276, 279, 276, 277, 275, 275, 279, 275, 277, 278, 276],
+      [278, 275, 275, 278, 277, 275, 277, 279, 279, 275, 276, 275, 275, 277, 275, 279],
+      [276, 276, 277, 276, 275, 275, 275, 276, 279, 275, 279, 278, 277, 278, 278, 279],
+      [275, 278, 279, 275, 276, 275, 276, 276, 275, 276, 275, 279, 276, 278, 275, 277],
+      [277, 275, 277, 275, 165, 166, 166, 166, 166, 166, 166, 167, 277, 279, 275, 278],
+      [275, 276, 276, 278, 187, 188, 188, 188, 188, 188, 188, 189, 276, 277, 278, 276],
+      [276, 277, 279, 277, 187, 188, 188, 188, 188, 188, 188, 189, 275, 279, 278, 275],
+      [279, 277, 278, 275, 187, 188, 188, 188, 253, 188, 188, 189, 277, 279, 275, 276],
+      [277, 275, 277, 275, 209, 210, 210, 210, 210, 210, 210, 211, 275, 278, 275, 278],
+      [276, 275, 277, 275, 279, 278, 277, 275, 278, 275, 275, 276, 278, 275, 279, 277],
+      [275, 275, 277, 275, 275, 275, 275, 275, 275, 275, 275, 276, 278, 279, 275, 275],
+      [275, 275, 278, 275, 275, 278, 275, 278, 275, 278, 276, 277, 276, 278, 279, 278]
+    ]
+  },
+  "decals": [
+    { "entity": "grassTuftB", "x": 0, "y": 0 },
+    { "entity": "grassTuftB", "x": 176, "y": 0 },
+    { "entity": "pebblesA", "x": 224, "y": 0 },
+    { "entity": "grassTuftA", "x": 176, "y": 48 },
+    { "entity": "grassTuftA", "x": 16, "y": 64 },
+    { "entity": "pebblesB", "x": 240, "y": 64 },
+    { "entity": "grassTuftA", "x": 0, "y": 80 },
+    { "entity": "grassTuftA", "x": 224, "y": 80 },
+    { "entity": "pebblesB", "x": 32, "y": 96 },
+    { "entity": "grassTuftA", "x": 224, "y": 96 },
+    { "entity": "pebblesA", "x": 16, "y": 128 },
+    { "entity": "pebblesA", "x": 128, "y": 144 },
+    { "entity": "pebblesA", "x": 16, "y": 160 },
+    { "entity": "grassTuftA", "x": 80, "y": 160 }
+  ],
+  "entities": [
+    { "entity": "cabinWood", "x": 83.2, "y": 118.4 },
+    { "entity": "ruinShackB", "x": 153.6, "y": 131.2 },
+    { "entity": "giantTrunk", "x": 195.2, "y": 121.6 }
+  ]
+}
