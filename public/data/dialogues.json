@@ -1,0 +1,184 @@
+{
+  "version": 1,
+  "participants": [
+    {
+      "id": "hero",
+      "name": "Aventurero",
+      "portrait": "/library/ninja-adventure/characters/faceset/7.png"
+    },
+    {
+      "id": "villager-1",
+      "name": "Aldeano",
+      "portrait": "/library/ninja-actors/Character/OldMan3/Faceset.png"
+    },
+    {
+      "id": "villager-1_copy",
+      "name": "Aldeano2",
+      "portrait": "/library/ninja-adventure/characters/faceset/9.png"
+    }
+  ],
+  "dialogues": [
+    {
+      "id": "aldeano1_1",
+      "name": "Aldeano1_1",
+      "notes": "",
+      "participants": ["villager-1", "hero"],
+      "entryNodeId": "n1",
+      "nodes": [
+        {
+          "id": "n1",
+          "type": "line",
+          "x": 30,
+          "y": 184,
+          "speakerId": "villager-1_copy",
+          "text": "¡Forastero! Hace semanas que nadie cruzaba el puente viejo.",
+          "textStyle": "dialogue",
+          "next": "n2",
+          "choices": []
+        },
+        {
+          "id": "n2",
+          "type": "choice",
+          "x": 357,
+          "y": 147,
+          "speakerId": "hero",
+          "text": "",
+          "textStyle": "dialogue",
+          "next": null,
+          "choices": [
+            { "id": "c1", "text": "¿Qué ha pasado en la villa?", "next": "n3" },
+            { "id": "c2", "text": "Solo estoy de paso.", "next": "n4" }
+          ]
+        },
+        {
+          "id": "n3",
+          "type": "line",
+          "x": 699,
+          "y": 94,
+          "speakerId": "villager-1_copy",
+          "text": "Las luciérnagas tomaron las ruinas cuando cayó la noche eterna.",
+          "textStyle": "dialogue",
+          "next": "n6",
+          "choices": []
+        },
+        {
+          "id": "n4",
+          "type": "line",
+          "x": 700,
+          "y": 260,
+          "speakerId": "villager-1_copy",
+          "text": "Ten cuidado ahí fuera entonces.",
+          "textStyle": "dialogue",
+          "next": null,
+          "choices": []
+        },
+        {
+          "id": "n6",
+          "type": "line",
+          "x": 1055,
+          "y": 130,
+          "speakerId": "hero",
+          "text": "Vaya... Les haré una visita, jeje.",
+          "textStyle": "dialogue",
+          "next": null,
+          "choices": []
+        }
+      ]
+    },
+    {
+      "id": "Pastor_1",
+      "name": "Pastor",
+      "notes": "",
+      "participants": [],
+      "entryNodeId": "n1",
+      "nodes": [
+        {
+          "id": "n1",
+          "type": "line",
+          "x": 80,
+          "y": 120,
+          "speakerId": "villager-1",
+          "text": "¿¡Por qué has hecho eso!?",
+          "textStyle": "dialogue",
+          "next": "n2",
+          "choices": []
+        },
+        {
+          "id": "n2",
+          "type": "line",
+          "x": 431,
+          "y": 160,
+          "speakerId": "hero",
+          "text": "Porque me apetecia... jeje.",
+          "textStyle": "dialogue",
+          "next": "n3",
+          "choices": []
+        },
+        {
+          "id": "n3",
+          "type": "line",
+          "x": 753,
+          "y": 202,
+          "speakerId": "villager-1",
+          "text": "Eres despreciable.",
+          "textStyle": "dialogue",
+          "next": "n4",
+          "choices": []
+        },
+        {
+          "id": "n4",
+          "type": "line",
+          "x": 1109,
+          "y": 240,
+          "speakerId": "hero",
+          "text": "Lo mismo dijo mi madre cuando nací.",
+          "textStyle": "dialogue",
+          "next": null,
+          "choices": []
+        }
+      ]
+    },
+    {
+      "id": "pastor_2",
+      "name": "Pastor_2",
+      "notes": "",
+      "participants": [],
+      "entryNodeId": "n1",
+      "nodes": [
+        {
+          "id": "n1",
+          "type": "line",
+          "x": 80,
+          "y": 120,
+          "speakerId": "villager-1",
+          "text": "¿¡Otra vez!? Márchate de nuestra aldea.",
+          "textStyle": "dialogue",
+          "next": "n2",
+          "choices": []
+        },
+        {
+          "id": "n2",
+          "type": "line",
+          "x": 432,
+          "y": 145,
+          "speakerId": "hero",
+          "text": "Pero aún quedan cerditos que matar...",
+          "textStyle": "dialogue",
+          "next": "n3",
+          "choices": []
+        },
+        {
+          "id": "n3",
+          "type": "line",
+          "x": 753,
+          "y": 202,
+          "speakerId": "villager-1",
+          "text": "Por favor, para...",
+          "textStyle": "dialogue",
+          "next": null,
+          "choices": []
+        }
+      ]
+    }
+  ]
+}

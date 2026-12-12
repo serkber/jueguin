@@ -13,21 +13,134 @@
       "fill": { "color": "#f5e8c7", "alpha": 1, "weight": -1, "softness": 0 },
       "outline": { "enabled": true, "color": "#762c05", "alpha": 1, "width": 4 },
       "glow": { "enabled": false, "color": "#ff9e38", "alpha": 0.35, "radius": 7 },
-      "shadow": { "enabled": true, "color": "#000000", "alpha": 0.5, "x": 0, "y": 6, "softness": 3 }
+      "shadow": { "enabled": true, "color": "#000000", "alpha": 0.5, "x": 0, "y": 6, "softness": 3 },
+      "animations": {
+        "intro": {
+          "duration": 0.6,
+          "loop": false,
+          "stagger": { "mode": "index", "from": "start", "delay": 0.05 },
+          "tracks": [
+            {
+              "property": "size",
+              "enabled": true,
+              "keys": [
+                { "time": 0, "value": 0, "interp": "elasticOut" },
+                { "time": 0.6, "value": 1, "interp": "linear" }
+              ]
+            },
+            {
+              "property": "yPos",
+              "enabled": true,
+              "keys": [
+                { "time": 0, "value": -36, "interp": "backOut" },
+                { "time": 0.6, "value": 0, "interp": "linear" }
+              ]
+            }
+          ]
+        },
+        "idle": {
+          "duration": 0.5,
+          "loop": true,
+          "stagger": { "mode": "index", "from": "start", "delay": 0.05 },
+          "tracks": [
+            {
+              "property": "yPos",
+              "enabled": true,
+              "keys": [
+                { "time": 0, "value": 0, "interp": "smooth" },
+                { "time": 0.25, "value": -4, "interp": "smooth" },
+                { "time": 0.5, "value": 0, "interp": "linear" }
+              ]
+            }
+          ]
+        },
+        "outro": {
+          "duration": 0.6,
+          "loop": false,
+          "stagger": { "mode": "index", "from": "start", "delay": 0 },
+          "tracks": [
+            {
+              "property": "yPos",
+              "enabled": true,
+              "keys": [
+                { "time": 0, "value": 0, "interp": "easeIn" },
+                { "time": 0.6, "value": -36, "interp": "easeOut" }
+              ]
+            },
+            {
+              "property": "opacity",
+              "enabled": true,
+              "keys": [
+                { "time": 0, "value": 1, "interp": "easeIn" },
+                { "time": 0.6, "value": 0, "interp": "linear" }
+              ]
+            }
+          ]
+        }
+      }
     },
     {
       "id": "dialogue",
       "name": "Dialogue",
       "sample": "Hola, aventurero!\n¿Qué te trae por aquí?",
       "font": "cutepixel",
-      "size": 32,
+      "size": 52,
       "letterSpacing": 0,
       "lineSpacing": 4,
       "align": "left",
-      "fill": { "color": "#f4ecd8", "alpha": 1, "weight": 0, "softness": 0 },
+      "fill": { "color": "#f4ecd8", "alpha": 1, "weight": -1.25, "softness": 0 },
       "outline": { "enabled": true, "color": "#2a1a10", "alpha": 1, "width": 4 },
       "glow": { "enabled": false, "color": "#ffb040", "alpha": 0.6, "radius": 6 },
-      "shadow": { "enabled": true, "color": "#000000", "alpha": 0.6, "x": 0, "y": 3, "softness": 1.5 }
+      "shadow": { "enabled": true, "color": "#000000", "alpha": 0.6, "x": 0, "y": 3, "softness": 1.5 },
+      "animations": {
+        "intro": {
+          "duration": 0.05,
+          "loop": false,
+          "stagger": { "mode": "index", "from": "start", "delay": 0.03 },
+          "tracks": [
+            {
+              "property": "weight",
+              "enabled": true,
+              "keys": [
+                { "time": 0, "value": -6, "interp": "easeOut" },
+                { "time": 0.05, "value": -1.25, "interp": "linear" }
+              ]
+            },
+            {
+              "property": "outlineWidth",
+              "enabled": true,
+              "keys": [
+                { "time": 0, "value": 0, "interp": "easeOut" },
+                { "time": 0.05, "value": 4, "interp": "linear" }
+              ]
+            },
+            {
+              "property": "opacity",
+              "enabled": true,
+              "keys": [
+                { "time": 0, "value": 0, "interp": "easeOut" },
+                { "time": 0.005, "value": 1, "interp": "linear" }
+              ]
+            }
+          ]
+        },
+        "idle": {
+          "duration": 2,
+          "loop": true,
+          "stagger": { "mode": "index", "from": "start", "delay": 0.02 },
+          "tracks": [
+            {
+              "property": "yPos",
+              "enabled": true,
+              "keys": [
+                { "time": 0.75, "value": 0, "interp": "smooth" },
+                { "time": 1.084, "value": -4, "interp": "smooth" },
+                { "time": 1.422, "value": 0, "interp": "easeOut" }
+              ]
+            }
+          ]
+        }
+      }
     }
   ]
 }

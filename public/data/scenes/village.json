@@ -136,7 +136,7 @@
       }
     },
     { "entity": "wellOpen", "x": 216, "y": 248 },
-    { "entity": "pillarTall", "x": 240, "y": 96 },
+    { "entity": "pillarTall", "x": 224, "y": 100.86 },
     { "entity": "pillarShort", "x": 304, "y": 96 },
     { "entity": "ruinedFence", "x": 184, "y": 184 },
     { "entity": "ruinedFence", "x": 360, "y": 184 },
@@ -204,35 +204,120 @@
     },
     { "entity": "boar", "x": 194.33, "y": 276.33 },
     { "entity": "boar", "x": 312, "y": 272 },
-    { "entity": "master", "x": 312.67, "y": 201.83 },
-    { "entity": "oldMan3", "x": 223, "y": 208.5 },
+    {
+      "entity": "master",
+      "x": 312.67,
+      "y": 201.83,
+      "def": {
+        "id": "master",
+        "name": "Master",
+        "category": "character",
+        "albedoUrl": "/library/ninja-actors/Character/Master/SpriteSheet.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": true,
+        "receiveSpriteAo": false,
+        "shadowShape": "cylinder",
+        "shadowDepth": 0.25,
+        "shadowCells": [0, 0, 1, 1],
+        "collisionCells": [0, 0, 1, 1],
+        "sprite": {
+          "frameW": 16,
+          "frameH": 16,
+          "footOffset": 0,
+          "idle": { "row": 0, "cols": { "down": 0, "up": 1, "left": 2, "right": 3 } },
+          "walk": { "cols": { "down": 0, "up": 1, "left": 2, "right": 3 }, "frames": 4, "fps": 8 },
+          "jumpRow": 5
+        },
+        "behaviours": [
+          {
+            "type": "wander",
+            "params": { "radius": 40, "speed": 16, "pauseMin": 1.5, "pauseMax": 4.5 }
+          },
+          { "type": "triggerDialogue", "params": { "dialogue": "aldeano1_1" } }
+        ]
+      }
+    },
+    {
+      "entity": "oldMan3",
+      "x": 223,
+      "y": 208.5,
+      "def": {
+        "id": "oldMan3",
+        "name": "Old Man 3",
+        "category": "character",
+        "albedoUrl": "/library/ninja-actors/Character/OldMan3/SpriteSheet.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": true,
+        "receiveSpriteAo": false,
+        "shadowShape": "cylinder",
+        "shadowDepth": 0.25,
+        "shadowCells": [0, 0, 1, 1],
+        "collisionCells": [0, 0, 1, 1],
+        "sprite": {
+          "frameW": 16,
+          "frameH": 16,
+          "footOffset": 0,
+          "idle": { "row": 0, "cols": { "down": 0, "up": 1, "left": 2, "right": 3 } },
+          "walk": { "cols": { "down": 0, "up": 1, "left": 2, "right": 3 }, "frames": 4, "fps": 8 },
+          "jumpRow": 5
+        },
+        "behaviours": [
+          {
+            "type": "wander",
+            "params": { "radius": 40, "speed": 16, "pauseMin": 1.5, "pauseMax": 4.5 }
+          },
+          {
+            "type": "seekPlayer",
+            "params": {
+              "whenDies": "boar",
+              "speed": 32,
+              "arriveDist": 18,
+              "giveUpTime": 12,
+              "hops": 4,
+              "hopTime": 0.3,
+              "hopHeight": 5,
+              "dialogue": "Pastor_1",
+              "dialogueRepeat": "pastor_2"
+            }
+          }
+        ]
+      }
+    },
     { "entity": "boulder", "x": 254.33, "y": 274.17 }
   ],
   "lighting": {
-    "preset": "moonlight",
+    "preset": "default",
     "settings": {
       "enabled": true,
       "ambientEnabled": true,
       "directEnabled": true,
-      "ambientColor": [0.1411764705882353, 0.2196078431372549, 0.4392156862745098],
-      "ambientIntensity": 0.28,
-      "contactBoost": 0.7,
-      "spriteAoStrength": 0.75,
-      "spriteAoHeight": 19,
-      "normalStrength": 1,
+      "ambientColor": [0.3411764705882353, 0.5254901960784314, 1],
+      "ambientIntensity": 0.64,
+      "contactBoost": 1.35,
+      "spriteAoStrength": 0.8,
+      "spriteAoHeight": 23,
+      "normalStrength": 1.8,
       "flipNormalY": false,
       "showNormals": false,
       "mode": "directional",
-      "lightColor": [0.6078431372549019, 0.7686274509803922, 1],
-      "lightIntensity": 0.32,
-      "shadowColor": [0.07058823529411765, 0.10980392156862745, 0.25882352941176473],
-      "shadowIntensity": 1.18,
-      "sunAngleDeg": 42,
-      "sunLength": 0.85,
+      "lightColor": [1, 0.9411764705882353, 0.8],
+      "lightIntensity": 1,
+      "shadowColor": [0.27450980392156865, 0.403921568627451, 0.7647058823529411],
+      "shadowIntensity": 1,
+      "sunAngleDeg": 144,
+      "sunLength": 0.65,
       "pointLightX": 272,
       "pointLightY": 195,
       "pointLightHeight": 95,
-      "blurRadius": 2.5,
+      "blurRadius": 2.25,
       "contactHardening": 0.85,
       "volumeDepthScale": 1,
       "pixelQuantize": false,

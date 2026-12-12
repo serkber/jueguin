@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "presets": [
+    {
+      "id": "default",
+      "name": "Default",
+      "settings": {
+        "enabled": true,
+        "ambientEnabled": true,
+        "directEnabled": true,
+        "ambientColor": [0.3411764705882353, 0.5254901960784314, 1],
+        "ambientIntensity": 0.48,
+        "contactBoost": 1.35,
+        "spriteAoStrength": 0.8,
+        "spriteAoHeight": 23,
+        "normalStrength": 1.8,
+        "flipNormalY": false,
+        "showNormals": false,
+        "mode": "directional",
+        "lightColor": [1, 0.9411764705882353, 0.8],
+        "lightIntensity": 0.92,
+        "shadowColor": [0.27450980392156865, 0.403921568627451, 0.7647058823529411],
+        "shadowIntensity": 1,
+        "sunAngleDeg": 144,
+        "sunLength": 0.65,
+        "pointLightX": 272,
+        "pointLightY": 195,
+        "pointLightHeight": 95,
+        "blurRadius": 2.25,
+        "contactHardening": 0.85,
+        "volumeDepthScale": 1,
+        "pixelQuantize": false,
+        "showRawMask": false
+      }
+    }
+  ]
+}
