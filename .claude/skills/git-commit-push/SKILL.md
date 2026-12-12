@@ -37,6 +37,10 @@ Remote: `origin` → `https://github.com/serkber/jueguin.git`.
    '@
    ```
 
+   **Gotcha:** PowerShell 5.1 mangles native-command arguments that contain double quotes (`"`): the message
+   gets split and git reports `error: pathspec '...' did not match`. If the message has any `"`, write it to a
+   file in the scratchpad and use `git commit -F <file>` instead of `-m`.
+
 5. **Git identity.** This machine has no global `user.name` / `user.email`. If `git commit` fails with
    "Author identity unknown", reuse the repo's existing author for that command only (don't change config):
 
