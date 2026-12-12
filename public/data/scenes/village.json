@@ -4,7 +4,6 @@
   "name": "Abandoned Village",
   "title": "Villa abandonada",
   "size": { "cols": 34, "rows": 24 },
-  "spawn": { "x": 272, "y": 208 },
   "ground": {
     "tileset": "/library/ninja-world/map/tileset_floor.png",
     "tilesetColumns": 22,
@@ -105,6 +104,7 @@
     { "entity": "grassTuftA", "x": 176, "y": 368 }
   ],
   "entities": [
+    { "entity": "player", "x": 275, "y": 230.33 },
     { "entity": "cabinWood", "x": 160, "y": 168 },
     { "entity": "cottageMoss", "x": 376, "y": 168 },
     { "entity": "stoneArch", "x": 272, "y": 72 },
@@ -132,7 +132,7 @@
         "shadowDepth": 0.42,
         "shadowCells": [0, 0, 0, 0, 1, 1, 1, 1],
         "collisionCells": [0, 0, 0, 0, 1, 1, 1, 1],
-        "throwable": true
+        "behaviours": [{ "type": "throwable", "params": {  } }]
       }
     },
     { "entity": "wellOpen", "x": 216, "y": 248 },
@@ -202,8 +202,11 @@
         "collisionCells": [0, 0, 1, 1]
       }
     },
-    { "entity": "boar", "x": 240, "y": 264 },
-    { "entity": "boar", "x": 312, "y": 272 }
+    { "entity": "boar", "x": 194.33, "y": 276.33 },
+    { "entity": "boar", "x": 312, "y": 272 },
+    { "entity": "master", "x": 312.67, "y": 201.83 },
+    { "entity": "oldMan3", "x": 223, "y": 208.5 },
+    { "entity": "boulder", "x": 254.33, "y": 274.17 }
   ],
   "lighting": {
     "preset": "default",

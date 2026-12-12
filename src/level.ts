@@ -1,5 +1,6 @@
 // Scene runtime: the world loaded from a scene file (public/data/scenes/<id>.json, see src/scene.ts) plus the
-// gameplay simulation (player, roaming animals, attacks, lift & throw, smoke). Uses:
+// gameplay simulation: every instance with behaviours runs an Actor (src/actor.ts) — the player, wandering animals —
+// plus thrown objects and smoke. Uses:
 //   - public/library/ninja-world/map/tileset_village_abandoned.png (buildings, ruins, trees, statues, props)
 //   - public/library/ninja-world/map/tileset_floor.png (ground tiles; the scene file names its ground tileset)
 //   - public/library/ninja-adventure/characters/7.png (player & optional stress-test clones)
@@ -8,9 +9,8 @@
 
 import { loadTextureInfo, type TextureInfo } from './gpu';
 import type { SpriteBatcher } from './spriteBatcher';
-import { Actor, Attack, Builder, CarryThrow, type ActorWorld, type WorldBox } from './actor';
+import { Actor, Attack, Builder, CarryThrow, Locomotion, needsActor, PlayerInput, SeekPlayer, type ActorWorld, type WorldBox } from './actor';
 import { isPlayerEntity } from './behaviours';
-import { playVowelO } from './sfx';
 import { TileCollisionGrid, type TileCell } from './collision';
 import { clearCollisionReport, renderCollisionDebug } from './collisionDebug';
 import type { SceneData } from './scene';
@@ -22,9 +22,10 @@ import {
   getDirShadow,
   resolveEntityLight,
   loadEntityMapAsync,
-  PLAYER_ENTITY_ID,
   shadowBaseFromMask,
   shadowSpanXFromMask,
+  saveEntitiesToDisk,
+  upgradeEntityDef,
   type EntityDef,
 } from './entities';
 
@@ -54,40 +55,9 @@ export interface PlacedProp {
   local?: boolean;
   x: number; // bottom-center world X in pixels
   y: number; // bottom-center world Y in pixels (also Y-sort baseline!)
-  /** Runtime roaming state for animated entities with `sprite.wander` (e.g. animals). */
-  roam?: RoamState;
+  /** Runtime behaviours (src/actor.ts) for entities that have any: the player, wandering animals... */
+  actor?: Actor;
 }
-
-interface RoamState {
-  homeX: number;
-  homeY: number;
-  dir: FacingDir;
-  moving: boolean;
-  animTime: number;
-  /** Seconds left in the current idle pause or walk leg. */
-  timer: number;
-  targetX: number;
-  targetY: number;
-  /** Last horizontal facing (kept while walking up/down), used by `sprite.mirrorRight` side-view sheets. */
-  faceRight: boolean;
-  /** True while walking up to the player (see EntityDef.comeToPlayerWhen). */
-  seekPlayer: boolean;
-  /** Seconds left of the celebration hops done on arriving in front of the player (0 = not hopping). */
-  hopTimer: number;
-}
-
-/** Roamers walking up to the player move this much faster than their wander speed... */
-const SEEK_SPEED_SCALE = 2;
-/** ...and stop once their feet are this close to the player's feet (world px). */
-const SEEK_ARRIVE_DIST = 18;
-/** Within this distance (world px), being unable to step closer (the player is in the way) also counts as arrived. */
-const SEEK_NEAR_DIST = 32;
-/** Give up walking to the player after this many seconds (e.g. no way around an obstacle). */
-const SEEK_GIVE_UP_TIME = 12;
-/** On arrival in front of the player a seeking roamer hops HOP_COUNT times, HOP_TIME s each, HOP_HEIGHT px high. */
-const HOP_COUNT = 4;
-const HOP_TIME = 0.3;
-const HOP_HEIGHT = 5;
 
 /** One animated smoke puff spawned when a prop is destroyed (ninja-adventure/fx/18.png, 6 frames of 32x32). */
 interface SmokePuff {
@@ -183,21 +153,15 @@ export class VillageLevel implements ActorWorld {
   sceneId = '';
   sceneName = '';
   sceneTitle = '';
-  /**
-   * The player instance's position in the scene file (feet, world px): where it stands while editing and where
-   * Play starts. Edited by dragging the player in the Scene editor.
-   */
-  readonly spawn = { x: 17 * TILE, y: 13 * TILE };
-  /** Base entity of the player instance (entities.json). */
-  playerBaseId = PLAYER_ENTITY_ID;
-  /** True when the player instance has its own copy of its entity (edited in Scene → Entities, saved in the scene). */
-  playerLocal = false;
   private groundTileset = FLOOR_URL;
   private groundTilesetColumns = 22;
   private groundTileIds: number[][] = [];
 
-  /** The player: an Actor driven by the behaviours of its entity (src/actor.ts). */
-  readonly player: Actor;
+  /** The player: the first instance driven by PlayerInput, or null when the scene has none. */
+  get player(): Actor | null {
+    for (const p of this.props) if (p.actor?.get(PlayerInput)) return p.actor;
+    return null;
+  }
 
   /** When false (e.g. in build mode), Space neither swings nor destroys props. */
   attackEnabled = true;
@@ -241,10 +205,9 @@ export class VillageLevel implements ActorWorld {
       this.heroUvs.push(colUvs);
     }
     this.entityTextures.set(FLOOR_URL, texFloor);
-    this.player = new Actor(this, this.entityDefs.get(PLAYER_ENTITY_ID)!);
   }
 
-  /** Replaces the world with `scene` (ground, decals, entities, spawn) and resets the runtime state. */
+  /** Replaces the world with `scene` (ground, decals, entities) and resets the runtime state. */
   loadScene(scene: SceneData): void {
     this.sceneId = scene.id;
     this.sceneName = scene.name;
@@ -287,7 +250,7 @@ export class VillageLevel implements ActorWorld {
         console.warn(`Scene '${scene.id}': unknown entity '${e.entity}' skipped`);
         continue;
       }
-      const stamp = e.def ? cloneEntity(e.def) : base!;
+      const stamp = e.def ? upgradeEntityDef(cloneEntity(e.def)) : base!;
       const prop = this.makeProp(stamp, e.x, e.y, e.entity);
       if (e.def) {
         prop.local = true;
@@ -296,46 +259,13 @@ export class VillageLevel implements ActorWorld {
       this.props.push(prop);
     }
     this.rebuildCollisionGrid();
-
-    // Player instance
-    const pe = scene.player;
-    const playerBase = this.entityDefs.get(pe.entity) ?? this.entityDefs.get(PLAYER_ENTITY_ID)!;
-    this.playerBaseId = pe.def || this.entityDefs.has(pe.entity) ? pe.entity : PLAYER_ENTITY_ID;
-    this.playerLocal = !!pe.def;
-    const playerDef = pe.def ? cloneEntity(pe.def) : playerBase;
-    if (pe.def) void this.ensureEntityTexture(playerDef);
-    this.player.setDef(playerDef);
-    this.spawn.x = pe.x;
-    this.spawn.y = pe.y;
-    this.resetPlayer();
+    this.thrown.length = 0;
 
     // Keep any active stress-test walkers inside the new level bounds
     for (const w of this.stressWalkers) {
       w.x = Math.max(TILE * 2, Math.min(this.worldWidth - TILE * 2, w.x));
       w.y = Math.max(TILE * 2, Math.min(this.worldHeight - TILE * 2, w.y));
     }
-  }
-
-  /** Puts the player back on the spawn point, idle and empty-handed. */
-  resetPlayer(): void {
-    this.player.reset(this.spawn.x, this.spawn.y);
-    this.thrown.length = 0;
-  }
-
-  /** Gives the player instance its own copy of its entity (first edit in the Inspector). */
-  makePlayerLocal(): void {
-    if (this.playerLocal) return;
-    this.player.setDef(cloneEntity(this.player.def));
-    this.playerLocal = true;
-  }
-
-  /** Drops the player instance's own copy so it uses the base entity again. Returns false if the base is gone. */
-  revertPlayerToBase(): boolean {
-    const base = this.entityDefs.get(this.playerBaseId);
-    if (!base) return false;
-    this.player.setDef(base);
-    this.playerLocal = false;
-    return true;
   }
 
   /** The world part of a scene file (everything but lighting, which lives in the SpriteBatcher). */
@@ -346,12 +276,6 @@ export class VillageLevel implements ActorWorld {
       name: this.sceneName,
       title: this.sceneTitle,
       size: { cols: this.mapCols, rows: this.mapRows },
-      player: {
-        entity: this.playerBaseId,
-        x: round2(this.spawn.x),
-        y: round2(this.spawn.y),
-        ...(this.playerLocal ? { def: cloneEntity(this.player.def) } : {}),
-      },
       ground: {
         tileset: this.groundTileset,
         tilesetColumns: this.groundTilesetColumns,
@@ -457,6 +381,7 @@ export class VillageLevel implements ActorWorld {
     if (prop.local) return;
     prop.stamp = cloneEntity(prop.stamp);
     prop.local = true;
+    this.syncActor(prop);
   }
 
   /** Drops an instance's own copy so it uses the shared base entity again. Returns false if the base is gone. */
@@ -465,8 +390,45 @@ export class VillageLevel implements ActorWorld {
     if (!base) return false;
     prop.stamp = base;
     prop.local = false;
+    this.syncActor(prop);
     this.rebuildCollisionGrid();
     return true;
+  }
+
+  /**
+   * Call after an instance's def or its behaviour list changed: creates / drops its Actor as needed and lets it pick
+   * up added or removed behaviours.
+   */
+  syncActor(prop: PlacedProp): void {
+    if (!needsActor(prop.stamp)) {
+      delete prop.actor;
+    } else if (!prop.actor) {
+      prop.actor = new Actor(this, prop);
+      prop.actor.reset();
+    } else {
+      prop.actor.defChanged();
+    }
+  }
+
+  /**
+   * Overwrites the base entity with this instance's own copy and saves entities.json (dev API). On success the
+   * instance uses the base again, and so do the changes for every other instance of the base without its own copy.
+   */
+  async overwriteBaseWith(prop: PlacedProp): Promise<{ ok: boolean; error?: string }> {
+    const base = this.entityDefs.get(prop.baseId);
+    if (!base) return { ok: false, error: `Base entity '${prop.baseId}' not found` };
+    const next = cloneEntity(prop.stamp);
+    next.id = base.id;
+    const res = await saveEntitiesToDisk(this.getEntityDefs().map((d) => (d === base ? next : d)));
+    if (!res.ok) return res;
+    // Update the shared base object in place so every instance pointing at it sees the new values
+    for (const k of Object.keys(base) as (keyof EntityDef)[]) delete base[k];
+    Object.assign(base, next);
+    this.revertInstanceToBase(prop);
+    for (const p of this.props) if (p.stamp === base) this.syncActor(p);
+    void this.ensureEntityTexture(base);
+    this.rebuildCollisionGrid();
+    return { ok: true };
   }
 
   /** Albedo texture used to draw an entity (falls back to the village tileset). */
@@ -498,17 +460,12 @@ export class VillageLevel implements ActorWorld {
     return { tex, uv: uvFromTiles(tex, def.col, def.row, def.w, def.h), width: def.w * TILE, height: def.h * TILE, offsetY: 0 };
   }
 
-  /** Creates a placed prop, attaching roaming state for entities that wander. */
+  /** Creates a placed prop, with an Actor when its entity has runtime behaviours. */
   private makeProp(stamp: EntityDef, x: number, y: number, baseId = stamp.id): PlacedProp {
     const prop: PlacedProp = { id: this.nextPropId++, baseId, stamp, x, y };
-    if (stamp.sprite?.wander) {
-      prop.roam = {
-        homeX: x, homeY: y, dir: 'down', moving: false,
-        animTime: Math.random() * 10, timer: 0.5 + Math.random() * 2, targetX: x, targetY: y,
-        faceRight: Math.random() < 0.5,
-        seekPlayer: false,
-        hopTimer: 0,
-      };
+    if (needsActor(stamp)) {
+      prop.actor = new Actor(this, prop);
+      prop.actor.reset();
     }
     return prop;
   }
@@ -601,6 +558,7 @@ export class VillageLevel implements ActorWorld {
   /** True if any of `cells` overlaps the cells under the player's feet AABB. */
   private cellsTouchPlayer(cells: readonly TileCell[]): boolean {
     const pl = this.player;
+    if (!pl) return false;
     const minC = Math.floor((pl.x - pl.halfW) / COLLISION_CELL);
     const maxC = Math.floor((pl.x + pl.halfW - 0.001) / COLLISION_CELL);
     const minR = Math.floor((pl.y - pl.halfH * 2) / COLLISION_CELL);
@@ -619,7 +577,7 @@ export class VillageLevel implements ActorWorld {
     this.props.push(prop);
     const cells = this.getPropCells(prop);
     if (cells.length > 0) this.collisionGrid.stampProp(prop.id, cells);
-    this.player.get(Builder)?.celebrate();
+    this.player?.get(Builder)?.celebrate();
     this.spawnSmokeCloud(prop, true);
     return prop;
   }
@@ -681,7 +639,7 @@ export class VillageLevel implements ActorWorld {
     return {
       props: this.props as readonly PlacedProp[],
       thrown: this.thrown as readonly ThrownObject[],
-      attackBox: this.player.get(Attack)?.hitBox ?? null,
+      attackBox: this.player?.get(Attack)?.hitBox ?? null,
     };
   }
 
@@ -735,16 +693,11 @@ export class VillageLevel implements ActorWorld {
     return def.category === 'animal' || def.category === 'character' || def.sprite?.walk !== undefined;
   }
 
-  /** A thrown `by` object crushed `victim`: send every roamer whose comeToPlayerWhen matches to the player. */
+  /** A thrown `by` object crushed `victim`: send every Seek Player actor whose trigger matches to the player. */
   private onCrushed(victim: EntityDef, by: EntityDef): void {
     for (const p of this.props) {
-      const rule = p.stamp.comeToPlayerWhen;
-      const r = p.roam;
-      if (!rule || !r || rule.crushed !== victim.id || rule.by !== by.id) continue;
-      r.seekPlayer = true;
-      r.moving = true;
-      r.timer = SEEK_GIVE_UP_TIME;
-      r.animTime = 0;
+      const seek = p.actor?.get(SeekPlayer);
+      if (seek?.matches(victim.id, by.id)) seek.trigger();
     }
   }
 
@@ -766,7 +719,8 @@ export class VillageLevel implements ActorWorld {
       return false;
     };
     for (const p of [...this.props]) {
-      if (!this.isCreature(p.stamp)) continue;
+      // The player isn't crushed by what they throw
+      if (!this.isCreature(p.stamp) || p.actor?.get(PlayerInput)) continue;
       // Creature "body" box around its feet (bottom-center anchor)
       if (hitsArea(p.x - 7, p.y - 10, p.x + 7, p.y)) {
         this.destroyProp(p);
@@ -878,10 +832,12 @@ export class VillageLevel implements ActorWorld {
   }
 
   update(dt: number): void {
-    this.player.update(dt);
+    // Behaviours of every instance that has any (a behaviour may remove props, e.g. lifting one)
+    for (const p of this.props.slice()) {
+      if (p.actor && this.props.includes(p)) p.actor.update(dt);
+    }
     this.updateThrown(dt);
     this.updateSmoke(dt);
-    this.updateRoamers(dt);
 
     // Update optional stress-test walkers
     for (const w of this.stressWalkers) {
@@ -892,123 +848,12 @@ export class VillageLevel implements ActorWorld {
     }
   }
 
-  /** Roaming animals: idle pause -> walk to a random point near home -> idle ... (stops at solid cells / the player). */
-  private updateRoamers(dt: number): void {
-    for (const p of this.props) {
-      const r = p.roam;
-      const wander = p.stamp.sprite?.wander;
-      if (!r || !wander) continue;
-      r.animTime += dt;
-      r.timer -= dt;
-
-      if (r.hopTimer > 0) {
-        // Hopping in place in front of the player, still facing them; wander resumes once done
-        const total = HOP_COUNT * HOP_TIME;
-        const hopBefore = Math.floor((total - r.hopTimer) / HOP_TIME);
-        r.hopTimer = Math.max(0, r.hopTimer - dt);
-        const hopAfter = Math.floor((total - r.hopTimer) / HOP_TIME);
-        if (hopAfter !== hopBefore && hopAfter < HOP_COUNT) this.sayHop(hopAfter);
-        this.faceToward(r, this.player.x - p.x, this.player.y - p.y);
-        continue;
-      }
-
-      if (r.seekPlayer) {
-        this.updateSeekPlayer(p, r, wander.speed * SEEK_SPEED_SCALE * dt);
-        continue;
-      }
-
-      if (!r.moving) {
-        if (r.timer > 0) continue;
-        const a = Math.random() * Math.PI * 2;
-        const d = wander.radius * Math.sqrt(Math.random());
-        r.targetX = Math.max(TILE, Math.min(this.worldWidth - TILE, r.homeX + Math.cos(a) * d));
-        r.targetY = Math.max(TILE, Math.min(this.worldHeight - TILE / 2, r.homeY + Math.sin(a) * d));
-        r.moving = true;
-        r.timer = 6; // give up on a leg after a few seconds
-        r.animTime = 0;
-        continue;
-      }
-
-      const dx = r.targetX - p.x;
-      const dy = r.targetY - p.y;
-      const dist = Math.hypot(dx, dy);
-      const step = wander.speed * dt;
-      let stop = dist <= step || r.timer <= 0;
-      if (!stop) {
-        const nx = p.x + (dx / dist) * step;
-        const ny = p.y + (dy / dist) * step;
-        if (!this.tryMoveRoamer(p, nx, ny)) {
-          stop = true;
-        } else {
-          r.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
-          if (Math.abs(dx) > 0.01) r.faceRight = dx > 0;
-        }
-      }
-      if (stop) {
-        r.moving = false;
-        r.timer = 1.5 + Math.random() * 3;
-      }
-    }
-  }
-
-  /** "O!" voiced at the start of each hop, slightly higher every hop. */
-  private sayHop(hop: number): void {
-    playVowelO(110 * (1 + hop * 0.06));
-  }
-
-  /** Points a roamer's facing along (dx, dy). */
-  private faceToward(r: RoamState, dx: number, dy: number): void {
-    r.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
-    if (Math.abs(dx) > 0.01) r.faceRight = dx > 0;
-  }
-
   /**
-   * Walks a roamer straight toward the player, sliding along one axis when the direct step is blocked.
-   * On arrival (or after SEEK_GIVE_UP_TIME) it stops facing the player and wanders around that new spot.
+   * Moves a prop (e.g. a wandering animal) to (nx, ny), carrying its collision cells along with it. Its own cells
+   * never block it; the move is refused if its feet or its new footprint would enter another solid or the player's
+   * feet box.
    */
-  private updateSeekPlayer(p: PlacedProp, r: RoamState, step: number): void {
-    const pl = this.player;
-    const dx = pl.x - p.x;
-    const dy = pl.y - p.y;
-    const dist = Math.hypot(dx, dy);
-    const facePlayer = () => this.faceToward(r, dx, dy);
-
-    // Not there yet: step toward the player (sliding along one axis when the direct step is blocked)
-    let moved = false;
-    if (dist > SEEK_ARRIVE_DIST) {
-      const ux = dx / dist;
-      const uy = dy / dist;
-      moved = this.tryMoveRoamer(p, p.x + ux * step, p.y + uy * step)
-        || (Math.abs(ux) > 0.01 && this.tryMoveRoamer(p, p.x + Math.sign(ux) * step, p.y))
-        || (Math.abs(uy) > 0.01 && this.tryMoveRoamer(p, p.x, p.y + Math.sign(uy) * step));
-    }
-
-    // Arrived when close enough, or when already near and blocked: footprints snap to 8px cells and may not
-    // enter the player's feet cells, so it can get stuck ~20px away without ever reaching SEEK_ARRIVE_DIST.
-    const arrived = dist <= SEEK_ARRIVE_DIST || (!moved && dist <= SEEK_NEAR_DIST);
-    if (arrived || r.timer <= 0) {
-      facePlayer();
-      if (arrived) {
-        r.hopTimer = HOP_COUNT * HOP_TIME; // celebrate in front of the player
-        this.sayHop(0);
-      }
-      r.seekPlayer = false;
-      r.moving = false;
-      r.homeX = p.x;
-      r.homeY = p.y;
-      r.timer = 3 + Math.random() * 2; // linger a moment next to the player
-      return;
-    }
-
-    r.moving = moved;
-    if (moved) facePlayer();
-  }
-
-  /**
-   * Moves a roaming prop to (nx, ny), carrying its collision cells along with it. Its own cells never block it;
-   * the move is refused if its feet or its new footprint would enter another solid or the player's feet box.
-   */
-  private tryMoveRoamer(p: PlacedProp, nx: number, ny: number): boolean {
+  tryMoveProp(p: PlacedProp, nx: number, ny: number): boolean {
     const g = this.collisionGrid;
     const isSolidForMe = (c: number, r: number) => g.isBlocked(c, r) && g.getOccupantAt(c, r) !== p.id;
     if (isSolidForMe(Math.floor(nx / COLLISION_CELL), Math.floor((ny - 1) / COLLISION_CELL))) return false;
@@ -1047,7 +892,7 @@ export class VillageLevel implements ActorWorld {
     const rect = s
       ? { x: p.x - s.frameW * 0.5, y: p.y + (s.footOffset ?? 0) - s.frameH, w: s.frameW, h: s.frameH }
       : { x: p.x - nativeW * 0.5, y: p.y - nativeH, w: nativeW, h: nativeH };
-    const mirrored = s?.mirrorRight === true && p.roam?.faceRight === true;
+    const mirrored = s?.mirrorRight === true && p.actor?.faceRight === true;
     const lights = stamp.lights!;
     for (let li = 0; li < lights.length; li++) {
       const l = lights[li];
@@ -1085,6 +930,82 @@ export class VillageLevel implements ActorWorld {
     }
   }
 
+  /**
+   * Draws an instance that moves with Locomotion (the player) from its entity's sheet and behaviour state: walk cycle,
+   * swing / throw pose, build celebration, and the object it carries. Does NOT receive vertical Sprite AO.
+   */
+  private submitCharacter(batcher: SpriteBatcher, pl: Actor, useYSort: boolean): void {
+    const pdef = pl.def;
+    const ps = pdef.sprite;
+    const ptex = this.getEntityTexture(pdef);
+    const fw = ps?.frameW ?? TILE;
+    const fh = ps?.frameH ?? TILE;
+    const walkCols = ps?.walk?.cols ?? ps?.idle.cols ?? DIR_COL;
+    const carry = pl.get(CarryThrow);
+    const builder = pl.get(Builder);
+    let heroCol = walkCols[pl.dir];
+    let heroRow = (pl.get(Attack)?.swingTimer ?? 0) > 0 || (carry?.throwPoseTimer ?? 0) > 0
+      ? PLAYER_SWING_ROW
+      : pl.moving
+        ? Math.floor(pl.animTime * (ps?.walk?.fps ?? 9)) % (ps?.walk?.frames ?? 4)
+        : (ps?.idle.row ?? 0);
+    let heroLift = 0;
+    if (builder?.busy) {
+      const t = builder.celebrateElapsed;
+      const { jumpTime, jumpHeight } = builder.params;
+      if (t < jumpTime) {
+        heroRow = ps?.jumpRow ?? 5; // jump pose in the facing direction, with a small hop
+        heroLift = Math.round(Math.sin((t / jumpTime) * Math.PI) * jumpHeight);
+      } else {
+        heroRow = PLAYER_CHEER_ROW; // arms raised, facing the camera
+        heroCol = PLAYER_CHEER_COL;
+      }
+    }
+
+    batcher.submit({
+      texture: ptex,
+      layer: 3,
+      layerName: '3 · Y-Sorted World',
+      castShadow: pdef.castShadow,
+      receiveSpriteAo: false,
+      unlit: pdef.unlit,
+      volumeShape: pdef.shadowShape,
+      volumeDepth: pdef.shadowDepth,
+      ySort: useYSort,
+      sortY: pl.y,
+      x: pl.x,
+      y: pl.y - heroLift + (ps?.footOffset ?? 0),
+      width: fw,
+      height: fh,
+      pivotX: 0.5,
+      pivotY: 1.0,
+      uv: frameUv(ptex, heroCol, heroRow, fw, fh),
+    });
+
+    // Lifted object held over the player's head (sorted just in front of the player)
+    const carried = carry?.carried;
+    if (carry && carried) {
+      const spr = this.getEntityStaticSprite(carried);
+      batcher.submit({
+        texture: spr.tex,
+        layer: 3,
+        layerName: '3 · Y-Sorted World',
+        upright: true,
+        receiveSpriteAo: false,
+        unlit: carried.unlit,
+        ySort: useYSort,
+        sortY: pl.y + 0.5,
+        x: pl.x,
+        y: pl.y - heroLift - carry.params.carryHeight + spr.offsetY,
+        width: spr.width,
+        height: spr.height,
+        pivotX: 0.5,
+        pivotY: 1.0,
+        uv: spr.uv,
+      });
+    }
+  }
+
   /** Draws an entity that uses a character-style spritesheet (idle pose / walk cycle per direction). */
   private submitAnimatedProp(
     batcher: SpriteBatcher,
@@ -1094,14 +1015,16 @@ export class VillageLevel implements ActorWorld {
     time: number,
   ): void {
     const tex = this.getEntityTexture(p.stamp);
-    const dir = p.roam?.dir ?? 'down';
+    const a = p.actor;
+    const dir = a?.dir ?? 'down';
     const shadow = getDirShadow(p.stamp, dir); // per-facing footprint (falls back to the base one)
-    const mirrored = s.mirrorRight === true && p.roam?.faceRight === true;
+    const mirrored = s.mirrorRight === true && a?.faceRight === true;
     let col = s.idle.cols[dir];
     let row = s.idle.row;
     let lift = 0; // px the sprite is raised off the ground (hops)
-    if (p.roam?.moving && s.walk) {
-      const frame = Math.floor((p.roam.animTime ?? time) * s.walk.fps) % s.walk.frames;
+    const seek = a?.get(SeekPlayer);
+    if (a?.moving && s.walk) {
+      const frame = Math.floor(a.animTime * s.walk.fps) % s.walk.frames;
       if (s.walk.cols) {
         // One column per direction, frames going down
         col = s.walk.cols[dir];
@@ -1110,10 +1033,11 @@ export class VillageLevel implements ActorWorld {
         row = s.walk.rows?.[dir] ?? row;
         col = frame;
       }
-    } else if (p.roam && p.roam.hopTimer > 0) {
+    } else if (seek && seek.hopTimer > 0) {
       // Hop: jump pose (if the sheet has one) and a sine arc per hop
-      const t = HOP_COUNT * HOP_TIME - p.roam.hopTimer;
-      lift = Math.round(Math.sin(((t % HOP_TIME) / HOP_TIME) * Math.PI) * HOP_HEIGHT);
+      const { hopTime, hopHeight } = seek.params;
+      const t = seek.hopElapsed;
+      lift = Math.round(Math.sin(((t % hopTime) / hopTime) * Math.PI) * hopHeight);
       if (s.jumpRow !== undefined) {
         row = s.jumpRow;
         col = s.walk?.cols?.[dir] ?? col;
@@ -1183,13 +1107,14 @@ export class VillageLevel implements ActorWorld {
     }
 
     // --- Layer 2: Fallback Blob Shadow (only used when master Lighting is turned OFF) ---
-    if (!batcher.lighting.enabled) {
+    const blobPl = this.player;
+    if (!batcher.lighting.enabled && blobPl) {
       batcher.submit({
         texture: this.texShadow,
         layer: 2,
         layerName: '2 · Blob Shadows',
-        x: this.player.x,
-        y: this.player.y + 1,
+        x: blobPl.x,
+        y: blobPl.y + 1,
         width: this.texShadow.width,
         height: this.texShadow.height,
         pivotX: 0.5,
@@ -1204,6 +1129,10 @@ export class VillageLevel implements ActorWorld {
     const useYSort = this.enableYSort;
 
     for (const p of this.props) {
+      if (p.actor?.get(Locomotion)) {
+        this.submitCharacter(batcher, p.actor, useYSort);
+        continue;
+      }
       const s = p.stamp.sprite;
       if (s) {
         this.submitAnimatedProp(batcher, p, s, useYSort, time);
@@ -1256,78 +1185,6 @@ export class VillageLevel implements ActorWorld {
         pivotY: 1.0,
         tint: VillageLevel.WALKER_TINT,
         uv: this.heroUvs[dirCol][frameRow],
-      });
-    }
-
-    // Player character, drawn from its entity's sheet and behaviour state (does NOT receive vertical Sprite AO)
-    const pl = this.player;
-    const pdef = pl.def;
-    const ps = pdef.sprite;
-    const ptex = this.getEntityTexture(pdef);
-    const fw = ps?.frameW ?? TILE;
-    const fh = ps?.frameH ?? TILE;
-    const walkCols = ps?.walk?.cols ?? ps?.idle.cols ?? DIR_COL;
-    const carry = pl.get(CarryThrow);
-    const builder = pl.get(Builder);
-    let heroCol = walkCols[pl.dir];
-    let heroRow = (pl.get(Attack)?.swingTimer ?? 0) > 0 || (carry?.throwPoseTimer ?? 0) > 0
-      ? PLAYER_SWING_ROW
-      : pl.moving
-        ? Math.floor(pl.animTime * (ps?.walk?.fps ?? 9)) % (ps?.walk?.frames ?? 4)
-        : (ps?.idle.row ?? 0);
-    let heroLift = 0;
-    if (builder?.busy) {
-      const t = builder.celebrateElapsed;
-      const { jumpTime, jumpHeight } = builder.params;
-      if (t < jumpTime) {
-        heroRow = ps?.jumpRow ?? 5; // jump pose in the facing direction, with a small hop
-        heroLift = Math.round(Math.sin((t / jumpTime) * Math.PI) * jumpHeight);
-      } else {
-        heroRow = PLAYER_CHEER_ROW; // arms raised, facing the camera
-        heroCol = PLAYER_CHEER_COL;
-      }
-    }
-
-    batcher.submit({
-      texture: ptex,
-      layer: 3,
-      layerName: '3 · Y-Sorted World',
-      castShadow: pdef.castShadow,
-      receiveSpriteAo: false,
-      unlit: pdef.unlit,
-      volumeShape: pdef.shadowShape,
-      volumeDepth: pdef.shadowDepth,
-      ySort: useYSort,
-      sortY: pl.y,
-      x: pl.x,
-      y: pl.y - heroLift + (ps?.footOffset ?? 0),
-      width: fw,
-      height: fh,
-      pivotX: 0.5,
-      pivotY: 1.0,
-      uv: frameUv(ptex, heroCol, heroRow, fw, fh),
-    });
-
-    // Lifted object held over the player's head (sorted just in front of the player)
-    const carried = carry?.carried;
-    if (carry && carried) {
-      const spr = this.getEntityStaticSprite(carried);
-      batcher.submit({
-        texture: spr.tex,
-        layer: 3,
-        layerName: '3 · Y-Sorted World',
-        upright: true,
-        receiveSpriteAo: false,
-        unlit: carried.unlit,
-        ySort: useYSort,
-        sortY: pl.y + 0.5,
-        x: pl.x,
-        y: pl.y - heroLift - carry.params.carryHeight + spr.offsetY,
-        width: spr.width,
-        height: spr.height,
-        pivotX: 0.5,
-        pivotY: 1.0,
-        uv: spr.uv,
       });
     }
 

@@ -1,8 +1,8 @@
 // __DEBUG__-only Scene editor session: which scene is open, Unity-style Play / Pause / Reset / Stop, and explicit
 // Save (Ctrl+S) / Discard of the scene file (public/data/scenes/<id>.json).
 //
-//   Edit (stopped): the world is frozen; select / move / add entities, move the player, tune the lighting.
-//   Play:  snapshots the scene, then runs the game from the player's start position with the camera following it.
+//   Edit (stopped): the world is frozen; select / move / add entities (the player is one of them), tune the lighting.
+//   Play:  snapshots the scene, then runs it with the camera following the player (if the scene has one).
 //   Pause: freezes the simulation while playing (rendering, camera and inspector keep working).
 //   Reset: restarts the play session from the snapshot.
 //   Stop:  restores the snapshot, so whatever happened (or was edited) while playing is reverted.
@@ -105,7 +105,8 @@ export class SceneSession {
     this.snapshot = null;
     this.apply(data);
     this.camera.followPlayer = false;
-    this.camera.snapImmediate(this.level.spawn.x, this.level.spawn.y - 6);
+    const pl = this.level.player;
+    this.camera.snapImmediate(pl ? pl.x : this.level.worldWidth * 0.5, pl ? pl.y - 6 : this.level.worldHeight * 0.5);
     this.panel?.setFollowPlayer(false);
     this.setDirty(false, 'Loaded');
     const url = new URL(location.href);
@@ -142,7 +143,6 @@ export class SceneSession {
     this.snapshot = cloneSceneData(this.serialize());
     this.dirtyBeforePlay = this.dirty;
     this.editCamera = { x: this.camera.x, y: this.camera.y, follow: this.camera.followPlayer };
-    this.level.resetPlayer();
     this.startPlaying();
   }
 
@@ -187,9 +187,9 @@ export class SceneSession {
 
   private startPlaying(): void {
     this.mode = 'play';
-    this.level.resetPlayer();
-    this.camera.snapImmediate(this.level.player.x, this.level.player.y - 6);
-    this.panel?.setFollowPlayer(true);
+    const pl = this.level.player;
+    if (pl) this.camera.snapImmediate(pl.x, pl.y - 6);
+    this.panel?.setFollowPlayer(!!pl);
     this.syncToolbar();
     this.hooks.onPlayStarted();
   }

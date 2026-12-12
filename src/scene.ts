@@ -1,5 +1,6 @@
 // Scene files: public/data/scenes/<id>.json (+ index.json listing them).
-// A scene holds the world (size, ground tiles, decals, placed entities, the player instance) and its own lighting config.
+// A scene holds the world (size, ground tiles, decals, placed entities) and its own lighting config. The player is just
+// one of the entities (an instance of an entity with Player Input); a scene may have none.
 // Saved from the Scene editor through the dev-only `POST /__api/scene?id=<id>` endpoint (vite.config.ts).
 
 import { PLAYER_ENTITY_ID, type EntityDef } from './entities';
@@ -43,8 +44,6 @@ export interface SceneData {
   /** Location title card shown when the scene starts playing. */
   title: string;
   size: { cols: number; rows: number };
-  /** The player instance (entity `player` by default): where it stands while editing and where Play starts. */
-  player: SceneEntity;
   lighting: SceneLighting;
   ground: {
     tileset: string;
@@ -91,14 +90,17 @@ export async function loadSceneData(id: string): Promise<SceneData> {
     throw new Error(`Scene '${id}' is not a valid scene file.`);
   }
   data.id = id;
-  // Older scene files only stored the player's start position as `spawn`
-  const legacy = data as SceneData & { spawn?: { x: number; y: number } };
-  if (!data.player || typeof data.player.entity !== 'string') {
-    data.player = { entity: PLAYER_ENTITY_ID, x: legacy.spawn?.x ?? 0, y: legacy.spawn?.y ?? 0 };
-  }
-  delete legacy.spawn;
   data.decals ??= [];
   data.entities ??= [];
+  // Older scene files kept the player apart: `spawn` (start position) or `player` (instance). It's an entity now.
+  const legacy = data as SceneData & { spawn?: { x: number; y: number }; player?: SceneEntity };
+  if (legacy.player && typeof legacy.player.entity === 'string') {
+    data.entities.unshift(legacy.player);
+  } else if (legacy.spawn) {
+    data.entities.unshift({ entity: PLAYER_ENTITY_ID, x: legacy.spawn.x, y: legacy.spawn.y });
+  }
+  delete legacy.player;
+  delete legacy.spawn;
   return data;
 }
 

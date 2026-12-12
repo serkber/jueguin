@@ -115,7 +115,7 @@ export class BuildController {
    * Bottom-center position for `def` so its collision footprint sits right in front of the player's feet box
    * in the facing direction. Edges snap to the 8px collision grid, always rounding away from the player.
    */
-  private frontPosition(def: EntityDef): { x: number; y: number } {
+  private frontPosition(def: EntityDef): { x: number; y: number } | null {
     const C = COLLISION_CELL;
     const gw = def.w * 2;
     const gh = def.h * 2;
@@ -136,6 +136,7 @@ export class BuildController {
     }
 
     const p = this.level.player;
+    if (!p) return null;
     const px0 = p.x - p.halfW;
     const px1 = p.x + p.halfW;
     const py0 = p.y - p.halfH * 2;
@@ -171,7 +172,7 @@ export class BuildController {
   private tryPlace(): void {
     const def = this.defs[this.selected];
     const pos = this.frontPosition(def);
-    this.level.placeProp(def, pos.x, pos.y);
+    if (pos) this.level.placeProp(def, pos.x, pos.y);
   }
 
   private installInput(signal: AbortSignal): void {
@@ -208,6 +209,7 @@ export class BuildController {
     if (!this.active) return;
     const def = this.defs[this.selected];
     const pos = this.frontPosition(def);
+    if (!pos) return;
     const valid = this.level.canPlaceProp(def, pos.x, pos.y);
     const spr = this.level.getEntityStaticSprite(def);
     batcher.submit({

@@ -3,12 +3,17 @@
 // actor's current def every frame, so edits made in the Inspector apply right away, even while playing.
 // Behaviours talk to each other through `actor.get(Type)` (like Unity's GetComponent) and to the world (props,
 // collisions, thrown objects) through the ActorWorld interface that VillageLevel implements.
+// Every scene instance (PlacedProp) whose entity has runtime behaviours gets an Actor; the actor's position IS the
+// instance's position. The player is just an instance of an entity with PlayerInput (scenes may have none).
 
 import type { TileCollisionGrid } from './collision';
-import { getBehaviourParams, type BehaviourParams, type BehaviourType } from './behaviours';
+import { getBehaviourParams, hasBehaviour, type BehaviourParams, type BehaviourType } from './behaviours';
 import type { EntityDef, FacingDir } from './entities';
 import { isDown } from './input';
 import type { PlacedProp } from './level';
+import { playVowelO } from './sfx';
+
+const TILE = 16;
 
 /** Axis-aligned box in world px (x0/y0 inclusive top-left, x1/y1 bottom-right). */
 export interface WorldBox {
@@ -26,8 +31,15 @@ export interface ActorWorld {
   readonly worldHeight: number;
   /** False while build mode is on: Space / E place and cycle builds instead of attacking or lifting. */
   readonly attackEnabled: boolean;
+  /** The player (first instance driven by PlayerInput), or null when the scene has none. */
+  readonly player: Actor | null;
   /** Prop in `box` closest to (fromX, fromY), optionally only those passing `accept`. */
   findPropInBox(box: WorldBox, fromX: number, fromY: number, accept?: (p: PlacedProp) => boolean): PlacedProp | null;
+  /**
+   * Moves a prop to (nx, ny) carrying its collision cells along; refused (false) if its feet or footprint would enter
+   * another solid or the player's feet box.
+   */
+  tryMoveProp(prop: PlacedProp, nx: number, ny: number): boolean;
   /** Knocks a prop out (smoke cloud). */
   destroyProp(prop: PlacedProp): void;
   /** Removes a prop from the world to carry it; returns its definition. */
@@ -202,7 +214,7 @@ export class Attack extends Behaviour<'attack'> {
   /** One hit: knocks out the closest prop in the hit box. */
   strike(): void {
     const a = this.actor;
-    const target = a.world.findPropInBox(this.hitBox, a.x, a.feetCenterY);
+    const target = a.world.findPropInBox(this.hitBox, a.x, a.feetCenterY, (p) => p !== a.prop);
     if (target) a.world.destroyProp(target);
   }
 
@@ -214,7 +226,7 @@ export class Attack extends Behaviour<'attack'> {
 /** Seconds the swing pose is shown after a throw. */
 const THROW_POSE_TIME = 0.22;
 
-/** Lifts throwable entities (`EntityDef.throwable`), carries them overhead and throws them. */
+/** Lifts entities with the Throwable behaviour, carries them overhead and throws them. */
 export class CarryThrow extends Behaviour<'carryThrow'> {
   readonly type = 'carryThrow';
   /** Entity held overhead, or null. */
@@ -234,7 +246,7 @@ export class CarryThrow extends Behaviour<'carryThrow'> {
 
   tryLift(): void {
     const a = this.actor;
-    const target = a.world.findPropInBox(this.liftBox, a.x, a.feetCenterY, (p) => p.stamp.throwable === true);
+    const target = a.world.findPropInBox(this.liftBox, a.x, a.feetCenterY, (p) => p !== a.prop && hasBehaviour(p.stamp, 'throwable'));
     if (!target) return;
     this.carried = a.world.pickUpProp(target);
     const attack = a.get(Attack);
@@ -292,6 +304,188 @@ export class Builder extends Behaviour<'builder'> {
   }
 }
 
+/** Idle pause -> walk to a random point near home -> idle ... (stops at solid cells / the player). */
+export class Wander extends Behaviour<'wander'> {
+  readonly type = 'wander';
+  homeX = 0;
+  homeY = 0;
+  /** True while walking a leg toward (targetX, targetY). */
+  walking = false;
+  targetX = 0;
+  targetY = 0;
+  /** Seconds left in the current idle pause or walk leg. */
+  private timer = 0;
+
+  reset(): void {
+    const a = this.actor;
+    this.setHome(a.x, a.y);
+    this.walking = false;
+    this.timer = 0.5 + Math.random() * 2;
+    a.animTime = Math.random() * 10;
+    a.faceRight = Math.random() < 0.5;
+  }
+
+  /** New home (placed / dragged in the editor, or the spot next to the player after seeking them). */
+  setHome(x: number, y: number): void {
+    this.homeX = this.targetX = x;
+    this.homeY = this.targetY = y;
+  }
+
+  /** Stops walking and stays idle around (x, y) for `seconds`. */
+  lingerAt(x: number, y: number, seconds: number): void {
+    this.setHome(x, y);
+    this.walking = false;
+    this.actor.moving = false;
+    this.timer = seconds;
+  }
+
+  update(dt: number): void {
+    const a = this.actor;
+    const prop = a.prop;
+    if (!prop || a.get(SeekPlayer)?.busy) return;
+    const p = this.params;
+    const w = a.world;
+    this.timer -= dt;
+
+    if (!this.walking) {
+      if (this.timer > 0) return;
+      const ang = Math.random() * Math.PI * 2;
+      const d = p.radius * Math.sqrt(Math.random());
+      this.targetX = Math.max(TILE, Math.min(w.worldWidth - TILE, this.homeX + Math.cos(ang) * d));
+      this.targetY = Math.max(TILE, Math.min(w.worldHeight - TILE / 2, this.homeY + Math.sin(ang) * d));
+      this.walking = true;
+      a.moving = true;
+      this.timer = 6; // give up on a leg after a few seconds
+      a.animTime = 0;
+      return;
+    }
+
+    const dx = this.targetX - a.x;
+    const dy = this.targetY - a.y;
+    const dist = Math.hypot(dx, dy);
+    const step = p.speed * dt;
+    let stop = dist <= step || this.timer <= 0;
+    if (!stop) {
+      if (!w.tryMoveProp(prop, a.x + (dx / dist) * step, a.y + (dy / dist) * step)) stop = true;
+      else a.face(dx, dy);
+    }
+    if (stop) {
+      this.walking = false;
+      a.moving = false;
+      this.timer = p.pauseMin + Math.random() * Math.max(0, p.pauseMax - p.pauseMin);
+    }
+  }
+}
+
+/** Within this distance (world px), being unable to step closer (the player is in the way) also counts as arrived. */
+const SEEK_NEAR_DIST = 32;
+
+/**
+ * Walks straight up to the player once triggered (see VillageLevel.onCrushed), sliding along one axis when the
+ * direct step is blocked; on arrival it hops in front of them, then wanders around that spot.
+ */
+export class SeekPlayer extends Behaviour<'seekPlayer'> {
+  readonly type = 'seekPlayer';
+  /** True while walking up to the player. */
+  active = false;
+  /** Seconds left of the celebration hops (0 = not hopping). */
+  hopTimer = 0;
+  private timer = 0;
+
+  reset(): void {
+    this.active = false;
+    this.hopTimer = 0;
+    this.timer = 0;
+  }
+
+  /** Seeking or hopping: Wander waits meanwhile. */
+  get busy(): boolean {
+    return this.active || this.hopTimer > 0;
+  }
+
+  /** True if a thrown `by` entity crushing `victim` should send this actor to the player. */
+  matches(victimId: string, byId: string): boolean {
+    const p = this.params;
+    return p.whenCrushed !== '' && p.whenCrushed === victimId && p.crushedBy === byId;
+  }
+
+  trigger(): void {
+    this.active = true;
+    this.hopTimer = 0;
+    this.timer = this.params.giveUpTime;
+    this.actor.moving = true;
+    this.actor.animTime = 0;
+  }
+
+  /** Seconds into the hops (for the hop arc). */
+  get hopElapsed(): number {
+    const p = this.params;
+    return p.hops * p.hopTime - this.hopTimer;
+  }
+
+  update(dt: number): void {
+    const a = this.actor;
+    const prop = a.prop;
+    const pl = a.world.player;
+    const p = this.params;
+    if (this.hopTimer > 0) {
+      // Hopping in place in front of the player, still facing them; wander resumes once done
+      const hopBefore = Math.floor(this.hopElapsed / p.hopTime);
+      this.hopTimer = Math.max(0, this.hopTimer - dt);
+      const hopAfter = Math.floor(this.hopElapsed / p.hopTime);
+      if (hopAfter !== hopBefore && hopAfter < p.hops) sayHop(hopAfter);
+      if (pl) a.face(pl.x - a.x, pl.y - a.y);
+      return;
+    }
+    if (!this.active || !prop) return;
+    if (!pl) {
+      this.active = false;
+      a.moving = false;
+      return;
+    }
+    this.timer -= dt;
+
+    const dx = pl.x - a.x;
+    const dy = pl.y - a.y;
+    const dist = Math.hypot(dx, dy);
+    const step = p.speed * dt;
+    const w = a.world;
+
+    // Not there yet: step toward the player (sliding along one axis when the direct step is blocked)
+    let moved = false;
+    if (dist > p.arriveDist) {
+      const ux = dx / dist;
+      const uy = dy / dist;
+      moved = w.tryMoveProp(prop, a.x + ux * step, a.y + uy * step)
+        || (Math.abs(ux) > 0.01 && w.tryMoveProp(prop, a.x + Math.sign(ux) * step, a.y))
+        || (Math.abs(uy) > 0.01 && w.tryMoveProp(prop, a.x, a.y + Math.sign(uy) * step));
+    }
+
+    // Arrived when close enough, or when already near and blocked: footprints snap to 8px cells and may not
+    // enter the player's feet cells, so it can get stuck ~20px away without ever reaching arriveDist.
+    const arrived = dist <= p.arriveDist || (!moved && dist <= SEEK_NEAR_DIST);
+    if (arrived || this.timer <= 0) {
+      a.face(dx, dy);
+      if (arrived && p.hops > 0) {
+        this.hopTimer = p.hops * p.hopTime; // celebrate in front of the player
+        sayHop(0);
+      }
+      this.active = false;
+      a.moving = false;
+      // Linger a moment next to the player, then wander around there
+      a.get(Wander)?.lingerAt(a.x, a.y, 3 + Math.random() * 2);
+      return;
+    }
+    a.moving = moved;
+    if (moved) a.face(dx, dy);
+  }
+}
+
+/** "O!" voiced at the start of each hop, slightly higher every hop. */
+function sayHop(hop: number): void {
+  playVowelO(110 * (1 + hop * 0.06));
+}
+
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type AnyBehaviour = Behaviour<any>;
 type BehaviourClass = new (actor: Actor) => AnyBehaviour;
@@ -302,44 +496,87 @@ const BEHAVIOUR_CLASSES: readonly [BehaviourType, BehaviourClass][] = [
   ['builder', Builder],
   ['attack', Attack],
   ['carryThrow', CarryThrow],
+  ['seekPlayer', SeekPlayer],
+  ['wander', Wander],
   ['locomotion', Locomotion],
 ];
+
+/** True if `def` has any behaviour with runtime code (its instances need an Actor). */
+export function needsActor(def: EntityDef): boolean {
+  return def.behaviours?.some((b) => BEHAVIOUR_CLASSES.some(([t]) => t === b.type)) ?? false;
+}
 
 // ---------------------------------------------------------------------------
 // Actor
 // ---------------------------------------------------------------------------
 
 export class Actor {
-  x = 0;
-  y = 0;
   dir: FacingDir = 'down';
+  /** Last horizontal facing (kept while walking up/down), for `sprite.mirrorRight` side-view sheets. */
+  faceRight = false;
   moving = false;
   animTime = 0;
   private behaviours: AnyBehaviour[] = [];
   private typesKey = '';
 
+  /** `prop` is the scene instance this actor drives: its x / y are the actor's position. */
   constructor(
     readonly world: ActorWorld,
-    public def: EntityDef,
+    readonly prop: PlacedProp,
   ) {
     this.rebuild();
   }
 
-  /** Switches to another definition (e.g. an instance-local copy). Behaviour state survives unless the list changed. */
-  setDef(def: EntityDef): void {
-    this.def = def;
+  get def(): EntityDef {
+    return this.prop.stamp;
+  }
+
+  get x(): number {
+    return this.prop.x;
+  }
+
+  set x(v: number) {
+    this.prop.x = v;
+  }
+
+  get y(): number {
+    return this.prop.y;
+  }
+
+  set y(v: number) {
+    this.prop.y = v;
+  }
+
+  /** Call after the instance's def was swapped (own copy / revert). Behaviour state survives unless the list changed. */
+  defChanged(): void {
     this.rebuild();
+  }
+
+  /** Points the facing along (dx, dy). */
+  face(dx: number, dy: number): void {
+    this.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
+    if (Math.abs(dx) > 0.01) this.faceRight = dx > 0;
   }
 
   private rebuild(): void {
     const types = new Set((this.def.behaviours ?? []).map((b) => b.type));
     const key = BEHAVIOUR_CLASSES.filter(([t]) => types.has(t)).map(([t]) => t).join(',');
     if (key === this.typesKey) return;
+    if (this.typesKey !== '') this.moving = false; // e.g. Wander removed mid-walk
     this.typesKey = key;
     const kept = this.behaviours;
+    const fresh: AnyBehaviour[] = [];
     this.behaviours = BEHAVIOUR_CLASSES
       .filter(([t]) => types.has(t))
-      .map(([t, Cls]) => kept.find((b) => b.type === t) ?? new Cls(this));
+      .map(([t, Cls]) => {
+        const old = kept.find((b) => b.type === t);
+        if (old) return old;
+        const b = new Cls(this);
+        fresh.push(b);
+        return b;
+      });
+    // Behaviours added later (e.g. from the Inspector) start from their initial state
+    for (const b of fresh) b.reset();
   }
 
   /** The behaviour of class `cls`, if the entity has it (Unity's GetComponent). */
@@ -362,10 +599,8 @@ export class Actor {
     return this.y - this.halfH;
   }
 
-  /** Puts the actor at (x, y), idle, facing down, with every behaviour reset. */
-  reset(x: number, y: number): void {
-    this.x = x;
-    this.y = y;
+  /** Idle, facing down, with every behaviour reset (at the instance's current position). */
+  reset(): void {
     this.dir = 'down';
     this.moving = false;
     this.animTime = 0;
@@ -373,10 +608,14 @@ export class Actor {
   }
 
   update(dt: number): void {
+    const loco = this.get(Locomotion);
+    if (!loco) this.animTime += dt; // Locomotion runs its own walk clock
     for (const b of this.behaviours) b.update(dt);
-    // Stay inside the world
-    const w = this.world;
-    this.x = Math.max(this.halfW, Math.min(w.worldWidth - this.halfW, this.x));
-    this.y = Math.max(this.halfH * 2, Math.min(w.worldHeight, this.y));
+    if (loco) {
+      // Stay inside the world
+      const w = this.world;
+      this.x = Math.max(this.halfW, Math.min(w.worldWidth - this.halfW, this.x));
+      this.y = Math.max(this.halfH * 2, Math.min(w.worldHeight, this.y));
+    }
   }
 }

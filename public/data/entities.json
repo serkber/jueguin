@@ -1515,7 +1515,12 @@
       1,
       1
     ],
-    "throwable": true
+    "behaviours": [
+      {
+        "type": "throwable",
+        "params": {}
+      }
+    ]
   },
   {
     "id": "stumpA",
@@ -1818,10 +1823,6 @@
         },
         "frames": 6,
         "fps": 10
-      },
-      "wander": {
-        "radius": 48,
-        "speed": 14
       }
     },
     "shadowByDir": {
@@ -1948,7 +1949,18 @@
         ],
         "depth": 0.3333333333333333
       }
-    }
+    },
+    "behaviours": [
+      {
+        "type": "wander",
+        "params": {
+          "radius": 48,
+          "speed": 14,
+          "pauseMin": 1.5,
+          "pauseMax": 4.5
+        }
+      }
+    ]
   },
   {
     "id": "fireColumn",
@@ -2183,12 +2195,19 @@
         "frames": 2,
         "fps": 6
       },
-      "mirrorRight": true,
-      "wander": {
-        "radius": 40,
-        "speed": 12
+      "mirrorRight": true
+    },
+    "behaviours": [
+      {
+        "type": "wander",
+        "params": {
+          "radius": 40,
+          "speed": 12,
+          "pauseMin": 1.5,
+          "pauseMax": 4.5
+        }
       }
-    }
+    ]
   },
   {
     "id": "master",
@@ -2239,12 +2258,19 @@
         "frames": 4,
         "fps": 8
       },
-      "wander": {
-        "radius": 40,
-        "speed": 16
-      },
       "jumpRow": 5
-    }
+    },
+    "behaviours": [
+      {
+        "type": "wander",
+        "params": {
+          "radius": 40,
+          "speed": 16,
+          "pauseMin": 1.5,
+          "pauseMax": 4.5
+        }
+      }
+    ]
   },
   {
     "id": "oldMan3",
@@ -2295,15 +2321,31 @@
         "frames": 4,
         "fps": 8
       },
-      "wander": {
-        "radius": 40,
-        "speed": 16
-      },
       "jumpRow": 5
     },
-    "comeToPlayerWhen": {
-      "crushed": "boar",
-      "by": "boulder"
-    }
+    "behaviours": [
+      {
+        "type": "wander",
+        "params": {
+          "radius": 40,
+          "speed": 16,
+          "pauseMin": 1.5,
+          "pauseMax": 4.5
+        }
+      },
+      {
+        "type": "seekPlayer",
+        "params": {
+          "whenCrushed": "boar",
+          "crushedBy": "boulder",
+          "speed": 32,
+          "arriveDist": 18,
+          "giveUpTime": 12,
+          "hops": 4,
+          "hopTime": 0.3,
+          "hopHeight": 5
+        }
+      }
+    ]
   }
 ]

@@ -1,5 +1,6 @@
 // In-game Debug Suite (__DEBUG__ builds only — completely stripped from production builds).
 
+import { Wander } from './actor';
 import { collisionHudText } from './collisionDebug';
 import type { Camera2D } from './camera';
 import type { PlacedProp, VillageLevel } from './level';
@@ -71,15 +72,13 @@ function hexToRgb(hex: string): [number, number, number] {
 
 /** Hooks into the Scene editor session (src/sceneSession.ts). */
 export interface DebugPanelHooks {
-  /** Something saved in the scene file changed (lighting, entities, spawn). */
+  /** Something saved in the scene file changed (lighting, entities). */
   onSceneEdited: () => void;
   /** True while the scene is stopped (edit mode), false while playing or paused. */
   isEditing: () => boolean;
 }
 
 /** World-px pick box around the player sprite (16x16, bottom-center on the feet). */
-const PLAYER_PICK_HALF_W = 7;
-const PLAYER_PICK_H = 16;
 
 export class DebugPanel {
   orbitSun = false;
@@ -124,8 +123,8 @@ export class DebugPanel {
   private isMiddlePanning = false;
   private panLastX = 0;
   private panLastY = 0;
-  /** What the left mouse button is dragging in the viewport (a prop or the player spawn). */
-  private drag: { kind: 'prop'; prop: PlacedProp } | { kind: 'spawn' } | null = null;
+  /** What the left mouse button is dragging in the viewport (an entity instance). */
+  private drag: { kind: 'prop'; prop: PlacedProp } | null = null;
   private dragMoved = false;
   private dragOffsetX = 0;
   private dragOffsetY = 0;
@@ -790,7 +789,7 @@ export class DebugPanel {
     bindChk('#sh-raw', (v) => { lt.showRawMask = v; });
     bindChk('#lt-norm-vis', (v) => { lt.showNormals = v; });
 
-    // --- Viewport mouse: wheel zoom (toward the cursor), MMB pan, left-click select + drag (props and the player spawn) ---
+    // --- Viewport mouse: wheel zoom (toward the cursor), MMB pan, left-click select + drag of entity instances ---
     const gameCanvas = document.querySelector<HTMLCanvasElement>('#game')!;
     const sig = this.signal;
     window.addEventListener('wheel', (e) => {
@@ -815,11 +814,6 @@ export class DebugPanel {
       };
     };
 
-    /** While editing, the player sprite stands on the spawn point and can be picked to move it. */
-    const hitsSpawn = (w: { x: number; y: number }) => this.hooks.isEditing()
-      && Math.abs(w.x - this.level.spawn.x) <= PLAYER_PICK_HALF_W
-      && w.y <= this.level.spawn.y && w.y >= this.level.spawn.y - PLAYER_PICK_H;
-
     gameCanvas.addEventListener('mousedown', (e) => {
       if (e.button === 1 && this.isOpen) {
         e.preventDefault();
@@ -831,19 +825,13 @@ export class DebugPanel {
       }
       if (e.button !== 0) return;
       const w = clientToWorld(e.clientX, e.clientY);
-      const hit = hitsSpawn(w) ? null : this.level.pickPropAt(w.x, w.y);
+      const hit = this.level.pickPropAt(w.x, w.y);
       if (hit) {
         e.preventDefault();
         this.drag = { kind: 'prop', prop: hit };
         this.dragOffsetX = hit.x - w.x;
         this.dragOffsetY = hit.y - w.y;
         this.entities.select({ kind: 'prop', prop: hit });
-      } else if (hitsSpawn(w)) {
-        e.preventDefault();
-        this.drag = { kind: 'spawn' };
-        this.dragOffsetX = this.level.spawn.x - w.x;
-        this.dragOffsetY = this.level.spawn.y - w.y;
-        this.entities.select({ kind: 'player' });
       } else {
         this.entities.select(null);
         return;
@@ -887,16 +875,8 @@ export class DebugPanel {
           if (p.x === nx && p.y === ny) return;
           p.x = nx;
           p.y = ny;
-          if (p.roam) {
-            p.roam.homeX = nx;
-            p.roam.homeY = ny;
-          }
+          p.actor?.get(Wander)?.setHome(nx, ny);
           this.level.rebuildCollisionGrid();
-        } else {
-          if (this.level.spawn.x === nx && this.level.spawn.y === ny) return;
-          this.level.spawn.x = nx;
-          this.level.spawn.y = ny;
-          this.level.resetPlayer();
         }
         if (!this.dragMoved) {
           this.dragMoved = true;
@@ -925,7 +905,7 @@ export class DebugPanel {
 
       if (e.target === gameCanvas) {
         const w = clientToWorld(e.clientX, e.clientY);
-        gameCanvas.style.cursor = hitsSpawn(w) || this.level.pickPropAt(w.x, w.y) ? 'grab' : '';
+        gameCanvas.style.cursor = this.level.pickPropAt(w.x, w.y) ? 'grab' : '';
       }
     }, { signal: sig });
 

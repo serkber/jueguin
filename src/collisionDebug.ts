@@ -8,6 +8,7 @@
 //   missing    = a prop's current footprint covers it but the grid isn't solid there
 
 import type { SpriteBatcher } from './spriteBatcher';
+import { Wander } from './actor';
 import { COLLISION_BUILD, COLLISION_SOLID, COLLISION_WATER } from './collision';
 import { COLLISION_CELL, footOffsetOf, TILE, type PlacedProp, type VillageLevel } from './level';
 
@@ -67,9 +68,11 @@ export function buildCollisionReport(level: VillageLevel): CollisionDebugReport 
   }
   const pl = level.player;
   const C = COLLISION_CELL;
-  for (let r = Math.floor((pl.y - pl.halfH * 2) / C); r <= Math.floor((pl.y - 0.001) / C); r++) {
-    for (let c = Math.floor((pl.x - pl.halfW) / C); c <= Math.floor((pl.x + pl.halfW - 0.001) / C); c++) {
-      if (g.isBlocked(c, r)) report.playerInside = true;
+  if (pl) {
+    for (let r = Math.floor((pl.y - pl.halfH * 2) / C); r <= Math.floor((pl.y - 0.001) / C); r++) {
+      for (let c = Math.floor((pl.x - pl.halfW) / C); c <= Math.floor((pl.x + pl.halfW - 0.001) / C); c++) {
+        if (g.isBlocked(c, r)) report.playerInside = true;
+      }
     }
   }
   return report;
@@ -186,9 +189,10 @@ export function renderCollisionDebug(level: VillageLevel, b: SpriteBatcher): voi
     }
     rect(p.x - 1, p.y - 1, 2, 2, TINT.anchor);
     // Roamers: their current target, plus the single ground point they test when they have no footprint
-    if (p.roam) {
+    const wander = p.actor?.get(Wander);
+    if (wander) {
       if (level.getPropCells(p).length === 0) rect(p.x - 1.5, p.y - 2.5, 3, 3, TINT.probe);
-      if (p.roam.moving) outline(p.roam.targetX - 2, p.roam.targetY - 2, 4, 4, TINT.probe);
+      if (wander.walking) outline(wander.targetX - 2, wander.targetY - 2, 4, 4, TINT.probe);
     }
   }
 
@@ -200,6 +204,6 @@ export function renderCollisionDebug(level: VillageLevel, b: SpriteBatcher): voi
 
   // Player feet AABB (red when stuck inside a collider) and melee / lift hit box
   const pl = level.player;
-  rect(pl.x - pl.halfW, pl.y - pl.halfH * 2, pl.halfW * 2, pl.halfH * 2, report.playerInside ? TINT.playerStuck : TINT.player);
+  if (pl) rect(pl.x - pl.halfW, pl.y - pl.halfH * 2, pl.halfW * 2, pl.halfH * 2, report.playerInside ? TINT.playerStuck : TINT.player);
   if (attackBox) outline(attackBox.x0, attackBox.y0, attackBox.x1 - attackBox.x0, attackBox.y1 - attackBox.y0, TINT.attack);
 }

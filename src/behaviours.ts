@@ -7,7 +7,9 @@
 
 import type { EntityDef } from './entities';
 
-export interface BehaviourParamDef {
+/** Numeric parameter (slider + number field). */
+export interface NumberParamDef {
+  kind?: 'number';
   key: string;
   label: string;
   /** Shown after the value, e.g. 'px/s'. */
@@ -18,6 +20,21 @@ export interface BehaviourParamDef {
   max: number;
   step: number;
   default: number;
+}
+
+/** Reference to another entity by id ('' = none), picked from a list. */
+export interface EntityParamDef {
+  kind: 'entity';
+  key: string;
+  label: string;
+  hint?: string;
+  default: string;
+}
+
+export type BehaviourParamDef = NumberParamDef | EntityParamDef;
+
+export function isEntityParam(p: BehaviourParamDef): p is EntityParamDef {
+  return p.kind === 'entity';
 }
 
 export interface BehaviourTypeDef {
@@ -74,19 +91,52 @@ export const BEHAVIOUR_TYPES = {
       { key: 'jumpHeight', label: 'Jump height', unit: 'px', min: 0, max: 16, step: 1, default: 4 },
     ],
   },
+  wander: {
+    label: 'Wander',
+    description: 'Idles, then walks to a random spot around its home (where it was placed), and so on.',
+    params: [
+      { key: 'radius', label: 'Radius', unit: 'px', min: 0, max: 200, step: 1, default: 40, hint: 'How far from home it wanders' },
+      { key: 'speed', label: 'Speed', unit: 'px/s', min: 1, max: 120, step: 1, default: 14 },
+      { key: 'pauseMin', label: 'Pause min', unit: 's', min: 0, max: 10, step: 0.1, default: 1.5, hint: 'Shortest idle pause between walks' },
+      { key: 'pauseMax', label: 'Pause max', unit: 's', min: 0, max: 20, step: 0.1, default: 4.5, hint: 'Longest idle pause between walks' },
+    ],
+  },
+  seekPlayer: {
+    label: 'Seek Player',
+    description: 'Walks up to the player when a thrown entity crushes another one, hops in front of them, then wanders around that spot.',
+    params: [
+      { kind: 'entity', key: 'whenCrushed', label: 'When crushed', default: '', hint: 'Entity whose crushing triggers it' },
+      { kind: 'entity', key: 'crushedBy', label: 'Crushed by', default: '', hint: 'Thrown entity that has to do the crushing' },
+      { key: 'speed', label: 'Speed', unit: 'px/s', min: 1, max: 200, step: 1, default: 32 },
+      { key: 'arriveDist', label: 'Arrive dist', unit: 'px', min: 4, max: 64, step: 1, default: 18, hint: 'Stops once its feet are this close to the player' },
+      { key: 'giveUpTime', label: 'Give up after', unit: 's', min: 1, max: 60, step: 1, default: 12, hint: 'E.g. no way around an obstacle' },
+      { key: 'hops', label: 'Hops', unit: '', min: 0, max: 10, step: 1, default: 4, hint: 'Celebration hops on arrival' },
+      { key: 'hopTime', label: 'Hop time', unit: 's', min: 0.1, max: 1, step: 0.05, default: 0.3 },
+      { key: 'hopHeight', label: 'Hop height', unit: 'px', min: 0, max: 16, step: 1, default: 5 },
+    ],
+  },
+  throwable: {
+    label: 'Throwable',
+    description: 'Can be lifted (E) by an entity with Lift & Throw and thrown; it knocks out any creature it lands on.',
+    params: [],
+  },
 } as const satisfies Record<string, BehaviourTypeDef>;
 
 export type BehaviourType = keyof typeof BEHAVIOUR_TYPES;
 
-/** Parameter values of a behaviour type, keyed by its schema keys. */
+type ParamDefsOf<T extends BehaviourType> = (typeof BEHAVIOUR_TYPES)[T]['params'][number];
+
+/** Parameter values of a behaviour type, keyed by its schema keys (entity references are ids). */
 export type BehaviourParams<T extends BehaviourType> = {
-  [K in (typeof BEHAVIOUR_TYPES)[T]['params'][number]['key']]: number;
+  [P in ParamDefsOf<T> as P['key']]: P extends { kind: 'entity' } ? string : number;
 };
+
+export type BehaviourParamValue = number | string;
 
 /** One behaviour attached to an entity (as stored in entities.json / scene files). */
 export interface EntityBehaviour {
   type: BehaviourType;
-  params: Record<string, number>;
+  params: Record<string, BehaviourParamValue>;
 }
 
 export function isBehaviourType(t: unknown): t is BehaviourType {
@@ -99,7 +149,7 @@ export function behaviourSchema(type: BehaviourType): BehaviourTypeDef {
 
 /** A behaviour with every parameter at its default value. */
 export function makeDefaultBehaviour(type: BehaviourType): EntityBehaviour {
-  const params: Record<string, number> = {};
+  const params: Record<string, BehaviourParamValue> = {};
   for (const p of behaviourSchema(type).params) params[p.key] = p.default;
   return { type, params };
 }
@@ -113,8 +163,12 @@ export function normalizeBehaviours(raw: unknown): EntityBehaviour[] | undefined
     if (!item || typeof item !== 'object' || !isBehaviourType(item.type) || seen.has(item.type)) continue;
     seen.add(item.type);
     const src = (item.params && typeof item.params === 'object' ? item.params : {}) as Record<string, unknown>;
-    const params: Record<string, number> = {};
+    const params: Record<string, BehaviourParamValue> = {};
     for (const p of behaviourSchema(item.type).params) {
+      if (isEntityParam(p)) {
+        params[p.key] = typeof src[p.key] === 'string' ? (src[p.key] as string) : p.default;
+        continue;
+      }
       const n = Number(src[p.key]);
       params[p.key] = Number.isFinite(n) ? Math.max(p.min, Math.min(p.max, n)) : p.default;
     }
@@ -133,11 +187,24 @@ export function getBehaviourParams<T extends BehaviourType>(def: EntityDef, type
   return b ? (b.params as BehaviourParams<T>) : undefined;
 }
 
+/** Adds `type` with default parameters (no-op if the entity already has it). */
+export function addBehaviour(def: EntityDef, type: BehaviourType): void {
+  if (def.behaviours?.some((b) => b.type === type)) return;
+  (def.behaviours ??= []).push(makeDefaultBehaviour(type));
+}
+
+/** Removes `type` from the entity (drops the list when it ends up empty). */
+export function removeBehaviour(def: EntityDef, type: BehaviourType): void {
+  const list = (def.behaviours ?? []).filter((b) => b.type !== type);
+  if (list.length > 0) def.behaviours = list;
+  else delete def.behaviours;
+}
+
 export function hasBehaviour(def: EntityDef, type: BehaviourType): boolean {
   return def.behaviours?.some((b) => b.type === type) ?? false;
 }
 
-/** The player entity: anything driven by the keyboard. Not placeable from the Entity browser / build hotbar. */
+/** A player entity: anything driven by the keyboard. Left out of the build hotbar. */
 export function isPlayerEntity(def: EntityDef): boolean {
   return hasBehaviour(def, 'playerInput');
 }

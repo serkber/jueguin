@@ -3,7 +3,13 @@
 // Edits made in entities.html persist to localStorage and load automatically in the game.
 
 import type { VolumeShape } from './spriteBatcher';
-import { cloneBehaviours, makeDefaultBehaviour, normalizeBehaviours, type EntityBehaviour } from './behaviours';
+import {
+  cloneBehaviours,
+  makeDefaultBehaviour,
+  normalizeBehaviours,
+  type BehaviourType,
+  type EntityBehaviour,
+} from './behaviours';
 
 export const ENTITY_TILE = 16;
 export const ENTITY_SUBDIV = 2; // 2x2 sub-tiles (8x8px each) per 16x16px visual tile
@@ -45,8 +51,6 @@ export interface EntitySpriteAnim {
    * Row 5 in Ninja Adventure character sheets. Without it the idle frame is used for hops.
    */
   jumpRow?: number;
-  /** If set, placed instances roam around their spawn point (px radius, px/sec speed). */
-  wander?: { radius: number; speed: number };
 }
 
 export interface EntityDef {
@@ -68,21 +72,10 @@ export interface EntityDef {
   collisionCells: number[];
   sprite?: EntitySpriteAnim;
   /**
-   * Roaming entities only: walk up to the player whenever a thrown `by` entity (id) crushes a `crushed`
-   * entity (id), e.g. { crushed: 'boar', by: 'boulder' }. On arrival it stops facing the player and then
-   * resumes wandering around that spot.
-   */
-  comeToPlayerWhen?: { crushed: string; by: string };
-  /**
    * Per-facing shadow footprints for directional spritesheets (`sprite` set). `shadowCells` / `shadowDepth`
    * are the `down` footprint and the fallback for any direction missing here.
    */
   shadowByDir?: Partial<Record<FacingDir, DirShadow>>;
-  /**
-   * The player can lift it (E, facing it), carry it overhead and throw it (E / Space). It lands as a prop again
-   * and knocks out any creature (animal / walking character) it falls on, like a punch.
-   */
-  throwable?: boolean;
   /**
    * Draw the whole sprite unlit (albedo only: no ambient, lights, shadows or AO), e.g. fire. A per-pixel emissive
    * mask may replace this later.
@@ -576,8 +569,52 @@ function normalizeEntities(parsed: unknown): EntityDef[] {
       lights: normalizeLights(item.lights),
       behaviours: item.behaviours !== undefined ? normalizeBehaviours(item.behaviours) : base.behaviours,
     });
+    upgradeEntityDef(byId.get(item.id)!);
   }
   return [...byId.values()];
+}
+
+/**
+ * Brings a definition loaded from JSON (entities.json or an instance copy in a scene file) up to date: validates its
+ * behaviours and turns the old fields into behaviours (`sprite.wander` -> Wander, `comeToPlayerWhen` -> Seek Player,
+ * `throwable` -> Throwable). Mutates and returns `def`.
+ */
+export function upgradeEntityDef(def: EntityDef): EntityDef {
+  const legacy = def as EntityDef & {
+    throwable?: boolean;
+    comeToPlayerWhen?: { crushed?: string; by?: string };
+    sprite?: EntitySpriteAnim & { wander?: { radius?: number; speed?: number } };
+  };
+  const list = normalizeBehaviours(def.behaviours) ?? [];
+  const add = (type: BehaviourType, params: Record<string, number | string> = {}) => {
+    if (list.some((b) => b.type === type)) return;
+    const b = makeDefaultBehaviour(type);
+    Object.assign(b.params, params);
+    list.push(b);
+  };
+  const wander = legacy.sprite?.wander;
+  if (wander) {
+    add('wander', { radius: Number(wander.radius) || 40, speed: Number(wander.speed) || 14 });
+    if (legacy.sprite) {
+      legacy.sprite = { ...legacy.sprite };
+      delete legacy.sprite.wander;
+    }
+  }
+  if (legacy.comeToPlayerWhen) {
+    // Used to walk at twice its wander speed
+    add('seekPlayer', {
+      whenCrushed: String(legacy.comeToPlayerWhen.crushed ?? ''),
+      crushedBy: String(legacy.comeToPlayerWhen.by ?? ''),
+      speed: (Number(wander?.speed) || 16) * 2,
+    });
+    delete legacy.comeToPlayerWhen;
+  }
+  if (legacy.throwable) add('throwable');
+  delete legacy.throwable;
+  const normalized = normalizeBehaviours(list);
+  if (normalized) def.behaviours = normalized;
+  else delete def.behaviours;
+  return def;
 }
 
 /** Keeps only well-formed per-direction shadow overrides (mask length must match the entity's grid). */

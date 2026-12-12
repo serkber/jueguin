@@ -94,7 +94,7 @@ async function main() {
   let session: SceneSession | null = null;
   let debugPanel: DebugPanel | null = null;
   // Build mode needs a playing scene and a player entity with the Builder behaviour
-  const build = new BuildController(level, abortController.signal, () => (!session || session.simulating) && !!level.player.get(Builder));
+  const build = new BuildController(level, abortController.signal, () => (!session || session.simulating) && !!level.player?.get(Builder));
 
   if (__DEBUG__) {
     const topbar = mountTopbar('scene');
@@ -119,7 +119,8 @@ async function main() {
     const scene = await loadSceneData(startSceneId);
     level.loadScene(scene);
     Object.assign(batcher.lighting, normalizeLightingSettings(scene.lighting?.settings));
-    camera.snapImmediate(level.player.x, level.player.y - 6);
+    const pl = level.player;
+    camera.snapImmediate(pl ? pl.x : level.worldWidth * 0.5, pl ? pl.y - 6 : level.worldHeight * 0.5);
     focusGame();
     showLocationTitle();
   }
@@ -153,7 +154,8 @@ async function main() {
       elapsed += dt;
       level.update(dt);
     }
-    camera.update(level.player.x, level.player.y - 6, dt);
+    const player = level.player;
+    if (player) camera.update(player.x, player.y - 6, dt);
 
     resizeCanvasToDisplay(canvas);
     const dpr = window.devicePixelRatio || 1;

@@ -2,6 +2,7 @@
 // Shares the exact same SpriteBatcher, Lighting Presets, and EntityDef registry as the main game.
 
 import { behavioursHtml, wireBehaviours } from './behaviourInspector';
+import { addBehaviour, removeBehaviour } from './behaviours';
 import { mountTopbar } from './topbar';
 import { initGpu, loadTextureInfo, resizeCanvasToDisplay, type TextureInfo } from './gpu';
 import { SpriteBatcher, type VolumeShape } from './spriteBatcher';
@@ -405,9 +406,6 @@ async function main() {
             <option value="decal"${ent.category === 'decal' ? ' selected' : ''}>Ground Decal</option>
           </select>
         </div>
-        <label class="chk-row" title="In game: E lifts it when facing it, E / Space throws it (it lands as a prop and knocks out creatures it falls on)">
-          <input id="f-throwable" type="checkbox" ${ent.throwable ? 'checked' : ''} /><span>Throwable</span>
-        </label>
         <label class="chk-row" title="Draw the whole sprite with its own colors, ignoring ambient, lights, shadows and AO (fire, glowing FX)">
           <input id="f-unlit" type="checkbox" ${ent.unlit ? 'checked' : ''} /><span>Unlit</span>
         </label>
@@ -487,14 +485,13 @@ async function main() {
           <button id="btn-light-add" class="btn mini">+ Add light</button>
         </div>
       </div>
-      ${ent.behaviours?.length ? `
       <div class="sec" id="sec-behaviours">
         <div class="sec-title">
           <span>Behaviours</span>
-          <span class="mono">${ent.behaviours.length}</span>
+          <span class="mono">${ent.behaviours?.length ?? 0}</span>
         </div>
-        ${behavioursHtml(ent)}
-      </div>` : ''}
+        ${behavioursHtml(ent, entities.map((e) => ({ id: e.id, name: e.name })))}
+      </div>
     `;
 
     drawSheetMiniPreview();
@@ -502,15 +499,24 @@ async function main() {
     // Wire inspector fields
     const byId = <T extends HTMLElement>(id: string) => elInspector.querySelector<T>(`#${id}`)!;
 
-    const secBehaviours = elInspector.querySelector<HTMLElement>('#sec-behaviours');
-    if (secBehaviours) {
-      wireBehaviours(secBehaviours, (type, key, value) => {
+    wireBehaviours(byId('sec-behaviours'), {
+      onChange: (type, key, value) => {
         const b = ent.behaviours?.find((x) => x.type === type);
         if (!b) return;
         b.params[key] = value;
         persist();
-      });
-    }
+      },
+      onAdd: (type) => {
+        addBehaviour(ent, type);
+        persist();
+        renderInspector();
+      },
+      onRemove: (type) => {
+        removeBehaviour(ent, type);
+        persist();
+        renderInspector();
+      },
+    });
 
     byId<HTMLInputElement>('f-name').addEventListener('input', (ev) => {
       ent.name = (ev.target as HTMLInputElement).value;
@@ -520,12 +526,6 @@ async function main() {
     byId<HTMLSelectElement>('f-cat').addEventListener('change', (ev) => {
       ent.category = (ev.target as HTMLSelectElement).value as EntityCategory;
       renderList();
-      persist();
-    });
-    byId<HTMLInputElement>('f-throwable').addEventListener('change', (ev) => {
-      // Only store the flag when set, so other entities stay unchanged in entities.json
-      if ((ev.target as HTMLInputElement).checked) ent.throwable = true;
-      else delete ent.throwable;
       persist();
     });
     byId<HTMLInputElement>('f-unlit').addEventListener('change', (ev) => {
