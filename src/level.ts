@@ -75,6 +75,8 @@ interface RoamState {
 const SEEK_SPEED_SCALE = 2;
 /** ...and stop once their feet are this close to the player's feet (world px). */
 const SEEK_ARRIVE_DIST = 18;
+/** Within this distance (world px), being unable to step closer (the player is in the way) also counts as arrived. */
+const SEEK_NEAR_DIST = 32;
 /** Give up walking to the player after this many seconds (e.g. no way around an obstacle). */
 const SEEK_GIVE_UP_TIME = 12;
 /** On arrival in front of the player a seeking roamer hops HOP_COUNT times, HOP_TIME s each, HOP_HEIGHT px high. */
@@ -1192,7 +1194,19 @@ export class VillageLevel {
     const dist = Math.hypot(dx, dy);
     const facePlayer = () => this.faceToward(r, dx, dy);
 
-    const arrived = dist <= SEEK_ARRIVE_DIST;
+    // Not there yet: step toward the player (sliding along one axis when the direct step is blocked)
+    let moved = false;
+    if (dist > SEEK_ARRIVE_DIST) {
+      const ux = dx / dist;
+      const uy = dy / dist;
+      moved = this.tryMoveRoamer(p, p.x + ux * step, p.y + uy * step)
+        || (Math.abs(ux) > 0.01 && this.tryMoveRoamer(p, p.x + Math.sign(ux) * step, p.y))
+        || (Math.abs(uy) > 0.01 && this.tryMoveRoamer(p, p.x, p.y + Math.sign(uy) * step));
+    }
+
+    // Arrived when close enough, or when already near and blocked: footprints snap to 8px cells and may not
+    // enter the player's feet cells, so it can get stuck ~20px away without ever reaching SEEK_ARRIVE_DIST.
+    const arrived = dist <= SEEK_ARRIVE_DIST || (!moved && dist <= SEEK_NEAR_DIST);
     if (arrived || r.timer <= 0) {
       facePlayer();
       if (arrived) {
@@ -1207,11 +1221,6 @@ export class VillageLevel {
       return;
     }
 
-    const ux = dx / dist;
-    const uy = dy / dist;
-    const moved = this.tryMoveRoamer(p, p.x + ux * step, p.y + uy * step)
-      || (Math.abs(ux) > 0.01 && this.tryMoveRoamer(p, p.x + Math.sign(ux) * step, p.y))
-      || (Math.abs(uy) > 0.01 && this.tryMoveRoamer(p, p.x, p.y + Math.sign(uy) * step));
     r.moving = moved;
     if (moved) facePlayer();
   }
