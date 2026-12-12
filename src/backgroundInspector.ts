@@ -112,6 +112,8 @@ export class BackgroundInspector {
   private filled = true;
   private erase = false;
   private terrainId = '';
+  /** Draw the scene's entities while this tab is open (off: only the ground, to paint under them). */
+  private showEntities = true;
 
   private set: TerrainSet | null = null;
   private setUrl = '';
@@ -154,7 +156,7 @@ export class BackgroundInspector {
     style.textContent = CSS;
     try {
       const saved = JSON.parse(localStorage.getItem(TOOL_KEY) ?? '{}') as {
-        layer?: string; tool?: string; size?: number; filled?: boolean; terrain?: string;
+        layer?: string; tool?: string; size?: number; filled?: boolean; terrain?: string; showEntities?: boolean;
       };
       // Older prefs kept the layer in `tool`
       if (saved.layer === 'collision' || saved.tool === 'collision') this.layer = 'collision';
@@ -162,9 +164,11 @@ export class BackgroundInspector {
       if (typeof saved.size === 'number') this.size = Math.max(1, Math.min(MAX_SIZE, Math.round(saved.size)));
       if (typeof saved.filled === 'boolean') this.filled = saved.filled;
       if (typeof saved.terrain === 'string') this.terrainId = saved.terrain;
+      if (typeof saved.showEntities === 'boolean') this.showEntities = saved.showEntities;
     } catch {
       // Defaults
     }
+    this.applyEntityVisibility();
     this.render();
     void this.loadAssets();
   }
@@ -177,6 +181,7 @@ export class BackgroundInspector {
   set active(on: boolean) {
     if (on === this.isActive) return;
     this.isActive = on;
+    this.applyEntityVisibility();
     if (!on) {
       this.stroke = null;
       this.closeMenu(false);
@@ -191,6 +196,11 @@ export class BackgroundInspector {
     this.preview = null; // the level dropped its preview with the old ground
     this.closeMenu(false);
     void this.loadAssets();
+  }
+
+  /** Entities are hidden only in edit mode while this tab is open with `Show entities` off. */
+  private applyEntityVisibility(): void {
+    this.level.hideEntities = () => this.isActive && !this.showEntities && this.hooks.isEditing();
   }
 
   get stroking(): boolean {
@@ -613,6 +623,7 @@ export class BackgroundInspector {
   private savePrefs(): void {
     localStorage.setItem(TOOL_KEY, JSON.stringify({
       layer: this.layer, tool: this.tool, size: this.size, filled: this.filled, terrain: this.terrainId,
+      showEntities: this.showEntities,
     }));
   }
 
@@ -630,9 +641,14 @@ export class BackgroundInspector {
       <div class="dbg-sec">
         <div class="sec-title"><span>Background</span></div>
         <div class="bg-tools">
-          ${btn('data-layer', 'paint', this.layer === 'paint', 'Paint', 'Paint terrains (right button: terrain menu)')}
+          ${btn('data-layer', 'paint', this.layer === 'paint', 'Paint', 'Paint terrains (right-click in the viewport: terrain palette)')}
           ${btn('data-layer', 'collision', this.layer === 'collision', 'Collision', "Background collision (8px cells), apart from the entities' own")}
         </div>
+        <label class="chk-row" title="Draw the scene's entities while this tab is open (off: only the ground, to paint under them)">
+          <input id="bg-show-entities" type="checkbox" ${this.showEntities ? 'checked' : ''} />
+          <span>Show entities</span>
+        </label>
+        ${this.layer === 'paint' ? '<div class="bg-note"><b>Right-click</b> in the viewport shows the terrain palette.</div>' : ''}
         ${missingSet}
       </div>
       <div class="dbg-sec">
@@ -684,6 +700,11 @@ export class BackgroundInspector {
       this.root.querySelector('#bg-size-val')!.textContent = String(this.size);
       this.savePrefs();
       this.updateGhost(true);
+    });
+    this.root.querySelector<HTMLInputElement>('#bg-show-entities')!.addEventListener('change', (e) => {
+      this.showEntities = (e.target as HTMLInputElement).checked;
+      this.applyEntityVisibility();
+      this.savePrefs();
     });
     this.root.querySelector<HTMLInputElement>('#bg-filled')?.addEventListener('change', (e) => {
       this.filled = (e.target as HTMLInputElement).checked;

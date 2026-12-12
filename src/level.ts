@@ -171,6 +171,11 @@ export class VillageLevel implements ActorWorld {
   private groundTerrain: { ids: string[]; corners: string[] } | null = null;
   /** Floating ground preview (Background tab, Auto mode): cell index -> tile drawn instead; never saved. */
   private groundPreview = new Map<number, number>();
+  /**
+   * Editor only (Background tab, `Entities` toggle off): skip every entity sprite, its shadow and its lights so the
+   * ground can be painted under them. Asked every frame (edit mode can change). Never saved.
+   */
+  hideEntities: (() => boolean) | null = null;
 
   /** The player: the first instance driven by PlayerInput, or null when the scene has none. */
   get player(): Actor | null {
@@ -1302,7 +1307,7 @@ export class VillageLevel implements ActorWorld {
 
     // --- Layer 2: Fallback Blob Shadow (only used when master Lighting is turned OFF) ---
     const blobPl = this.player;
-    if (!batcher.lighting.enabled && blobPl) {
+    if (!batcher.lighting.enabled && blobPl && !(__DEBUG__ && this.hideEntities?.())) {
       batcher.submit({
         texture: this.texShadow,
         layer: 2,
@@ -1321,8 +1326,9 @@ export class VillageLevel implements ActorWorld {
     // --- Layer 3: Y-Sorted World (Village buildings/trees/statues + Player + Stress clones) ---
     // Every upright sprite in Layer 3 sets `castShadow: true` so Pass 1 projects its animated silhouette!
     const useYSort = this.enableYSort;
+    const hideEntities = __DEBUG__ && !!this.hideEntities?.();
 
-    for (const p of this.props) {
+    for (const p of hideEntities ? [] : this.props) {
       if (p.actor?.get(Firefly)) continue; // drawn by the firefly system (Layer 4)
       if (p.actor?.get(Locomotion)) {
         this.submitCharacter(batcher, p.actor, useYSort);
@@ -1358,7 +1364,7 @@ export class VillageLevel implements ActorWorld {
     }
 
     // Stress-test walkers (cast shadows, but do NOT receive vertical Sprite AO)
-    for (let i = 0; i < this.stressWalkers.length; i++) {
+    for (let i = 0; i < (hideEntities ? 0 : this.stressWalkers.length); i++) {
       const w = this.stressWalkers[i];
       const dirCol = Math.abs(w.vx) > Math.abs(w.vy) ? (w.vx < 0 ? 2 : 3) : (w.vy < 0 ? 1 : 0);
       const frameRow = Math.floor((time + w.phase) * 8) % 4;
@@ -1384,7 +1390,7 @@ export class VillageLevel implements ActorWorld {
     }
 
     // Thrown objects: soft blob shadow on the ground (shrinks with height) + the object raised by z
-    for (const t of this.thrown) {
+    for (const t of hideEntities ? [] : this.thrown) {
       const spr = this.getEntityStaticSprite(t.stamp);
       const k = Math.max(0.4, 1 - t.z / 60);
       batcher.submit({
@@ -1438,13 +1444,13 @@ export class VillageLevel implements ActorWorld {
       });
     }
     // --- Layer 4: Entity lights (torches, lamps...) + their additive glow orbs ---
-    if (batcher.lighting.enabled) {
+    if (batcher.lighting.enabled && !hideEntities) {
       for (const p of this.props) {
         if (p.stamp.lights && !p.actor?.get(Firefly)) this.submitEntityLights(batcher, p, time);
       }
     }
     // --- Layer 4: Fireflies (additive sparkles + their lights, in each firefly's color) ---
-    if (this.fireflySystem) {
+    if (this.fireflySystem && !hideEntities) {
       // Pruned here too: the simulation doesn't run while the editor is stopped, rendering does
       this.pruneFireflies(this.fireflySystem);
       this.fireflySystem.render(batcher, (def) => this.getEntityStaticSprite(def), this.texShadow, batcher.lighting.enabled);
