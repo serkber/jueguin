@@ -36,6 +36,10 @@ interface CatalogData {
   items: AssetItem[];
 }
 
+interface CatalogOverrides {
+  gridHints: Record<string, GridHint>;
+}
+
 interface Assignment {
   role: string;
   note: string;
@@ -71,6 +75,21 @@ async function main() {
   const resp = await fetch('/library/catalog.json');
   if (!resp.ok) throw new Error(`Failed to load /library/catalog.json (HTTP ${resp.status}). Run: npm.cmd run assets:fetch`);
   const catalog: CatalogData = await resp.json();
+
+  // Per-asset frame/grid overrides saved from this tool (public/data/catalog-overrides.json, served by the dev API)
+  // win over auto-detected hints
+  let overrides: CatalogOverrides = { gridHints: {} };
+  try {
+    const r = await fetch('/__api/catalog-overrides', { cache: 'no-store' });
+    if (r.ok) overrides = await r.json();
+    overrides.gridHints ??= {};
+  } catch {
+    overrides = { gridHints: {} };
+  }
+  for (const item of catalog.items) {
+    const o = overrides.gridHints[item.id];
+    if (o) item.gridHint = o;
+  }
 
   // Absolute project folder from the dev server (so "copy path" gives E:\...\public\library\... on Windows)
   let projectRoot: { root: string; sep: string } | null = null;
@@ -171,6 +190,10 @@ async function main() {
   const animFramesEl = document.querySelector<HTMLInputElement>('#anim-frames')!;
   const animFpsEl = document.querySelector<HTMLInputElement>('#anim-fps')!;
   const btnAnimToggle = document.querySelector<HTMLButtonElement>('#btn-anim-toggle')!;
+  const framesStatusEl = document.querySelector<HTMLSpanElement>('#frames-status')!;
+  const btnFramesSave = document.querySelector<HTMLButtonElement>('#btn-frames-save')!;
+  const btnFramesDiscard = document.querySelector<HTMLButtonElement>('#btn-frames-discard')!;
+  let framesDirty = false;
 
   function stopAudio(): void {
     inspAudio.pause();
@@ -500,7 +523,69 @@ async function main() {
     coordReadout.textContent = 'Click any region on the sheet to zoom into it (right-click to Fit)';
   }
 
+  /** Fills W/H/axis/frames from the item's saved (or auto-detected) hint and clears the dirty flag. */
+  function loadFrameInputs(item: AssetItem): void {
+    const hint = item.gridHint;
+    const defaultFw = hint?.frameW ?? (item.width % 16 === 0 && item.height % 16 === 0 ? 16 : item.width);
+    const defaultFh = hint?.frameH ?? (item.width % 16 === 0 && item.height % 16 === 0 ? 16 : item.height);
+    gridWEl.value = String(defaultFw);
+    gridHEl.value = String(defaultFh);
+    animAxisEl.value = hint?.axis === 'col' ? 'col' : 'row';
+    animFramesEl.value = String(hint?.frameCount ?? Math.max(1, animAxisEl.value === 'col'
+      ? Math.floor(item.height / defaultFh)
+      : Math.floor(item.width / defaultFw)));
+    setFramesDirty(false);
+  }
+
+  function setFramesDirty(dirty: boolean): void {
+    framesDirty = dirty;
+    framesStatusEl.textContent = dirty ? '● Unsaved' : 'Saved';
+    framesStatusEl.classList.toggle('dirty', dirty);
+    btnFramesSave.disabled = !dirty;
+    btnFramesDiscard.disabled = !dirty;
+  }
+
+  async function saveFrames(): Promise<void> {
+    const item = selectedItem;
+    if (!item || item.type !== 'image' || !framesDirty) return;
+    const frameW = Math.max(1, Math.round(Number(gridWEl.value) || 1));
+    const frameH = Math.max(1, Math.round(Number(gridHEl.value) || 1));
+    const axis: GridHint['axis'] = animAxisEl.value === 'col' ? 'col' : 'row';
+    const frameCount = Math.max(1, Math.round(Number(animFramesEl.value) || 1));
+    const cols = axis === 'row' ? frameCount : Math.max(1, Math.floor(item.width / frameW));
+    const rows = axis === 'col' ? frameCount : Math.max(1, Math.floor(item.height / frameH));
+    const hint: GridHint = { cols, rows, frameW, frameH, axis, frameCount, layout: `${cols}x${rows} (${frameW}x${frameH})` };
+
+    const next: CatalogOverrides = { gridHints: { ...overrides.gridHints, [item.id]: hint } };
+    try {
+      const r = await fetch('/__api/catalog-overrides', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(next),
+      });
+      const json = await r.json().catch(() => ({}));
+      if (!r.ok || !json.ok) throw new Error(json.error ?? `HTTP ${r.status}`);
+    } catch (err) {
+      showToast(`Save failed: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    overrides = next;
+    item.gridHint = hint;
+    setFramesDirty(false);
+    renderGrid();
+    showToast(`Saved frames for ${item.name}: ${hint.layout}`);
+  }
+
+  function discardFrames(): void {
+    if (!selectedItem || selectedItem.type !== 'image') return;
+    loadFrameInputs(selectedItem);
+    drawSheetCanvas();
+  }
+
   function openInspector(item: AssetItem, autoPlayAudio = false): void {
+    if (framesDirty && selectedItem && selectedItem.id !== item.id
+      && !window.confirm(`Discard unsaved frame settings for "${selectedItem.name}"?`)) return;
+    if (!selectedItem || selectedItem.id !== item.id) setFramesDirty(false);
     selectedItem = item;
     pinnedCell = null;
     workspace.classList.remove('no-inspector');
@@ -529,16 +614,8 @@ async function main() {
       imgToolsEl.style.display = 'flex';
       audioToolsEl.style.display = 'none';
 
-      const hint = item.gridHint;
-      const defaultFw = hint?.frameW ?? (item.width % 16 === 0 && item.height % 16 === 0 ? 16 : item.width);
-      const defaultFh = hint?.frameH ?? (item.width % 16 === 0 && item.height % 16 === 0 ? 16 : item.height);
-      gridWEl.value = String(defaultFw);
-      gridHEl.value = String(defaultFh);
-      animAxisEl.value = hint?.axis === 'col' ? 'col' : 'row';
       animTrackEl.value = '0';
-      animFramesEl.value = String(hint?.frameCount ?? Math.max(1, animAxisEl.value === 'col'
-        ? Math.floor(item.height / defaultFh)
-        : Math.floor(item.width / defaultFw)));
+      loadFrameInputs(item);
 
       // Always adapt to frame by default so large spritesheets are 100% visible immediately
       sheetZoomEl.value = 'fit';
@@ -786,6 +863,20 @@ async function main() {
 
   [sheetZoomEl, gridEnabledEl, gridWEl, gridHEl].forEach((el) => {
     el.addEventListener('input', () => drawSheetCanvas());
+  });
+  [gridWEl, gridHEl, animAxisEl, animFramesEl].forEach((el) => {
+    el.addEventListener('input', () => setFramesDirty(true));
+  });
+  btnFramesSave.addEventListener('click', () => { void saveFrames(); });
+  btnFramesDiscard.addEventListener('click', discardFrames);
+  window.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+      e.preventDefault();
+      void saveFrames();
+    }
+  });
+  window.addEventListener('beforeunload', (e) => {
+    if (framesDirty) e.preventDefault();
   });
 
   btnAnimToggle.addEventListener('click', () => {

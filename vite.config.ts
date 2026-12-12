@@ -43,6 +43,48 @@ function entitiesSavePlugin(): Plugin {
 }
 
 /**
+ * Dev-only middleware letting the Asset Catalog explicitly save per-asset frame/grid overrides
+ * to public/data/catalog-overrides.json (kept outside public/library so re-fetching assets never wipes them).
+ */
+function catalogOverridesSavePlugin(): Plugin {
+  return {
+    name: 'jueguin-catalog-overrides-save',
+    configureServer(server) {
+      server.middlewares.use('/__api/catalog-overrides', (req, res, next) => {
+        const outPath = path.resolve(process.cwd(), 'public/data/catalog-overrides.json');
+        if (req.method === 'GET') {
+          // Read straight from disk: Vite's public-file cache may not know about a file created after startup
+          res.setHeader('Content-Type', 'application/json');
+          res.end(fs.existsSync(outPath) ? fs.readFileSync(outPath, 'utf-8') : '{"gridHints":{}}');
+          return;
+        }
+        if (req.method !== 'POST') return next();
+        let body = '';
+        req.on('data', (chunk) => { body += String(chunk); });
+        req.on('end', () => {
+          res.setHeader('Content-Type', 'application/json');
+          try {
+            const parsed = JSON.parse(body);
+            if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed) || typeof parsed.gridHints !== 'object') {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ ok: false, error: 'Expected { gridHints: { [assetId]: GridHint } }.' }));
+              return;
+            }
+            fs.mkdirSync(path.dirname(outPath), { recursive: true });
+            fs.writeFileSync(outPath, `${JSON.stringify(parsed, null, 2)}\n`, 'utf-8');
+            res.statusCode = 200;
+            res.end(JSON.stringify({ ok: true, count: Object.keys(parsed.gridHints).length }));
+          } catch (err) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+          }
+        });
+      });
+    },
+  };
+}
+
+/**
  * Dev-only helpers for the Asset Catalog:
  *   GET /__api/root                                   -> { root } absolute project folder (for "copy full path")
  *   GET /__api/open-asset?path=public/library/...&mode=app|folder
@@ -99,7 +141,7 @@ export default defineConfig(({ mode }) => {
   const isDebug = mode !== 'production';
 
   return {
-    plugins: [entitiesSavePlugin(), assetOpenPlugin()],
+    plugins: [entitiesSavePlugin(), catalogOverridesSavePlugin(), assetOpenPlugin()],
     define: {
       __DEBUG__: JSON.stringify(isDebug),
     },

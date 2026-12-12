@@ -1,0 +1,22 @@
+{
+  "gridHints": {
+    "rpg-battle/fx/11 - Copie.png": {
+      "cols": 3,
+      "rows": 1,
+      "frameW": 79,
+      "frameH": 99,
+      "axis": "row",
+      "frameCount": 3,
+      "layout": "3x1 (79x99)"
+    },
+    "rpg-battle/fx/9.png": {
+      "cols": 1,
+      "rows": 3,
+      "frameW": 45,
+      "frameH": 79,
+      "axis": "col",
+      "frameCount": 3,
+      "layout": "1x3 (45x79)"
+    }
+  }
+}

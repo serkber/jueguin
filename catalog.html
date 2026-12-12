@@ -144,6 +144,9 @@
       .card-sub { display: flex; justify-content: space-between; align-items: center; color: var(--muted); font-size: 11px; gap: 6px; }
       .card-sub span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .mini-btn { padding: 2px 6px; font-size: 10.5px; border-radius: 4px; flex-shrink: 0; }
+      button:disabled { opacity: 0.4; cursor: default; filter: none; }
+      .frames-status { color: var(--muted); font-family: ui-monospace, monospace; font-size: 11px; min-width: 64px; }
+      .frames-status.dirty { color: #fbbf24; }
 
       /* Inspector drawer */
       aside.inspector {
@@ -337,6 +340,11 @@
             <label>Frames <input id="anim-frames" type="number" min="1" max="64" value="4" /></label>
             <label>FPS <input id="anim-fps" type="number" min="1" max="30" value="8" /></label>
             <button id="btn-anim-toggle" class="mini-btn active">Pause</button>
+          </div>
+          <div class="field-row" style="font-size: 12px;">
+            <span id="frames-status" class="frames-status">Saved</span>
+            <button id="btn-frames-save" class="primary" style="flex:1;" title="Save W/H, axis and frame count for this asset (Ctrl+S)" disabled>Save Frames (Ctrl+S)</button>
+            <button id="btn-frames-discard" class="danger" title="Revert to the last saved frame settings" disabled>Discard</button>
           </div>
           <div id="anim-stage" class="anim-stage bg-checker">
             <canvas id="anim-canvas"></canvas>
