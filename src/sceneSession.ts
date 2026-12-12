@@ -24,7 +24,7 @@ import { normalizeLightingSettings, storableLightingSettings } from './lightingP
 import { cloneSceneData, loadSceneData, saveSceneData, type SceneData, type SceneIndexEntry } from './scene';
 import type { SpriteBatcher } from './spriteBatcher';
 import type { TopbarSlots } from './topbar';
-import { UndoHistory } from './undoHistory';
+import { UndoHistory, isTextEditing } from './undoHistory';
 
 export type SceneMode = 'edit' | 'play' | 'pause';
 
@@ -44,15 +44,6 @@ function sameState(a: HistoryEntry, b: HistoryEntry): boolean {
 /** Quiet time after the last edit before it becomes an undo step (when no mouse button is held). */
 const COMMIT_DELAY_MS = 400;
 
-const NON_TEXT_INPUTS = new Set(['range', 'checkbox', 'radio', 'color', 'button', 'submit', 'reset', 'file']);
-
-/** Focus is in something with its own text undo (text / number input, textarea, contenteditable). */
-function isTextEditing(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable || target.tagName === 'TEXTAREA') return true;
-  return target instanceof HTMLInputElement && !NON_TEXT_INPUTS.has(target.type);
-}
-
 const TOOLBAR_CSS = `
 #app-topbar .play-group { display: flex; align-items: center; gap: 2px; padding: 2px; border: 1px solid rgba(255,255,255,0.08); border-radius: 4px; background: #141417; }
 #app-topbar .play-btn {
@@ -65,14 +56,6 @@ const TOOLBAR_CSS = `
 #app-topbar .play-btn.on { color: #fff; background: #2f4a6b; border-color: rgba(120, 170, 255, 0.55); }
 #app-topbar .play-btn.on.pause { background: #5a4a22; border-color: rgba(255, 200, 90, 0.55); }
 #app-topbar .mode-label { font: 10.5px/1 ui-monospace, Consolas, monospace; color: #82828b; min-width: 120px; margin-left: 8px; }
-#app-topbar .tb-btn, #app-topbar select {
-  font: inherit; font-size: 11px; color: #e4e4e7; background: #1f1f23;
-  border: 1px solid rgba(255,255,255,0.10); border-radius: 3px; padding: 3px 8px; cursor: pointer;
-}
-#app-topbar .tb-btn:hover:not(:disabled), #app-topbar select:hover { background: #28282d; border-color: rgba(255,255,255,0.18); }
-#app-topbar .tb-btn:disabled { opacity: 0.4; cursor: default; }
-#app-topbar .tb-btn.dirty { background: rgba(74, 185, 118, 0.24); border-color: rgba(96, 214, 142, 0.65); color: #d7ffe7; }
-#app-topbar .save-pill { font: 11px ui-monospace, Consolas, monospace; color: #82828b; margin-right: 4px; white-space: nowrap; }
 body[data-scene-mode="play"] #app-topbar { box-shadow: inset 0 -2px 0 rgba(90, 150, 255, 0.75); }
 body[data-scene-mode="pause"] #app-topbar { box-shadow: inset 0 -2px 0 rgba(255, 190, 80, 0.75); }
 `;

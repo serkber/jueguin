@@ -1,6 +1,18 @@
 // Generic snapshot-based undo / redo history: keeps whole states (not commands), so editors don't need an inverse
 // for every kind of edit. The caller decides when an edit is finished and push()es the new state; undo() / redo()
-// return the state to apply. Used by the Scene editor (src/sceneSession.ts) with SceneData snapshots.
+// return the state to apply. Used by the Scene editor (src/sceneSession.ts) and the Text editor (src/textEditor.ts).
+
+const NON_TEXT_INPUTS = new Set(['range', 'checkbox', 'radio', 'color', 'button', 'submit', 'reset', 'file']);
+
+/**
+ * Focus is in something with its own text undo (text / number input, textarea, contenteditable): editors leave
+ * Ctrl+Z / Ctrl+Y to the browser there.
+ */
+export function isTextEditing(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable || target.tagName === 'TEXTAREA') return true;
+  return target instanceof HTMLInputElement && !NON_TEXT_INPUTS.has(target.type);
+}
 
 export class UndoHistory<T> {
   private readonly past: T[] = [];

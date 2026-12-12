@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Jueguin — Text</title>
+    <style>
+      :root {
+        --bg-app: #141417;
+        --bg-panel: #18181c;
+        --bg-input: #222227;
+        --bg-hover: #2a2a30;
+        --line: rgba(255, 255, 255, 0.08);
+        --line-input: rgba(255, 255, 255, 0.12);
+        --text: #e4e4e7;
+        --muted: #9898a2;
+        --warn: #e0a458;
+        --error: #ef6b6b;
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0; width: 100%; height: 100%; overflow: hidden;
+        background: var(--bg-app); color: var(--text);
+        font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+        display: flex; flex-direction: column;
+        font-variant-numeric: tabular-nums;
+      }
+      .workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: 220px 1fr 320px; }
+
+      /* Style list (left) */
+      .list-panel { background: var(--bg-panel); border-right: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
+      .list-head { display: flex; align-items: center; gap: 4px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+      .list-head .title { flex: 1; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+      .list { flex: 1; overflow-y: auto; }
+      .item { padding: 6px 10px; border-bottom: 1px solid var(--line); cursor: pointer; display: flex; flex-direction: column; gap: 1px; }
+      .item:hover { background: var(--bg-hover); }
+      .item.selected { background: #2c2c33; box-shadow: inset 2px 0 0 #a1a1aa; }
+      .item .name { color: var(--text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .item .id { font-family: ui-monospace, Consolas, monospace; font-size: 10.5px; color: var(--muted); }
+      .item.invalid .id { color: var(--error); }
+      .empty { padding: 12px 10px; color: var(--muted); font-size: 11.5px; }
+
+      /* Preview stage (centre) */
+      .stage { position: relative; min-width: 0; min-height: 0; }
+      #stage-canvas { display: block; width: 100%; height: 100%; }
+      .stage-bar {
+        position: absolute; left: 8px; top: 8px; display: flex; align-items: center; gap: 6px;
+        background: rgba(24, 24, 28, 0.9); border: 1px solid var(--line); border-radius: 3px; padding: 4px 6px;
+      }
+      .stage-bar .lbl { color: var(--muted); font-size: 11px; }
+      .stage-info {
+        position: absolute; left: 10px; bottom: 8px; font-family: ui-monospace, Consolas, monospace;
+        font-size: 11px; color: var(--muted); pointer-events: none; white-space: pre;
+      }
+
+      /* Inspector (right) */
+      .panel { background: var(--bg-panel); border-left: 1px solid var(--line); overflow-y: auto; }
+      .sec { padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 7px; }
+      .sec-head { display: flex; align-items: center; gap: 6px; }
+      .sec-title { flex: 1; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+      .sec.off .sec-body { opacity: 0.4; }
+      .sec-body { display: flex; flex-direction: column; gap: 7px; }
+      .row { display: flex; align-items: center; gap: 8px; }
+      .lbl { min-width: 78px; color: var(--muted); font-size: 11.5px; }
+      .row input[type="range"] { flex: 1; min-width: 0; accent-color: #a1a1aa; height: 3px; cursor: pointer; }
+      .row input[type="text"], .row select { flex: 1; min-width: 0; }
+      .row input.num { width: 54px; text-align: right; font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+      input[type="color"] { width: 28px; height: 20px; padding: 0; border: 1px solid var(--line-input); background: none; cursor: pointer; }
+      .btn, select, input[type="text"], input[type="number"], textarea {
+        font: inherit; font-size: 11.5px; color: var(--text); background: var(--bg-input);
+        border: 1px solid var(--line-input); border-radius: 3px; padding: 3px 7px;
+      }
+      .btn, select { cursor: pointer; }
+      .btn:hover, select:hover { background: var(--bg-hover); }
+      .btn:disabled { opacity: 0.4; cursor: default; background: var(--bg-input); }
+      textarea { width: 100%; resize: vertical; min-height: 56px; font-family: inherit; }
+      .chk { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 11.5px; color: #d4d4d8; }
+      .chk input { margin: 0; accent-color: #a1a1aa; }
+      .note { font-size: 11px; color: var(--muted); }
+      .note.warn { color: var(--warn); }
+      .note.error { color: var(--error); }
+    </style>
+  </head>
+  <body>
+    <header id="app-topbar"></header>
+    <div class="workspace">
+      <aside class="list-panel">
+        <div class="list-head">
+          <span class="title">Text styles</span>
+          <button id="btn-add" class="btn" title="Add a new style">+ Add</button>
+          <button id="btn-dup" class="btn" title="Duplicate the selected style">Dup</button>
+          <button id="btn-del" class="btn" title="Remove the selected style">&times;</button>
+        </div>
+        <div id="style-list" class="list"></div>
+      </aside>
+      <main class="stage">
+        <canvas id="stage-canvas"></canvas>
+        <div id="stage-bar" class="stage-bar"></div>
+        <div id="stage-info" class="stage-info"></div>
+      </main>
+      <aside id="inspector" class="panel"></aside>
+    </div>
+    <script type="module" src="/src/textEditor.ts"></script>
+  </body>
+</html>

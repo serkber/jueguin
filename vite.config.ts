@@ -164,6 +164,61 @@ function catalogOverridesSavePlugin(): Plugin {
 }
 
 /**
+ * Dev-only text style API used by the Text editor (texts.html):
+ *   GET  /__api/text-styles -> public/data/textStyles.json read straight from disk ({ version, styles: [] } if missing)
+ *   POST /__api/text-styles -> writes the posted { version, styles } object
+ *   GET  /__api/font-atlases -> { names } of the baked atlases in public/fonts/baked
+ */
+function textStylesSavePlugin(): Plugin {
+  return {
+    name: 'jueguin-text-styles-save',
+    configureServer(server) {
+      server.middlewares.use('/__api/font-atlases', (_req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        const dir = path.resolve(process.cwd(), 'public/fonts/baked');
+        const names = fs.existsSync(dir)
+          ? fs.readdirSync(dir).filter((f) => f.endsWith('.json')).map((f) => f.slice(0, -5))
+            .filter((n) => fs.existsSync(path.join(dir, `${n}.png`)))
+          : [];
+        res.end(JSON.stringify({ ok: true, names }));
+      });
+      server.middlewares.use('/__api/text-styles', (req, res) => {
+        res.setHeader('Content-Type', 'application/json');
+        const outPath = path.resolve(process.cwd(), 'public/data/textStyles.json');
+        if (req.method === 'GET') {
+          res.end(fs.existsSync(outPath) ? fs.readFileSync(outPath, 'utf-8') : '{"version":1,"styles":[]}');
+          return;
+        }
+        if (req.method !== 'POST') {
+          res.statusCode = 405;
+          res.end(JSON.stringify({ ok: false, error: 'Use GET or POST.' }));
+          return;
+        }
+        let body = '';
+        req.on('data', (chunk) => { body += String(chunk); });
+        req.on('end', () => {
+          try {
+            const parsed = JSON.parse(body);
+            if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.styles)) {
+              res.statusCode = 400;
+              res.end(JSON.stringify({ ok: false, error: 'Expected { version, styles: [] }.' }));
+              return;
+            }
+            fs.mkdirSync(path.dirname(outPath), { recursive: true });
+            fs.writeFileSync(outPath, `${formatJson(parsed)}\n`, 'utf-8');
+            res.statusCode = 200;
+            res.end(JSON.stringify({ ok: true, count: parsed.styles.length }));
+          } catch (err) {
+            res.statusCode = 500;
+            res.end(JSON.stringify({ ok: false, error: err instanceof Error ? err.message : String(err) }));
+          }
+        });
+      });
+    },
+  };
+}
+
+/**
  * Dev-only middleware letting the Text Lab bake a glyph atlas:
  *   POST /__api/font-atlas { name, png: base64, meta } -> public/fonts/baked/<name>.png + <name>.json
  */
@@ -258,7 +313,7 @@ export default defineConfig(({ mode }) => {
   const isDebug = mode !== 'production';
 
   return {
-    plugins: [entitiesSavePlugin(), sceneSavePlugin(), catalogOverridesSavePlugin(), fontAtlasSavePlugin(), assetOpenPlugin()],
+    plugins: [entitiesSavePlugin(), sceneSavePlugin(), catalogOverridesSavePlugin(), fontAtlasSavePlugin(), textStylesSavePlugin(), assetOpenPlugin()],
     define: {
       __DEBUG__: JSON.stringify(isDebug),
     },
@@ -267,7 +322,7 @@ export default defineConfig(({ mode }) => {
     build: {
       rollupOptions: {
         input: isDebug
-          ? { main: 'index.html', catalog: 'catalog.html', text: 'text.html' }
+          ? { main: 'index.html', catalog: 'catalog.html', text: 'text.html', texts: 'texts.html' }
           : { main: 'index.html' },
       },
     },

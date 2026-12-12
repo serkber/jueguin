@@ -1,0 +1,33 @@
+{
+  "version": 1,
+  "styles": [
+    {
+      "id": "location-title",
+      "name": "Location title",
+      "sample": "Villa abandonada",
+      "font": "cutepixel",
+      "size": 86,
+      "letterSpacing": 9,
+      "lineSpacing": 0,
+      "align": "center",
+      "fill": { "color": "#f5e8c7", "alpha": 1, "weight": -1, "softness": 0 },
+      "outline": { "enabled": true, "color": "#762c05", "alpha": 1, "width": 4 },
+      "glow": { "enabled": false, "color": "#ff9e38", "alpha": 0.35, "radius": 7 },
+      "shadow": { "enabled": true, "color": "#000000", "alpha": 0.5, "x": 0, "y": 6, "softness": 3 }
+    },
+    {
+      "id": "dialogue",
+      "name": "Dialogue",
+      "sample": "Hola, aventurero!\n¿Qué te trae por aquí?",
+      "font": "cutepixel",
+      "size": 32,
+      "letterSpacing": 0,
+      "lineSpacing": 4,
+      "align": "left",
+      "fill": { "color": "#f4ecd8", "alpha": 1, "weight": 0, "softness": 0 },
+      "outline": { "enabled": true, "color": "#2a1a10", "alpha": 1, "width": 4 },
+      "glow": { "enabled": false, "color": "#ffb040", "alpha": 0.6, "radius": 6 },
+      "shadow": { "enabled": true, "color": "#000000", "alpha": 0.6, "x": 0, "y": 3, "softness": 1.5 }
+    }
+  ]
+}

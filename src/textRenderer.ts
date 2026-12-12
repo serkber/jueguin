@@ -21,6 +21,12 @@ export interface ShapedText {
   height: number;
 }
 
+export interface ShapeOptions {
+  letterSpacing?: number; // extra layout px between glyphs
+  lineSpacing?: number;   // extra layout px between lines
+  align?: 'left' | 'center' | 'right';
+}
+
 export interface GlyphInstance {
   offsetX?: number;  // layout px
   offsetY?: number;  // layout px
@@ -108,17 +114,27 @@ export class TextRenderer {
     });
   }
 
-  /** Lays out `text` (with `\n` line breaks) in layout px. Unknown characters fall back to '?'. */
-  shape(text: string): ShapedText {
+  /**
+   * Lays out `text` (with `\n` line breaks) in layout px. Unknown characters fall back to '?'.
+   * Letter / line spacing are extra layout px; `align` places each line inside the block's width.
+   */
+  shape(text: string, opts: ShapeOptions = {}): ShapedText {
     const L = this.layout;
+    const letterSpacing = opts.letterSpacing ?? 0;
+    const lineStep = L.lineHeight + (opts.lineSpacing ?? 0);
     const glyphs: ShapedGlyph[] = [];
+    const lines: { start: number; width: number }[] = [];
+    let lineStart = 0;
+    let lineWidth = 0;
     let penX = 0;
     let baseline = L.ascent;
-    let width = 0;
     for (const char of text) {
       if (char === '\n') {
+        lines.push({ start: lineStart, width: lineWidth });
+        lineStart = glyphs.length;
+        lineWidth = 0;
         penX = 0;
-        baseline += L.lineHeight;
+        baseline += lineStep;
         continue;
       }
       const glyph = L.glyphs.get(char) ?? L.glyphs.get('?');
@@ -127,7 +143,18 @@ export class TextRenderer {
         glyphs.push({ char, glyph, x: penX + glyph.offsetX, y: baseline + glyph.offsetY, index: glyphs.length });
       }
       penX += glyph.advance;
-      width = Math.max(width, penX);
+      lineWidth = penX;
+      penX += letterSpacing;
+    }
+    lines.push({ start: lineStart, width: lineWidth });
+    const width = Math.max(0, ...lines.map((l) => l.width));
+    const align = opts.align ?? 'left';
+    if (align !== 'left') {
+      lines.forEach((line, i) => {
+        const end = i + 1 < lines.length ? lines[i + 1].start : glyphs.length;
+        const shift = (width - line.width) * (align === 'center' ? 0.5 : 1);
+        for (let g = line.start; g < end; g++) glyphs[g].x += shift;
+      });
     }
     return { glyphs, width, height: baseline + L.descent };
   }

@@ -1,14 +1,15 @@
-// Shared top bar for the dev tools: Scene · Catalog navigation on the left, a centered slot
+// Shared top bar for the dev tools: Scene · Catalog · Text navigation on the left, a centered slot
 // (e.g. the Scene's Play / Pause / Reset / Stop toolbar) and a right slot for page actions (Save, Discard...).
 //
 // Usage: put `<header id="app-topbar"></header>` (optionally with `.tb-center` / `.tb-right` children holding
 // the page's own controls) at the top of <body>, then call `mountTopbar('<page>')`.
 
-export type TopbarPage = 'scene' | 'catalog';
+export type TopbarPage = 'scene' | 'catalog' | 'text';
 
 const NAV: { page: TopbarPage; label: string; href: string }[] = [
   { page: 'scene', label: 'Scene', href: '/' },
   { page: 'catalog', label: 'Catalog', href: '/catalog.html' },
+  { page: 'text', label: 'Text', href: '/texts.html' },
 ];
 
 export const TOPBAR_HEIGHT = 40;
@@ -31,6 +32,15 @@ const TOPBAR_CSS = `
 }
 #app-topbar .tb-nav:hover { color: #e4e4e7; background: #2a2a30; }
 #app-topbar .tb-nav.active { color: #fff; background: #2c2c33; border-color: rgba(255, 255, 255, 0.18); }
+/* Shared page actions (Undo / Redo, status pill, Save / Discard): Save turns green while there are unsaved changes */
+#app-topbar .tb-btn, #app-topbar select {
+  font: inherit; font-size: 11px; color: #e4e4e7; background: #1f1f23;
+  border: 1px solid rgba(255,255,255,0.10); border-radius: 3px; padding: 3px 8px; cursor: pointer;
+}
+#app-topbar .tb-btn:hover:not(:disabled), #app-topbar select:hover { background: #28282d; border-color: rgba(255,255,255,0.18); }
+#app-topbar .tb-btn:disabled { opacity: 0.4; cursor: default; }
+#app-topbar .tb-btn.dirty { background: rgba(74, 185, 118, 0.24); border-color: rgba(96, 214, 142, 0.65); color: #d7ffe7; }
+#app-topbar .save-pill { font: 11px ui-monospace, Consolas, monospace; color: #82828b; margin-right: 4px; white-space: nowrap; }
 `;
 
 export interface TopbarSlots {
