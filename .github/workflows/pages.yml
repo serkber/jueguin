@@ -1,6 +1,6 @@
 # Publishes the editors (Scene, Catalog, Text, Dialogues) to GitHub Pages on every push to main.
 # The site has no server: visitors pick their downloaded copy of the project and the editors read and save it
-# (src/projectStorage.ts). Repo setting needed once: Settings -> Pages -> Source: GitHub Actions.
+# (src/projectStorage.ts), downloading it first as a ZIP from the start screen. Repo setting needed once: Settings -> Pages -> Source: GitHub Actions.
 name: Deploy editors to GitHub Pages
 
 on:
@@ -30,6 +30,9 @@ jobs:
       - run: npx tsc --noEmit
       # Editor build (__DEBUG__ on) served from https://<user>.github.io/<repo>/
       - run: npx vite build --mode debug --base "/${{ github.event.repository.name }}/"
+        env:
+          # The start screen's "Download project (ZIP)" link
+          VITE_GITHUB_REPO: ${{ github.repository }}
       - uses: actions/upload-pages-artifact@v3
         with:
           path: dist

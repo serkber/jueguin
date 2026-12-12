@@ -24,6 +24,9 @@ export function projectStorageMode(): ProjectStorageMode {
 const BASE = import.meta.env.BASE_URL;
 const SW_URL = import.meta.env.DEV ? '/src/storageSw.ts' : `${BASE}storage-sw.js`;
 const RELOAD_GUARD_KEY = 'jueguin.projectStorage.reloaded';
+/** GitHub repo ("owner/name") whose ZIP the start screen offers; set by the Pages workflow (VITE_GITHUB_REPO). */
+const GITHUB_REPO: string = import.meta.env.VITE_GITHUB_REPO || 'serkber/jueguin';
+const PROJECT_ZIP_URL = `https://github.com/${GITHUB_REPO}/archive/refs/heads/main.zip`;
 
 type DirHandle = FileSystemDirectoryHandle & { values(): AsyncIterable<FileSystemHandle> };
 
@@ -197,6 +200,13 @@ const OVERLAY_CSS = `
 #project-folder-overlay button:hover { background: #28282d; border-color: rgba(255,255,255,0.2); }
 #project-folder-overlay button.primary { background: rgba(74,185,118,0.24); border-color: rgba(96,214,142,0.65); color: #d7ffe7; }
 #project-folder-overlay .pf-error { margin-top: 12px; color: #fca5a5; white-space: pre-wrap; }
+#project-folder-overlay ol { margin: 0 0 4px; padding-left: 20px; color: #a1a1aa; }
+#project-folder-overlay li { margin-bottom: 6px; }
+#project-folder-overlay a.pf-download {
+  display: inline-block; margin-top: 4px; color: #e4e4e7; text-decoration: none; background: #1f1f23;
+  border: 1px solid rgba(255,255,255,0.12); border-radius: 3px; padding: 4px 10px;
+}
+#project-folder-overlay a.pf-download:hover { background: #28282d; border-color: rgba(255,255,255,0.2); }
 `;
 
 interface OverlayAction {
@@ -264,10 +274,13 @@ export async function initProjectStorage(): Promise<void> {
   if (!handle) {
     serverAvailable = await hasDevServer();
     if (serverAvailable) return;
-    const picked = await showStartScreen('Open the Jueguin project folder',
-      '<p>The editors read and save the files of your copy of the project. Pick the folder you downloaded ' +
-      '(the one with <code>index.html</code> and <code>public/</code>).</p>' +
-      '<p>Saved scenes, entities and other data are written into that folder.</p>',
+    const picked = await showStartScreen('Jueguin editors',
+      '<p>The editors work on a copy of the project on your computer. Everything you save is written there.</p>' +
+      '<ol>' +
+      `<li>Download the project (first time only).<br><a class="pf-download" href="${PROJECT_ZIP_URL}" download>Download project (ZIP)</a></li>` +
+      '<li>Unzip it (right click → <code>Extract All…</code>).</li>' +
+      '<li>Open the unzipped folder (the one with <code>public/</code> inside).</li>' +
+      '</ol>',
       [pickAction('Open project folder…')]);
     if (picked === 'server') return;
     handle = picked;
