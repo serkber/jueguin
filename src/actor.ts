@@ -9,6 +9,7 @@
 import type { TileCollisionGrid } from './collision';
 import { getBehaviourParams, hasBehaviour, type BehaviourParams, type BehaviourType } from './behaviours';
 import type { EntityDef, FacingDir } from './entities';
+import type { FireflySystem } from './fireflies';
 import { isDown } from './input';
 import type { PlacedProp } from './level';
 import { playVowelO } from './sfx';
@@ -44,6 +45,8 @@ export interface ActorWorld {
   destroyProp(prop: PlacedProp): void;
   /** Removes a prop from the world to carry it; returns its definition. */
   pickUpProp(prop: PlacedProp): EntityDef | null;
+  /** The scene's shared firefly system (created on first use, when the first Firefly joins). */
+  readonly fireflies: FireflySystem;
   /** Launches a thrown object from ground position (x, y) at height z. */
   launchThrown(stamp: EntityDef, x: number, y: number, z: number, vx: number, vy: number, vz: number, gravity: number): void;
 }
@@ -481,6 +484,19 @@ export class SeekPlayer extends Behaviour<'seekPlayer'> {
   }
 }
 
+/**
+ * Thin handle into the scene's shared FireflySystem (src/fireflies.ts): joining on reset is all it does. The system
+ * moves, twinkles and draws every firefly in one loop, and leaves the instance's x / y alone (it is the firefly's
+ * home: dragging it in the editor or saving the scene works as for any prop).
+ */
+export class Firefly extends Behaviour<'firefly'> {
+  readonly type = 'firefly';
+
+  reset(): void {
+    this.actor.world.fireflies.join(this);
+  }
+}
+
 /** "O!" voiced at the start of each hop, slightly higher every hop. */
 function sayHop(hop: number): void {
   playVowelO(110 * (1 + hop * 0.06));
@@ -498,6 +514,7 @@ const BEHAVIOUR_CLASSES: readonly [BehaviourType, BehaviourClass][] = [
   ['carryThrow', CarryThrow],
   ['seekPlayer', SeekPlayer],
   ['wander', Wander],
+  ['firefly', Firefly],
   ['locomotion', Locomotion],
 ];
 

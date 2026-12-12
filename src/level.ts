@@ -9,10 +9,11 @@
 
 import { loadTextureInfo, type TextureInfo } from './gpu';
 import type { SpriteBatcher } from './spriteBatcher';
-import { Actor, Attack, Builder, CarryThrow, Locomotion, needsActor, PlayerInput, SeekPlayer, type ActorWorld, type WorldBox } from './actor';
+import { Actor, Attack, Builder, CarryThrow, Firefly, Locomotion, needsActor, PlayerInput, SeekPlayer, type ActorWorld, type WorldBox } from './actor';
 import { isPlayerEntity } from './behaviours';
 import { TileCollisionGrid, type TileCell } from './collision';
 import { clearCollisionReport, renderCollisionDebug } from './collisionDebug';
+import { FireflySystem } from './fireflies';
 import type { SceneData } from './scene';
 import {
   cloneEntity,
@@ -163,6 +164,25 @@ export class VillageLevel implements ActorWorld {
     return null;
   }
 
+  /** The scene's shared firefly system (ActorWorld); created on first use. */
+  get fireflies(): FireflySystem {
+    return (this.fireflySystem ??= new FireflySystem());
+  }
+
+  /** Number of live fireflies (0 when the system was never created). */
+  get fireflyCount(): number {
+    return this.fireflySystem?.count ?? 0;
+  }
+
+  /** Drops fireflies whose instance is gone (deleted, destroyed, scene reloaded) or no longer has Firefly. */
+  private pruneFireflies(sys: FireflySystem): void {
+    const live = this.livePropsScratch;
+    live.clear();
+    for (const p of this.props) live.add(p);
+    sys.prune((m) => live.has(m.actor.prop) && m.actor.prop.actor === m.actor && m.actor.get(Firefly) === m);
+    live.clear();
+  }
+
   /** When false (e.g. in build mode), Space neither swings nor destroys props. */
   attackEnabled = true;
 
@@ -181,6 +201,10 @@ export class VillageLevel implements ActorWorld {
   private props: PlacedProp[] = [];
   private smokePuffs: SmokePuff[] = [];
   private thrown: ThrownObject[] = [];
+  /** Shared firefly system, created when the first Firefly instance joins (see src/fireflies.ts). */
+  private fireflySystem: FireflySystem | null = null;
+  /** Scratch set of the current props, reused every frame to prune the firefly system. */
+  private readonly livePropsScratch = new Set<PlacedProp>();
   /** Called after a prop is destroyed by a player hit (e.g. for HUD feedback). */
   onPropDestroyed: ((p: PlacedProp) => void) | null = null;
   private readonly heroUvs: [number, number, number, number][][] = [];
@@ -836,6 +860,10 @@ export class VillageLevel implements ActorWorld {
     for (const p of this.props.slice()) {
       if (p.actor && this.props.includes(p)) p.actor.update(dt);
     }
+    if (this.fireflySystem) {
+      this.pruneFireflies(this.fireflySystem);
+      this.fireflySystem.update(dt);
+    }
     this.updateThrown(dt);
     this.updateSmoke(dt);
 
@@ -1129,6 +1157,7 @@ export class VillageLevel implements ActorWorld {
     const useYSort = this.enableYSort;
 
     for (const p of this.props) {
+      if (p.actor?.get(Firefly)) continue; // drawn by the firefly system (Layer 4)
       if (p.actor?.get(Locomotion)) {
         this.submitCharacter(batcher, p.actor, useYSort);
         continue;
@@ -1245,8 +1274,14 @@ export class VillageLevel implements ActorWorld {
     // --- Layer 4: Entity lights (torches, lamps...) + their additive glow orbs ---
     if (batcher.lighting.enabled) {
       for (const p of this.props) {
-        if (p.stamp.lights) this.submitEntityLights(batcher, p, time);
+        if (p.stamp.lights && !p.actor?.get(Firefly)) this.submitEntityLights(batcher, p, time);
       }
+    }
+    // --- Layer 4: Fireflies (additive sparkles + their lights, in each firefly's color) ---
+    if (this.fireflySystem) {
+      // Pruned here too: the simulation doesn't run while the editor is stopped, rendering does
+      this.pruneFireflies(this.fireflySystem);
+      this.fireflySystem.render(batcher, (def) => this.getEntityStaticSprite(def), this.texShadow, batcher.lighting.enabled);
     }
     // --- Layer 4: Smoke clouds from destroyed props (alpha-blended, drawn above the Y-sorted world) ---
     const smokeFrameU = SMOKE_FRAME_PX / this.texSmoke.width;

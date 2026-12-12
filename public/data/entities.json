@@ -2347,5 +2347,95 @@
         }
       }
     ]
+  },
+  {
+    "id": "firefly",
+    "name": "Firefly",
+    "category": "prop",
+    "albedoUrl": "/library/ninja-adventure/fx/5.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 2,
+    "h": 2,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "cylinder",
+    "shadowDepth": 0.25,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "unlit": true,
+    "lights": [
+      {
+        "x": 16,
+        "y": 16,
+        "height": 83,
+        "color": [
+          1,
+          0.78,
+          0.24
+        ],
+        "intensity": 0.9,
+        "radius": 29,
+        "castShadow": true,
+        "shadowColor": [
+          0.06,
+          0.08,
+          0.22
+        ],
+        "shadowIntensity": 0,
+        "flicker": 0,
+        "flickerSpeed": 6,
+        "glow": true,
+        "glowSize": 10
+      }
+    ],
+    "behaviours": [
+      {
+        "type": "firefly",
+        "params": {
+          "radius": 28,
+          "speed": 1,
+          "height": 24,
+          "heightAmp": 10,
+          "size": 12,
+          "twinkle": 0.35
+        }
+      }
+    ]
   }
 ]

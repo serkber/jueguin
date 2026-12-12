@@ -115,6 +115,20 @@ export const BEHAVIOUR_TYPES = {
       { key: 'hopHeight', label: 'Hop height', unit: 'px', min: 0, max: 16, step: 1, default: 5 },
     ],
   },
+  firefly: {
+    label: 'Firefly',
+    description:
+      'Joins the scene\'s shared firefly system: hovers around where it was placed with a random color, drawn as an ' +
+      'additive tinted sparkle (its sprite). Its lights follow it and take its color.',
+    params: [
+      { key: 'radius', label: 'Roam radius', unit: 'px', min: 0, max: 160, step: 1, default: 28, hint: 'How far from home it drifts' },
+      { key: 'speed', label: 'Speed', unit: '×', min: 0, max: 4, step: 0.05, default: 1, hint: 'Flight speed multiplier' },
+      { key: 'height', label: 'Height', unit: 'px', min: 0, max: 96, step: 1, default: 24, hint: 'Average height above the ground' },
+      { key: 'heightAmp', label: 'Height bob', unit: 'px', min: 0, max: 48, step: 1, default: 10, hint: 'Up / down bobbing amplitude' },
+      { key: 'size', label: 'Sparkle size', unit: 'px', min: 2, max: 48, step: 1, default: 12, hint: 'Drawn size of the sparkle sprite' },
+      { key: 'twinkle', label: 'Twinkle', unit: '', min: 0, max: 1, step: 0.05, default: 0.35, hint: 'Brightness pulsing (sparkle + lights)' },
+    ],
+  },
   throwable: {
     label: 'Throwable',
     description: 'Can be lifted (E) by an entity with Lift & Throw and thrown; it knocks out any creature it lands on.',

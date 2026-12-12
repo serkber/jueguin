@@ -1,38 +1,22 @@
-// ARCHIVED (not used by the game or the Scene editor): wind-drifting, Z-oscillating colored firefly lights.
-// Lifted out of src/level.ts so it can come back later (e.g. as a scene entity or ambient effect). Each firefly is a
-// shadowed point light plus an additive glow orb drawn with the `fx-additive` pipeline.
+// Fireflies: one shared system per scene that every Firefly behaviour (src/actor.ts) joins. A firefly is an ordinary
+// scene instance (its x / y is its home, edited and saved like any prop); the system owns everything else: a random
+// color per instance, the flight path around home, the height bob and the twinkle, and it draws them all in one loop.
 //
-// To use again: create a `FireflySwarm`, call `spawn(...)` with the level size, `update(dt, w, h)` while the scene
-// plays, and `render(batcher, glowTexture)` after the Y-sorted world (the glow texture was `Shadow.png`).
+// Why a shared system: per firefly the CPU work is tiny either way. What it buys is one place for what concerns all
+// of them together: one clock, one update loop over plain state objects (no per-firefly Actor work), and the light
+// budget (every firefly light is one of the batcher's 64 lights, looped over per pixel, and a shadowed one also costs
+// a shadow-atlas tile), so culling / capping lights or flocking later live here.
+//
+// Drawing: the entity's sprite (e.g. one frame of ninja-adventure/fx/5.png) tinted with the firefly color through the
+// `fx-sparkle` additive pipeline (src/fx_sparkle.wgsl), raised by its height. The entity's lights follow the firefly:
+// their color is replaced by the firefly color and they sit at its position and height (the authored x / y / height
+// are ignored); intensity, radius, flicker, shadows and glow orb come from the light as authored.
 
+import type { Firefly } from './actor';
+import { getBehaviourParams } from './behaviours';
+import { LIGHT_Z_TO_Y, resolveEntityLight, type EntityDef } from './entities';
 import type { TextureInfo } from './gpu';
 import type { SpriteBatcher } from './spriteBatcher';
-
-export interface FireflyLightSettings {
-  castShadows: boolean;
-  intensity: number;
-  shadowColor: [number, number, number];
-  shadowIntensity: number;
-  radius: number;
-  avgZ: number;
-  zAmp: number;
-  speedScale: number;
-  windAngleDeg: number;
-}
-
-interface Firefly {
-  x: number;
-  y: number;
-  driftSpeed: number;
-  flutterAmp: number;
-  flutterFreq: number;
-  zOffset: number;
-  zSpeed: number;
-  zPhase: number;
-  phase: number;
-  rgb: [number, number, number];
-  color: [number, number, number, number];
-}
 
 const FIREFLY_PALETTE: [number, number, number][] = [
   [1.00, 0.78, 0.24], // warm gold
@@ -49,106 +33,157 @@ const FIREFLY_PALETTE: [number, number, number][] = [
   [1.00, 0.90, 0.48], // pale lemon
 ];
 
-export class FireflySwarm {
-  readonly settings: FireflyLightSettings = {
-    castShadows: true,
-    intensity: 1.25,
-    shadowColor: [0.06, 0.08, 0.22],
-    shadowIntensity: 0.0,
-    radius: 46,
-    avgZ: 28,
-    zAmp: 14,
-    speedScale: 1.0,
-    windAngleDeg: 15,
-  };
+/** Per-firefly state owned by the system. Offsets are from the instance's x / y (its home). */
+interface FireflyState {
+  member: Firefly;
+  rgb: [number, number, number];
+  /** Own flight clock (advanced by dt * speed, so changing Speed never makes it jump). */
+  t: number;
+  // Two sines per axis (Lissajous-like loop that never quite repeats)
+  fx1: number; fx2: number; px1: number; px2: number;
+  fy1: number; fy2: number; py1: number; py2: number;
+  zFreq: number; zPhase: number;
+  twFreq: number; twPhase: number;
+  /** Current ground offset from home, height above the ground and 0..1 brightness. */
+  ox: number;
+  oy: number;
+  z: number;
+  bright: number;
+}
 
-  private fireflies: Firefly[] = [];
+/** How the system gets an entity's sprite (texture + UV rect), provided by the level. */
+export type FireflySpriteSource = (def: EntityDef) => { tex: TextureInfo; uv: [number, number, number, number] };
+
+const rand = (min: number, max: number) => min + Math.random() * (max - min);
+
+export class FireflySystem {
+  private readonly members: FireflyState[] = [];
   private time = 0;
 
-  /** Scatters `count` fireflies over a `worldW x worldH` px area (deterministic for a given seed). */
-  spawn(count: number, worldW: number, worldH: number, seed = 1337): void {
-    let s = seed;
-    const rand = () => {
-      s = (s * 1664525 + 1013904223) >>> 0;
-      return s / 0x100000000;
+  get count(): number {
+    return this.members.length;
+  }
+
+  /**
+   * Adds a firefly with a random color and path (called from Firefly.reset()). Joining again (Play / Reset) keeps
+   * its color and puts it back home.
+   */
+  join(member: Firefly): void {
+    const existing = this.members.find((s) => s.member === member);
+    if (existing) {
+      existing.t = 0;
+      this.settle(existing);
+      return;
+    }
+    const s: FireflyState = {
+      member,
+      rgb: FIREFLY_PALETTE[Math.floor(Math.random() * FIREFLY_PALETTE.length)],
+      t: 0,
+      fx1: rand(0.45, 0.85), fx2: rand(1.2, 2.1), px1: rand(0, Math.PI * 2), px2: rand(0, Math.PI * 2),
+      fy1: rand(0.4, 0.8), fy2: rand(1.1, 2.0), py1: rand(0, Math.PI * 2), py2: rand(0, Math.PI * 2),
+      zFreq: rand(1.1, 2.4), zPhase: rand(0, Math.PI * 2),
+      twFreq: rand(2.5, 5), twPhase: rand(0, Math.PI * 2),
+      ox: 0, oy: 0, z: 0, bright: 1,
     };
-    const tile = 16;
-    this.fireflies.length = 0;
-    for (let i = 0; i < count; i++) {
-      const rgb = FIREFLY_PALETTE[i % FIREFLY_PALETTE.length];
-      this.fireflies.push({
-        x: 2 * tile + rand() * (worldW - 4 * tile),
-        y: 3 * tile + rand() * (worldH - 6 * tile),
-        driftSpeed: 18 + rand() * 14,
-        flutterAmp: 8 + rand() * 10,
-        flutterFreq: 1.2 + rand() * 1.4,
-        zOffset: (rand() - 0.5) * 10,
-        zSpeed: 1.1 + rand() * 1.3,
-        zPhase: rand() * Math.PI * 2,
-        phase: rand() * Math.PI * 2,
-        rgb,
-        color: [rgb[0], rgb[1], rgb[2], 0.95],
-      });
+    this.settle(s);
+    this.members.push(s);
+  }
+
+  /** Drops members that are gone: instance removed, entity no longer a firefly, or the scene was reloaded. */
+  prune(isLive: (member: Firefly) => boolean): void {
+    for (let i = this.members.length - 1; i >= 0; i--) {
+      if (!isLive(this.members[i].member)) this.members.splice(i, 1);
     }
   }
 
-  /** Drifts the fireflies with the wind + a perpendicular flutter, wrapping at the world bounds. */
-  update(dt: number, worldW: number, worldH: number): void {
-    const step = dt * this.settings.speedScale;
-    this.time += step;
-    if (step <= 0) return;
-    const windRad = (this.settings.windAngleDeg * Math.PI) / 180;
-    const wx = Math.cos(windRad);
-    const wy = Math.sin(windRad);
-    const px = -wy;
-    const py = wx;
-    const pad = 24;
-    const spanX = worldW + pad * 2;
-    const spanY = worldH + pad * 2;
-    for (const f of this.fireflies) {
-      const flutter = Math.sin(this.time * f.flutterFreq + f.phase) * f.flutterAmp;
-      f.x += (wx * f.driftSpeed + px * flutter) * step;
-      f.y += (wy * f.driftSpeed + py * flutter) * step;
-      if (f.x > worldW + pad) f.x -= spanX;
-      else if (f.x < -pad) f.x += spanX;
-      if (f.y > worldH + pad) f.y -= spanY;
-      else if (f.y < -pad) f.y += spanY;
+  update(dt: number): void {
+    this.time += dt;
+    for (const s of this.members) {
+      const p = getBehaviourParams(s.member.actor.def, 'firefly');
+      if (!p) continue; // behaviour just removed: pruned next frame
+      s.t += dt * p.speed;
+      this.settle(s);
     }
   }
 
-  /** Submits one shadowed point light + one additive glow orb per firefly (Layer 4). */
-  render(batcher: SpriteBatcher, glowTexture: TextureInfo): void {
-    const ff = this.settings;
-    for (const f of this.fireflies) {
-      const fz = Math.max(6, ff.avgZ + f.zOffset + Math.sin(this.time * f.zSpeed + f.zPhase) * ff.zAmp);
-      batcher.submitLight({
-        mode: 'point',
-        x: f.x,
-        y: f.y,
-        height: fz,
-        radius: ff.radius,
-        directColor: f.rgb,
-        directIntensity: ff.intensity,
-        shadowColor: ff.shadowColor,
-        shadowIntensity: ff.shadowIntensity,
-        castShadow: ff.castShadows,
-      });
-      // The orb floats above its ground (x, y) footprint according to Z height
-      const orbSize = 9 + Math.min(fz / 48, 1.5) * 5;
+  /** Recomputes offset, height and brightness from the firefly's clock (parameters are read live). */
+  private settle(s: FireflyState): void {
+    const p = getBehaviourParams(s.member.actor.def, 'firefly');
+    if (!p) return;
+    const t = s.t;
+    s.ox = p.radius * (0.7 * Math.sin(t * s.fx1 + s.px1) + 0.3 * Math.sin(t * s.fx2 + s.px2));
+    // Ground plane is seen at an angle: a little less travel along Y
+    s.oy = p.radius * 0.75 * (0.7 * Math.sin(t * s.fy1 + s.py1) + 0.3 * Math.sin(t * s.fy2 + s.py2));
+    s.z = Math.max(0, p.height + p.heightAmp * Math.sin(t * s.zFreq + s.zPhase));
+    const tw = 0.5 + 0.5 * (0.7 * Math.sin(this.time * s.twFreq + s.twPhase) + 0.3 * Math.sin(this.time * s.twFreq * 2.3 + s.twPhase));
+    s.bright = 1 - p.twinkle * tw;
+  }
+
+  /** Sparkles (Layer 4, additive) plus each firefly's lights in its color when `lightsEnabled`. */
+  render(batcher: SpriteBatcher, spriteOf: FireflySpriteSource, glowTex: TextureInfo, lightsEnabled: boolean): void {
+    for (let i = 0; i < this.members.length; i++) {
+      const s = this.members[i];
+      const prop = s.member.actor.prop;
+      const def = prop.stamp;
+      const p = getBehaviourParams(def, 'firefly');
+      if (!p) continue;
+      const gx = prop.x + s.ox;
+      const gy = prop.y + s.oy;
+      const sy = gy - s.z * LIGHT_Z_TO_Y; // where the sparkle floats on screen
+      const [r, g, b] = s.rgb;
+
+      const spr = spriteOf(def);
       batcher.submit({
-        texture: glowTexture,
-        pipelineId: 'fx-additive',
+        texture: spr.tex,
+        pipelineId: 'fx-sparkle',
         layer: 4,
         layerName: '4 · Additive VFX',
-        x: f.x,
-        y: f.y - fz * 0.45,
-        width: orbSize,
-        height: orbSize,
+        x: gx,
+        y: sy,
+        width: p.size,
+        height: p.size,
         pivotX: 0.5,
         pivotY: 0.5,
-        tint: f.color,
-        uv: [0, 0, 1, 1],
+        tint: [r, g, b, s.bright],
+        uv: spr.uv,
       });
+
+      if (!lightsEnabled || !def.lights) continue;
+      for (let li = 0; li < def.lights.length; li++) {
+        const l = def.lights[li];
+        // Only the flicker pulse is used from here (position comes from the firefly)
+        const fl = resolveEntityLight(l, { x: 0, y: 0, w: 1, h: 1 }, 1, 1, this.time, prop.id * 1.7 + li * 2.3);
+        const pulse = fl.pulse * s.bright;
+        batcher.submitLight({
+          mode: 'point',
+          x: gx,
+          y: gy,
+          height: Math.max(1, s.z),
+          radius: l.radius,
+          directColor: s.rgb,
+          directIntensity: l.intensity * pulse,
+          shadowColor: l.shadowColor,
+          shadowIntensity: l.shadowIntensity,
+          castShadow: l.castShadow,
+        });
+        if (l.glow) {
+          const size = l.glowSize * (0.8 + 0.2 * pulse);
+          batcher.submit({
+            texture: glowTex,
+            pipelineId: 'fx-additive',
+            layer: 4,
+            layerName: '4 · Additive VFX',
+            x: gx,
+            y: sy,
+            width: size,
+            height: size,
+            pivotX: 0.5,
+            pivotY: 0.5,
+            tint: [r, g, b, Math.min(1, 0.35 + 0.65 * pulse)],
+            uv: [0, 0, 1, 1],
+          });
+        }
+      }
     }
   }
 }
