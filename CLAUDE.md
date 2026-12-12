@@ -1,0 +1,39 @@
+# CLAUDE.md
+
+This file gives Claude Code the context for **Jueguin**. The full project guide (originally written for other AI agents)
+lives in `AGENTS.md` and is imported below, so both stay in sync. Do not duplicate its content here; update `AGENTS.md`
+when project-wide facts change, and use this file only for Claude-specific notes.
+
+@AGENTS.md
+
+---
+
+## Claude-specific notes
+
+- **Language:** talk to the user (Andrés) in **Spanish**. Write **all** code, comments, docs, UI labels, logs and error
+  messages in **English** (see AGENTS.md §2.1).
+- **Shell:** the user's machine is Windows with **PowerShell 5.1**. Use `npm.cmd` / `npx.cmd` (never `npm` / `npx`),
+  never chain with `&&` / `||` (use `;` and check `$LASTEXITCODE`).
+- **Verify before reporting done:** run `npx.cmd tsc --noEmit` after any TypeScript change and `npx.cmd vite build`
+  after anything touching `__DEBUG__` code or `.wgsl` files (see the `verify-build` skill).
+- **Deep reference docs** (read on demand, not every session):
+  - `docs/04-architecture-handoff.md` — current render pipeline, bind groups, exact struct layouts, lighting math,
+    collision grid. **Read this before touching rendering, shaders or collisions.**
+  - `docs/01-sprites.md`, `docs/02-batching-and-inspector.md`, `docs/03-projected-shadows.md` — earlier lesson
+    write-ups. Parts are historical (e.g. `shadow_composite.wgsl`, 32-byte `Globals`, 64-byte `SpriteInstance`);
+    when they disagree with `docs/04` or `AGENTS.md`, the latter win.
+- **Backups:** `backups/`, `docs/backups/`, `tools/backups/` and `art_source/backups/` hold old copies made by previous
+  agents. Ignore them when searching code, and never edit them.
+- **Legacy files** listed in AGENTS.md §3 (`src/sprite.wgsl`, `src/spriteRenderer.ts`, `src/shadow_composite.wgsl`)
+  are unused; don't extend them.
+- **Don't touch without asking:** the `Default` preset values in `src/lightingPresets.ts`, `public/data/entities.json`
+  (edited through the Entity Editor), and the downloaded CC0 library in `public/library/`.
+
+## Project skills (`.claude/skills/`)
+
+| Skill | Use when |
+|---|---|
+| `verify-build` | After any code change, to type-check and build-check the project. |
+| `wgsl-shader-change` | Editing or adding any `.wgsl` shader or a pipeline in `spriteBatcher.ts`. |
+| `gpu-struct-layout-change` | Adding/changing fields in `Globals`, `SpriteInstance` or `LightData`. |
+| `process-spritesheet` | Turning a raw AI-generated spritesheet (magenta background) into an engine atlas. |

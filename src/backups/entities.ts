@@ -1,0 +1,318 @@
+// Shared Entity Registry used by BOTH the live game (VillageLevel) and the Entity Editor (entities.html).
+// Stores spritesheet (albedo + normal), tile coordinates, shadow footprint, and sub-tile (8x8px) collision mask.
+// Edits made in entities.html persist to localStorage and load automatically in the game.
+
+import type { VolumeShape } from './spriteBatcher';
+
+export const ENTITY_TILE = 16;
+export const ENTITY_SUBDIV = 2; // 2x2 sub-tiles (8x8px each) per 16x16px visual tile
+export const ENTITY_CELL_PX = ENTITY_TILE / ENTITY_SUBDIV;
+
+export type EntityCategory = 'building' | 'nature' | 'prop' | 'decal';
+
+export interface EntityDef {
+  id: string;
+  name: string;
+  category: EntityCategory;
+  albedoUrl: string;
+  normalUrl: string;
+  col: number;              // tile column in spritesheet (16px units)
+  row: number;              // tile row in spritesheet (16px units)
+  w: number;                // width in 16px tiles
+  h: number;                // height in 16px tiles
+  castShadow: boolean;
+  receiveSpriteAo: boolean;
+  shadowShape: VolumeShape; // 'box' | 'cylinder'
+  shadowDepth: number;      // 0.05..0.80 fraction of sprite height
+  // Binary (0 | 1) grids of size (w * 2) * (h * 2), row-major from top (r=0) to bottom (r=h*2-1)
+  shadowCells: number[];
+  collisionCells: number[];
+}
+
+const STORAGE_KEY = 'jueguin.entities.v1';
+const VILLAGE_ALBEDO = '/library/ninja-world/map/tileset_village_abandoned.png';
+const VILLAGE_NORMAL = '/library/ninja-world/map/tileset_village_abandoned_n.png';
+
+/** Creates a row-major (w*2 x h*2) 0/1 mask with a centered bottom rectangle of (colW x colH) visual tiles. */
+export function makeBottomRectMask(wTiles: number, hTiles: number, colWTiles: number, colHTiles: number): number[] {
+  const gw = Math.max(1, wTiles * ENTITY_SUBDIV);
+  const gh = Math.max(1, hTiles * ENTITY_SUBDIV);
+  const out = new Array<number>(gw * gh).fill(0);
+  if (colWTiles <= 0 || colHTiles <= 0) return out;
+
+  const cw = Math.min(gw, Math.max(1, Math.round(colWTiles * ENTITY_SUBDIV)));
+  const ch = Math.min(gh, Math.max(1, Math.round(colHTiles * ENTITY_SUBDIV)));
+  const startC = Math.round((gw - cw) / 2);
+  const startR = gh - ch;
+
+  for (let r = startR; r < gh; r++) {
+    for (let c = startC; c < startC + cw; c++) {
+      out[r * gw + c] = 1;
+    }
+  }
+  return out;
+}
+
+/** Creates a mask from explicit [dc, drFromBottom] sub-tile pairs. */
+export function makeCustomCellsMask(wTiles: number, hTiles: number, cellsFromBottom: [number, number][]): number[] {
+  const gw = Math.max(1, wTiles * ENTITY_SUBDIV);
+  const gh = Math.max(1, hTiles * ENTITY_SUBDIV);
+  const out = new Array<number>(gw * gh).fill(0);
+  for (const [dc, drFromBottom] of cellsFromBottom) {
+    const r = gh - 1 - drFromBottom;
+    if (dc >= 0 && dc < gw && r >= 0 && r < gh) {
+      out[r * gw + dc] = 1;
+    }
+  }
+  return out;
+}
+
+/** Resizes a 0/1 sub-tile mask when w or h changes, preserving cells anchored to the bottom-left. */
+export function resizeMask(oldMask: number[], oldW: number, oldH: number, newW: number, newH: number): number[] {
+  const oldGw = Math.max(1, oldW * ENTITY_SUBDIV);
+  const oldGh = Math.max(1, oldH * ENTITY_SUBDIV);
+  const newGw = Math.max(1, newW * ENTITY_SUBDIV);
+  const newGh = Math.max(1, newH * ENTITY_SUBDIV);
+  const out = new Array<number>(newGw * newGh).fill(0);
+
+  for (let dr = 0; dr < Math.min(oldGh, newGh); dr++) {
+    const oldR = oldGh - 1 - dr;
+    const newR = newGh - 1 - dr;
+    for (let c = 0; c < Math.min(oldGw, newGw); c++) {
+      out[newR * newGw + c] = oldMask[oldR * oldGw + c] ? 1 : 0;
+    }
+  }
+  return out;
+}
+
+/** Derives a 2.5D shadowDepth ratio [0.08..0.78] from the active rows of shadowCells. */
+export function deriveShadowDepthFromMask(shadowCells: number[], wTiles: number, hTiles: number): number {
+  const gw = Math.max(1, wTiles * ENTITY_SUBDIV);
+  const gh = Math.max(1, hTiles * ENTITY_SUBDIV);
+  let minR = gh;
+  let maxR = -1;
+  for (let r = 0; r < gh; r++) {
+    for (let c = 0; c < gw; c++) {
+      if (shadowCells[r * gw + c]) {
+        if (r < minR) minR = r;
+        if (r > maxR) maxR = r;
+      }
+    }
+  }
+  if (maxR < 0) return 0.12;
+  const spanRows = maxR - minR + 1;
+  return Math.max(0.08, Math.min(0.78, spanRows / gh));
+}
+
+/** Auto-generates collision or shadow sub-tile mask directly from the sprite's opaque alpha pixels. */
+export function autoGenerateMaskFromImage(
+  img: HTMLImageElement,
+  ent: Pick<EntityDef, 'col' | 'row' | 'w' | 'h'>,
+  kind: 'collision' | 'shadow',
+): { mask: number[]; depth: number } {
+  const pxW = Math.max(1, ent.w * ENTITY_TILE);
+  const pxH = Math.max(1, ent.h * ENTITY_TILE);
+  const gw = ent.w * ENTITY_SUBDIV;
+  const gh = ent.h * ENTITY_SUBDIV;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = pxW;
+  canvas.height = pxH;
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(img, ent.col * ENTITY_TILE, ent.row * ENTITY_TILE, pxW, pxH, 0, 0, pxW, pxH);
+  const data = ctx.getImageData(0, 0, pxW, pxH).data;
+
+  // Compute opacity fraction for every 8x8 sub-tile cell
+  const cellFill = new Float32Array(gw * gh);
+  let bottomOccupiedRow = -1;
+  let topOccupiedRow = gh;
+
+  for (let r = 0; r < gh; r++) {
+    for (let c = 0; c < gw; c++) {
+      let opaque = 0;
+      const x0 = c * ENTITY_CELL_PX;
+      const y0 = r * ENTITY_CELL_PX;
+      for (let py = y0; py < y0 + ENTITY_CELL_PX; py++) {
+        for (let px = x0; px < x0 + ENTITY_CELL_PX; px++) {
+          if (data[(py * pxW + px) * 4 + 3] >= 64) opaque++;
+        }
+      }
+      const frac = opaque / (ENTITY_CELL_PX * ENTITY_CELL_PX);
+      cellFill[r * gw + c] = frac;
+      if (frac >= 0.22) {
+        if (r > bottomOccupiedRow) bottomOccupiedRow = r;
+        if (r < topOccupiedRow) topOccupiedRow = r;
+      }
+    }
+  }
+
+  const mask = new Array<number>(gw * gh).fill(0);
+  if (bottomOccupiedRow < 0) return { mask, depth: 0.32 };
+
+  const occupiedSpan = bottomOccupiedRow - topOccupiedRow + 1;
+  // Shadow footprint covers ~45% of the sprite's vertical base; collision covers ~38% (walk behind roofs/canopies!)
+  const keepRows = Math.max(1, Math.min(occupiedSpan, Math.round(occupiedSpan * (kind === 'shadow' ? 0.45 : 0.36))));
+  const startR = Math.max(0, bottomOccupiedRow - keepRows + 1);
+  const threshold = kind === 'shadow' ? 0.20 : 0.28;
+
+  for (let r = startR; r <= bottomOccupiedRow; r++) {
+    for (let c = 0; c < gw; c++) {
+      if (cellFill[r * gw + c] >= threshold) {
+        mask[r * gw + c] = 1;
+      }
+    }
+  }
+
+  const depth = deriveShadowDepthFromMask(mask, ent.w, ent.h);
+  return { mask, depth };
+}
+
+function def(
+  id: string,
+  name: string,
+  category: EntityCategory,
+  col: number,
+  row: number,
+  w: number,
+  h: number,
+  opts: {
+    castShadow?: boolean;
+    shape?: VolumeShape;
+    depth?: number;
+    colW?: number;
+    colH?: number;
+    colCells?: [number, number][];
+  } = {},
+): EntityDef {
+  const castShadow = opts.castShadow ?? (category !== 'decal');
+  const depth = opts.depth ?? 0.42;
+  const shadowH = castShadow ? Math.max(0.5, Math.round(h * depth * 2) / 2) : 0;
+  const shadowCells = castShadow
+    ? (opts.colCells
+        ? makeCustomCellsMask(w, h, opts.colCells)
+        : makeBottomRectMask(w, h, opts.colW ?? w, shadowH))
+    : makeBottomRectMask(w, h, 0, 0);
+
+  const collisionCells = opts.colCells
+    ? makeCustomCellsMask(w, h, opts.colCells)
+    : makeBottomRectMask(w, h, opts.colW ?? 0, opts.colH ?? 0);
+
+  return {
+    id,
+    name,
+    category,
+    albedoUrl: VILLAGE_ALBEDO,
+    normalUrl: VILLAGE_NORMAL,
+    col,
+    row,
+    w,
+    h,
+    castShadow,
+    receiveSpriteAo: castShadow,
+    shadowShape: opts.shape ?? 'cylinder',
+    shadowDepth: depth,
+    shadowCells,
+    collisionCells,
+  };
+}
+
+export const DEFAULT_ENTITIES: EntityDef[] = [
+  // Buildings
+  def('cabinWood',      'Wooden Cabin',       'building', 12, 6, 4, 5, { shape: 'box', depth: 0.48, colW: 3.5, colH: 1.5 }),
+  def('cottageMoss',    'Mossy Cottage',      'building', 16, 5, 4, 5, { shape: 'box', depth: 0.48, colW: 3.5, colH: 1.5 }),
+  def('ruinShackA',     'Ruined Shack A',     'building', 11, 0, 3, 3, { shape: 'box', depth: 0.46, colW: 3,   colH: 1.5 }),
+  def('ruinShackB',     'Ruined Shack B',     'building', 11, 3, 3, 3, { shape: 'box', depth: 0.46, colW: 3,   colH: 1.5 }),
+  def('stoneArch',      'Stone Archway',      'building', 0,  0, 4, 3, { shape: 'box', depth: 0.44, colCells: [[0, 0], [1, 0], [6, 0], [7, 0]] }),
+
+  // Props & Statues
+  def('golemStatue',    'Golem Statue',       'prop',     0,  3, 2, 3, { shape: 'cylinder', depth: 0.36, colW: 1.5, colH: 1 }),
+  def('frogStatue',     'Frog Shrine',        'prop',     9,  5, 2, 2, { shape: 'cylinder', depth: 0.45, colW: 1.5, colH: 1 }),
+  def('pillarTall',     'Tall Pillar',        'prop',     2,  3, 1, 3, { shape: 'box',      depth: 0.32, colW: 1,   colH: 0.5 }),
+  def('pillarShort',    'Short Pillar',       'prop',     3,  4, 1, 2, { shape: 'box',      depth: 0.36, colW: 1,   colH: 0.5 }),
+  def('wellCovered',    'Covered Well',       'prop',     4,  3, 1, 2, { shape: 'cylinder', depth: 0.42, colW: 1,   colH: 1 }),
+  def('wellOpen',       'Open Well',          'prop',     5,  4, 1, 1, { shape: 'cylinder', depth: 0.55, colW: 1,   colH: 0.5 }),
+  def('ruinedFence',    'Ruined Fence',       'prop',     14, 5, 2, 1, { shape: 'box',      depth: 0.25, colW: 2,   colH: 0.5 }),
+
+  // Nature
+  def('treeTriple',     'Triple Tree',        'nature',   0,  6, 4, 3, { shape: 'cylinder', depth: 0.44, colW: 2,   colH: 1 }),
+  def('treeTripleMoss', 'Mossy Triple Tree',  'nature',   0,  9, 4, 3, { shape: 'cylinder', depth: 0.44, colW: 2,   colH: 1 }),
+  def('treeSingle',     'Single Tree',        'nature',   4,  6, 2, 2, { shape: 'cylinder', depth: 0.42, colW: 1,   colH: 0.5 }),
+  def('treeSingleMoss', 'Mossy Single Tree',  'nature',   4,  9, 2, 2, { shape: 'cylinder', depth: 0.42, colW: 1,   colH: 0.5 }),
+  def('giantTrunk',     'Giant Trunk',        'nature',   7,  8, 2, 4, { shape: 'cylinder', depth: 0.38, colW: 2,   colH: 1.5 }),
+  def('boulder',        'Mossy Boulder',      'nature',   7,  5, 2, 2, { shape: 'cylinder', depth: 0.48, colW: 1.5, colH: 1 }),
+  def('stumpA',         'Tree Stump A',       'nature',   7,  7, 1, 1, { shape: 'cylinder', depth: 0.50, colW: 1,   colH: 0.5 }),
+  def('stumpB',         'Tree Stump B',       'nature',   8,  7, 1, 1, { shape: 'cylinder', depth: 0.50, colW: 1,   colH: 0.5 }),
+
+  // Ground Decals
+  def('grassTuftA',     'Grass Tuft A',       'decal',    4,  5, 1, 1, { castShadow: false }),
+  def('grassTuftB',     'Grass Tuft B',       'decal',    5,  5, 1, 1, { castShadow: false }),
+  def('pebblesA',       'Pebbles A',          'decal',    8,  4, 1, 1, { castShadow: false }),
+  def('pebblesB',       'Pebbles B',          'decal',    9,  4, 1, 1, { castShadow: false }),
+  def('pebblesC',       'Pebbles C',          'decal',    10, 4, 1, 1, { castShadow: false }),
+];
+
+export function cloneEntity(e: EntityDef): EntityDef {
+  return {
+    ...e,
+    shadowCells: [...e.shadowCells],
+    collisionCells: [...e.collisionCells],
+  };
+}
+
+export function loadEntities(): EntityDef[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return DEFAULT_ENTITIES.map(cloneEntity);
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) return DEFAULT_ENTITIES.map(cloneEntity);
+
+    const byId = new Map<string, EntityDef>();
+    for (const d of DEFAULT_ENTITIES) byId.set(d.id, cloneEntity(d));
+    for (const item of parsed) {
+      if (!item || typeof item.id !== 'string') continue;
+      const base = byId.get(item.id) ?? cloneEntity(DEFAULT_ENTITIES[0]);
+      const w = Math.max(1, Number(item.w) || base.w);
+      const h = Math.max(1, Number(item.h) || base.h);
+      const expectedLen = w * ENTITY_SUBDIV * h * ENTITY_SUBDIV;
+      byId.set(item.id, {
+        ...base,
+        ...item,
+        w,
+        h,
+        shadowCells: Array.isArray(item.shadowCells) && item.shadowCells.length === expectedLen
+          ? item.shadowCells.map((v: number) => (v ? 1 : 0))
+          : resizeMask(base.shadowCells, base.w, base.h, w, h),
+        collisionCells: Array.isArray(item.collisionCells) && item.collisionCells.length === expectedLen
+          ? item.collisionCells.map((v: number) => (v ? 1 : 0))
+          : resizeMask(base.collisionCells, base.w, base.h, w, h),
+      });
+    }
+    return [...byId.values()];
+  } catch {
+    return DEFAULT_ENTITIES.map(cloneEntity);
+  }
+}
+
+export function loadEntityMap(): Map<string, EntityDef> {
+  const map = new Map<string, EntityDef>();
+  for (const e of loadEntities()) map.set(e.id, e);
+  return map;
+}
+
+export function saveEntities(entities: EntityDef[]): void {
+  try {
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(entities));
+  } catch {
+    // Ignore quota errors
+  }
+}
+
+export function resetEntities(): EntityDef[] {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+  } catch {
+    // Ignore storage errors
+  }
+  return DEFAULT_ENTITIES.map(cloneEntity);
+}

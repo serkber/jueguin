@@ -1,0 +1,73 @@
+{
+  "character": {
+    "id": "e8da0fab-c0c4-41de-b292-19d3c34f189e",
+    "name": "Idle",
+    "prompt": "friendly cute boar pixel art",
+    "size": {
+      "width": 32,
+      "height": 32
+    },
+    "directions": 4,
+    "view": "high top-down"
+  },
+  "spritesheet": {
+    "path": "friendly_cute_boar_pixel-Idle.png",
+    "cell_size": {
+      "width": 48,
+      "height": 48
+    },
+    "sheet_size": {
+      "width": 288,
+      "height": 240
+    },
+    "columns": 6,
+    "pivot": "cell-center",
+    "rows": [
+      {
+        "row": 0,
+        "type": "rotations",
+        "frame_count": 4,
+        "directions": [
+          "south",
+          "west",
+          "east",
+          "north"
+        ]
+      },
+      {
+        "row": 1,
+        "type": "animation",
+        "frame_count": 6,
+        "animation": "Walk",
+        "animation_group_id": "9951567d-c1ec-4012-a996-1358ff09ca87",
+        "direction": "south"
+      },
+      {
+        "row": 2,
+        "type": "animation",
+        "frame_count": 6,
+        "animation": "Walk",
+        "animation_group_id": "9951567d-c1ec-4012-a996-1358ff09ca87",
+        "direction": "west"
+      },
+      {
+        "row": 3,
+        "type": "animation",
+        "frame_count": 6,
+        "animation": "Walk",
+        "animation_group_id": "9951567d-c1ec-4012-a996-1358ff09ca87",
+        "direction": "east"
+      },
+      {
+        "row": 4,
+        "type": "animation",
+        "frame_count": 6,
+        "animation": "Walk",
+        "animation_group_id": "9951567d-c1ec-4012-a996-1358ff09ca87",
+        "direction": "north"
+      }
+    ]
+  },
+  "export_version": "1.0",
+  "export_date": "2026-12-12T08:08:25.794167+00:00"
+}

@@ -1,0 +1,12 @@
+{
+  "image": "hero.png",
+  "frameWidth": 52,
+  "frameHeight": 52,
+  "columns": 4,
+  "rows": [
+    "down",
+    "left",
+    "right",
+    "up"
+  ]
+}

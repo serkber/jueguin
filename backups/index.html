@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Jueguin</title>
+    <style>
+      :root {
+        --bg-panel: rgba(20, 20, 22, 0.94);
+        --bg-input: #1f1f23;
+        --bg-hover: #28282d;
+        --line: rgba(255, 255, 255, 0.06);
+        --line-outer: rgba(255, 255, 255, 0.09);
+        --line-input: rgba(255, 255, 255, 0.10);
+        --text: #e4e4e7;
+        --muted: #82828b;
+        --dim: #5c5c66;
+        --err: #e57373;
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0; height: 100%; background: #0e0e10; overflow: hidden;
+        font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+        color: var(--text);
+      }
+      canvas#game { display: block; width: 100vw; height: 100vh; }
+
+      #hud {
+        position: fixed; top: 8px; left: 8px; color: #d4d4d8;
+        font: 11px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+        background: rgba(18, 18, 20, 0.85); border: 1px solid var(--line-outer);
+        padding: 5px 8px; border-radius: 3px; white-space: pre-wrap;
+        user-select: text; -webkit-user-select: text; cursor: text;
+        max-width: calc(100vw - 430px);
+      }
+      #hud:empty { display: none; }
+
+      /* Selectable Error Console (__DEBUG__ only) */
+      #error-panel {
+        position: fixed; top: 60px; left: 8px; z-index: 40;
+        width: min(580px, calc(100vw - 430px)); max-height: calc(100vh - 76px);
+        background: #181214; border: 1px solid rgba(229, 115, 115, 0.35); border-radius: 4px;
+        display: flex; flex-direction: column; overflow: hidden;
+      }
+      #error-panel.hidden { display: none; }
+      .err-header {
+        display: flex; justify-content: space-between; align-items: center; gap: 8px;
+        padding: 6px 10px; background: #241618; border-bottom: 1px solid rgba(229, 115, 115, 0.2);
+        font-weight: 600; color: #f2b8b5; font-size: 11.5px;
+      }
+      #error-list {
+        overflow-y: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
+        user-select: text; -webkit-user-select: text;
+      }
+      .err-item {
+        border-bottom: 1px solid rgba(255, 255, 255, 0.05); padding-bottom: 6px;
+      }
+      .err-item:last-child { border-bottom: none; padding-bottom: 0; }
+      .err-item-head { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
+      .err-src {
+        font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
+        color: #e57373;
+      }
+      .err-count {
+        font-family: ui-monospace, Consolas, monospace; font-size: 10px; color: var(--muted);
+      }
+      .err-pre {
+        margin: 0; font: 11px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+        color: #f2b8b5; white-space: pre-wrap; word-break: break-word;
+        user-select: text; -webkit-user-select: text; cursor: text;
+      }
+
+      /* Minimalist Developer Inspector Panel (flat sections, subtle hairlines, zero nested card clutter) */
+      #debug-root {
+        position: fixed; top: 8px; right: 8px; bottom: 8px; width: 400px;
+        max-width: calc(100vw - 16px);
+        background: var(--bg-panel); border: 1px solid var(--line-outer); border-radius: 4px;
+        display: flex; flex-direction: column; overflow: hidden;
+        font-variant-numeric: tabular-nums;
+      }
+      #debug-root:empty { display: none; }
+      #debug-root.collapsed { bottom: auto; }
+      #debug-root.collapsed .dbg-body { display: none; }
+
+      .dbg-header {
+        display: flex; justify-content: space-between; align-items: center;
+        padding: 7px 11px; border-bottom: 1px solid var(--line);
+      }
+      .dbg-title { font-weight: 600; font-size: 11.5px; color: #f4f4f5; display: flex; align-items: center; gap: 6px; }
+      .dbg-hint { color: var(--dim); font-weight: 400; font-size: 10.5px; font-family: ui-monospace, Consolas, monospace; }
+      .dbg-header-actions { display: flex; align-items: center; gap: 6px; }
+      .dbg-link {
+        color: var(--muted); text-decoration: none; font-size: 11px;
+        padding: 2px 6px; border: 1px solid var(--line-input); border-radius: 3px;
+      }
+      .dbg-link:hover { color: var(--text); background: var(--bg-hover); }
+
+      .dbg-metrics {
+        display: grid; grid-template-columns: repeat(5, 1fr); gap: 6px;
+        padding: 6px 11px; border-bottom: 1px solid var(--line); background: rgba(0, 0, 0, 0.18);
+      }
+      .metric { display: flex; flex-direction: column; }
+      .m-lbl { font-size: 9.5px; color: var(--muted); }
+      .m-val { font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #f4f4f5; }
+
+      .dbg-body { flex: 1; display: flex; flex-direction: column; overflow: hidden; }
+      .dbg-tabs { display: flex; border-bottom: 1px solid var(--line); padding: 0 6px; gap: 4px; }
+      .dbg-tab {
+        padding: 7px 9px; background: transparent; color: var(--muted);
+        border: none; border-bottom: 1px solid transparent; cursor: pointer;
+        font: inherit; font-weight: 500; font-size: 11.5px; margin-bottom: -1px;
+      }
+      .dbg-tab:hover { color: var(--text); }
+      .dbg-tab.active { color: #fff; border-bottom-color: #d4d4d8; }
+
+      .dbg-pane {
+        flex: 1; overflow-y: auto; display: flex; flex-direction: column;
+      }
+      .dbg-pane.hidden { display: none; }
+
+      /* Flat flush sections divided only by a 1px hairline */
+      .dbg-sec {
+        padding: 10px 12px; border-bottom: 1px solid var(--line);
+        display: flex; flex-direction: column; gap: 6px;
+      }
+      .dbg-sec:last-child { border-bottom: none; }
+      .sec-title {
+        font-size: 10.5px; font-weight: 600; text-transform: uppercase;
+        letter-spacing: 0.05em; color: var(--muted);
+        display: flex; justify-content: space-between; align-items: center;
+        margin-bottom: 1px;
+      }
+
+      .row-between { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+      .btn-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+      .slider-row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; }
+      .slider-row .s-lbl { color: var(--muted); min-width: 78px; }
+      .slider-row input[type="range"] {
+        flex: 1; accent-color: #a1a1aa; height: 3px; cursor: pointer;
+      }
+      .chk-row {
+        display: flex; align-items: center; gap: 7px; cursor: pointer;
+        font-size: 11.5px; color: #d4d4d8;
+      }
+      .chk-row input[type="checkbox"] { accent-color: #a1a1aa; margin: 0; }
+      .mono { font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+      .muted { color: var(--muted); }
+
+      .dbg-btn, select {
+        font: inherit; font-size: 11px; color: var(--text); background: var(--bg-input);
+        border: 1px solid var(--line-input); border-radius: 3px; padding: 3px 7px; cursor: pointer;
+      }
+      .dbg-btn:hover, select:hover { background: var(--bg-hover); border-color: rgba(255, 255, 255, 0.18); }
+      .dbg-btn.mini { padding: 2px 6px; font-size: 11px; }
+      .dbg-btn.active { background: #323238; border-color: rgba(255, 255, 255, 0.28); color: #fff; }
+      input[type="color"] {
+        width: 24px; height: 20px; padding: 0; border: 1px solid var(--line-input);
+        border-radius: 3px; background: transparent; cursor: pointer;
+      }
+      input[type="color"]::-webkit-color-swatch-wrapper { padding: 2px; }
+      input[type="color"]::-webkit-color-swatch { border: none; border-radius: 2px; }
+
+      /* Render Inspector Detail View */
+      .dc-detail { display: flex; flex-direction: column; flex: 1; }
+      .dc-cmd {
+        font-family: ui-monospace, Consolas, monospace; font-size: 11px;
+        background: rgba(0, 0, 0, 0.28); border: 1px solid var(--line); border-radius: 3px;
+        padding: 4px 7px; color: #d4d4d8; overflow-x: auto;
+      }
+      .kv-grid {
+        display: grid; grid-template-columns: 104px 1fr; gap: 4px 10px;
+        font-size: 11.5px; align-items: baseline;
+      }
+      .kv-k { color: var(--muted); font-size: 11px; }
+      .kv-v { font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: #d4d4d8; word-break: break-word; }
+      .kv-v code { color: #f4f4f5; }
+
+      .tag {
+        font-size: 10px; padding: 1px 5px; border-radius: 2px;
+        background: rgba(255, 255, 255, 0.07); color: #d4d4d8;
+        font-family: ui-monospace, Consolas, monospace;
+      }
+
+      .tex-preview-stage {
+        height: 156px; background-color: #111113;
+        background-image:
+          linear-gradient(45deg, #18181b 25%, transparent 25%),
+          linear-gradient(-45deg, #18181b 25%, transparent 25%),
+          linear-gradient(45deg, transparent 75%, #18181b 75%),
+          linear-gradient(-45deg, transparent 75%, #18181b 75%);
+        background-size: 12px 12px;
+        background-position: 0 0, 0 6px, 6px -6px, -6px 0;
+        border: 1px solid var(--line); border-radius: 3px;
+        display: flex; align-items: center; justify-content: center; padding: 6px; overflow: hidden;
+      }
+      #dc-tex-canvas {
+        image-rendering: pixelated; max-width: 100%; max-height: 100%; display: block;
+      }
+
+      /* Live WGSL Editor */
+      .wgsl-wrap { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; flex: 1; }
+      .wgsl-editor {
+        flex: 1; min-height: 290px; width: 100%; resize: none;
+        background: #101012; color: #d4d4d8; border: 1px solid var(--line-input); border-radius: 3px;
+        padding: 8px 9px; font: 11px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+        outline: none; white-space: pre; overflow: auto;
+      }
+      .wgsl-editor:focus { border-color: rgba(255, 255, 255, 0.25); }
+      .wgsl-status {
+        font: 11px/1.35 ui-monospace, Consolas, monospace; white-space: pre-wrap;
+        word-break: break-word; flex: 1; color: var(--muted);
+        user-select: text; -webkit-user-select: text; cursor: text;
+      }
+      .wgsl-status.err { color: var(--err); }
+    </style>
+  </head>
+  <body>
+    <canvas id="game"></canvas>
+    <div id="hud"></div>
+    <section id="error-panel" class="hidden">
+      <div class="err-header">
+        <span>Errors</span>
+        <div class="btn-row">
+          <button id="err-copy" class="dbg-btn mini">Copy</button>
+          <button id="err-clear" class="dbg-btn mini">Dismiss</button>
+        </div>
+      </div>
+      <div id="error-list"></div>
+    </section>
+    <aside id="debug-root"></aside>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

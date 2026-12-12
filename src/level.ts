@@ -1,0 +1,1225 @@
+// Abandoned Village test level using:
+//   - public/library/ninja-world/map/tileset_village_abandoned.png (buildings, ruins, trees, statues, props)
+//   - public/library/ninja-world/map/tileset_floor.png (companion forest grass & dirt paths)
+//   - public/library/ninja-adventure/characters/7.png (player & optional stress-test clones)
+//   - public/library/ninja-world/character/Shadow.png (character drop shadow)
+//   - public/library/ninja-adventure/fx/18.png (smoke puff strip used when a prop is destroyed)
+
+import { loadTextureInfo, type TextureInfo } from './gpu';
+import type { SpriteBatcher } from './spriteBatcher';
+import { isDown } from './input';
+import { COLLISION_SOLID, TileCollisionGrid, type TileCell } from './collision';
+import {
+  ENTITY_CELL_PX,
+  ENTITY_SUBDIV,
+  ENTITY_TILE,
+  loadEntityMapAsync,
+  type EntityDef,
+} from './entities';
+
+const VILLAGE_ALBEDO_URL = '/library/ninja-world/map/tileset_village_abandoned.png';
+const VILLAGE_NORMAL_URL = '/library/ninja-world/map/tileset_village_abandoned_n.png';
+
+export const TILE = ENTITY_TILE;
+export const COLLISION_SUBDIV = ENTITY_SUBDIV; // 8x8px sub-tile collision cells (2x2 per 16px visual tile)
+export const COLLISION_CELL = ENTITY_CELL_PX;
+
+export type LevelId = 'village' | 'preview';
+
+export const LEVEL_LIST: { id: LevelId; name: string }[] = [
+  { id: 'village', name: 'Abandoned Village' },
+  { id: 'preview', name: 'Preview (3 Props)' },
+];
+
+export interface PlacedProp {
+  id: number;
+  stamp: EntityDef;
+  x: number; // bottom-center world X in pixels
+  y: number; // bottom-center world Y in pixels (also Y-sort baseline!)
+  /** Runtime roaming state for animated entities with `sprite.wander` (e.g. animals). */
+  roam?: RoamState;
+}
+
+interface RoamState {
+  homeX: number;
+  homeY: number;
+  dir: FacingDir;
+  moving: boolean;
+  animTime: number;
+  /** Seconds left in the current idle pause or walk leg. */
+  timer: number;
+  targetX: number;
+  targetY: number;
+}
+
+/** One animated smoke puff spawned when a prop is destroyed (ninja-adventure/fx/18.png, 6 frames of 32x32). */
+interface SmokePuff {
+  x: number;       // center world X
+  y: number;       // center world Y
+  vx: number;      // drift velocity (world px/sec)
+  vy: number;
+  delay: number;   // seconds before the puff appears (staggers the cloud)
+  age: number;     // seconds since the puff appeared
+  size: number;    // rendered size in world px
+}
+
+const SMOKE_FRAMES = 6;
+const SMOKE_FRAME_PX = 32;
+const SMOKE_FPS = 12;
+const SMOKE_LIFETIME = SMOKE_FRAMES / SMOKE_FPS;
+
+/** Reach of the player's melee hit box in front of their feet (world px). */
+const ATTACK_REACH = 10;
+const ATTACK_BOX_HALF = 6;
+
+/** "Build placed" animation (characters/7.png): row 5 = jump pose per direction, row 6 col 1 = arms-raised pose. */
+const PLACE_ANIM_TIME = 0.55;
+const PLACE_JUMP_TIME = 0.18;
+const PLACE_JUMP_HEIGHT = 4;
+
+interface GroundTile {
+  col: number;
+  row: number;
+  x: number; // top-left world X
+  y: number; // top-left world Y
+}
+
+export interface FireflyLightSettings {
+  castShadows: boolean;
+  intensity: number;
+  shadowColor: [number, number, number];
+  shadowIntensity: number;
+  radius: number;
+  avgZ: number;
+  zAmp: number;
+  speedScale: number;
+  windAngleDeg: number;
+}
+
+interface Firefly {
+  x: number;
+  y: number;
+  driftSpeed: number;
+  flutterAmp: number;
+  flutterFreq: number;
+  zOffset: number;
+  zSpeed: number;
+  zPhase: number;
+  phase: number;
+  rgb: [number, number, number];
+  color: [number, number, number, number];
+}
+
+const FIREFLY_PALETTE: [number, number, number][] = [
+  [1.00, 0.78, 0.24], // warm gold
+  [0.22, 0.92, 1.00], // electric cyan
+  [1.00, 0.34, 0.72], // neon magenta
+  [0.32, 1.00, 0.56], // emerald green
+  [1.00, 0.48, 0.22], // coral amber
+  [0.64, 0.44, 1.00], // soft violet
+  [0.42, 0.76, 1.00], // sky azure
+  [0.86, 1.00, 0.28], // lime chartreuse
+  [1.00, 0.32, 0.38], // ruby crimson
+  [0.24, 1.00, 0.84], // seafoam mint
+  [1.00, 0.66, 0.88], // blossom pink
+  [1.00, 0.90, 0.48], // pale lemon
+];
+
+interface StressWalker {
+  x: number;
+  y: number;
+  vx: number;
+  vy: number;
+  phase: number;
+}
+
+// Direction columns in ninja-adventure/characters/7.png (64x112 = 4 cols x 7 rows of 16x16):
+// Col 0 = Down, Col 1 = Up, Col 2 = Left, Col 3 = Right
+export type FacingDir = 'down' | 'up' | 'left' | 'right';
+const DIR_COL: Record<FacingDir, number> = { down: 0, up: 1, left: 2, right: 3 };
+
+/** UVs of frame (col, row) in a spritesheet with `fw x fh` px frames (epsilon-inset like uvFromTiles). */
+function frameUv(tex: TextureInfo, col: number, row: number, fw: number, fh: number): [number, number, number, number] {
+  const epsX = 0.02 / tex.width;
+  const epsY = 0.02 / tex.height;
+  return [
+    (col * fw) / tex.width + epsX,
+    (row * fh) / tex.height + epsY,
+    ((col + 1) * fw) / tex.width - epsX,
+    ((row + 1) * fh) / tex.height - epsY,
+  ];
+}
+
+function uvFromTiles(tex: TextureInfo, col: number, row: number, wTiles = 1, hTiles = 1): [number, number, number, number] {
+  // Inset by a tiny epsilon (0.02 px) to prevent adjacent tile bleeding at sub-pixel boundaries
+  const epsX = 0.02 / tex.width;
+  const epsY = 0.02 / tex.height;
+  return [
+    (col * TILE) / tex.width + epsX,
+    (row * TILE) / tex.height + epsY,
+    ((col + wTiles) * TILE) / tex.width - epsX,
+    ((row + hTiles) * TILE) / tex.height - epsY,
+  ];
+}
+
+export class VillageLevel {
+  mapCols = 34;
+  mapRows = 24;
+  worldWidth = this.mapCols * TILE;
+  worldHeight = this.mapRows * TILE;
+  currentLevelId: LevelId = 'village';
+
+  readonly player = {
+    x: 17 * TILE,
+    y: 13 * TILE,
+    halfW: 5, // AABB half-width at feet (10x8 px box)
+    halfH: 4, // AABB half-height at feet
+    speed: 78, // world pixels/sec (~4.9 tiles/sec, classic 16-bit RPG pace)
+    dir: 'down' as FacingDir,
+    animTime: 0,
+    moving: false,
+    attackTimer: 0,
+    placeTimer: 0, // > 0 while playing the "build placed" animation (jump -> arms raised)
+  };
+
+  /** When false (e.g. in build mode), Space neither swings nor destroys props. */
+  attackEnabled = true;
+
+  showFireflies = false;
+  enableYSort = true;
+  collisionsEnabled = true;
+  showColliders = false;
+  collisionGrid = new TileCollisionGrid(34 * COLLISION_SUBDIV, 24 * COLLISION_SUBDIV, COLLISION_CELL);
+  private nextPropId = 1;
+  private entityDefs: Map<string, EntityDef>;
+  private fireflyTime = 0;
+  readonly fireflyLights: FireflyLightSettings = {
+    castShadows: true,
+    intensity: 1.25,
+    shadowColor: [0.06, 0.08, 0.22],
+    shadowIntensity: 0.0,
+    radius: 46,
+    avgZ: 28,
+    zAmp: 14,
+    speedScale: 1.0,
+    windAngleDeg: 15,
+  };
+  private stressWalkers: StressWalker[] = [];
+
+  private groundTiles: GroundTile[] = [];
+  private groundDecals: GroundTile[] = [];
+  private props: PlacedProp[] = [];
+  private fireflies: Firefly[] = [];
+  private smokePuffs: SmokePuff[] = [];
+  private attackHeld = false;
+  /** Called after a prop is destroyed by a player hit (e.g. for HUD feedback). */
+  onPropDestroyed: ((p: PlacedProp) => void) | null = null;
+  private readonly heroUvs: [number, number, number, number][][] = [];
+  private static readonly WALKER_TINT: [number, number, number, number] = [0.85, 0.95, 1.0, 1.0];
+
+  private constructor(
+    readonly texVillage: TextureInfo,
+    readonly texFloor: TextureInfo,
+    readonly texHero: TextureInfo,
+    readonly texShadow: TextureInfo,
+    readonly texSmoke: TextureInfo,
+    entityDefs: Map<string, EntityDef>,
+    private readonly entityTextures: Map<string, TextureInfo>,
+  ) {
+    this.entityDefs = entityDefs;
+    for (let col = 0; col < 4; col++) {
+      const colUvs: [number, number, number, number][] = [];
+      for (let row = 0; row < 5; row++) {
+        colUvs.push(uvFromTiles(texHero, col, row, 1, 1));
+      }
+      this.heroUvs.push(colUvs);
+    }
+    this.setLevel('village');
+  }
+
+  setLevel(id: LevelId): void {
+    this.currentLevelId = id;
+    this.groundTiles.length = 0;
+    this.groundDecals.length = 0;
+    this.props.length = 0;
+    this.fireflies.length = 0;
+    this.smokePuffs.length = 0;
+    this.nextPropId = 1;
+
+    if (id === 'preview') {
+      this.mapCols = 16;
+      this.mapRows = 12;
+      this.worldWidth = this.mapCols * TILE;
+      this.worldHeight = this.mapRows * TILE;
+      this.collisionGrid = new TileCollisionGrid(this.mapCols * COLLISION_SUBDIV, this.mapRows * COLLISION_SUBDIV, COLLISION_CELL);
+      this.buildPreviewLayout();
+      this.player.x = 8 * TILE;
+      this.player.y = 9.5 * TILE;
+    } else {
+      this.mapCols = 34;
+      this.mapRows = 24;
+      this.worldWidth = this.mapCols * TILE;
+      this.worldHeight = this.mapRows * TILE;
+      this.collisionGrid = new TileCollisionGrid(this.mapCols * COLLISION_SUBDIV, this.mapRows * COLLISION_SUBDIV, COLLISION_CELL);
+      this.buildVillageLayout();
+      this.player.x = 17 * TILE;
+      this.player.y = 13 * TILE;
+    }
+    this.rebuildCollisionGrid();
+
+    this.player.dir = 'down';
+    this.player.moving = false;
+    this.player.animTime = 0;
+
+    // Keep any active stress-test walkers inside the new level bounds
+    for (const w of this.stressWalkers) {
+      w.x = Math.max(TILE * 2, Math.min(this.worldWidth - TILE * 2, w.x));
+      w.y = Math.max(TILE * 2, Math.min(this.worldHeight - TILE * 2, w.y));
+    }
+  }
+
+  static async load(device: GPUDevice): Promise<VillageLevel> {
+    const [texVillage, texVillageNormal, texFloor, texHero, texShadow, texSmoke, entityDefs] = await Promise.all([
+      loadTextureInfo(device, '/library/ninja-world/map/tileset_village_abandoned.png', 'tileset_village_abandoned.png'),
+      loadTextureInfo(device, '/library/ninja-world/map/tileset_village_abandoned_n.png', 'tileset_village_abandoned_n.png'),
+      loadTextureInfo(device, '/library/ninja-world/map/tileset_floor.png', 'tileset_floor.png'),
+      loadTextureInfo(device, '/library/ninja-adventure/characters/7.png', 'characters/7.png'),
+      loadTextureInfo(device, '/library/ninja-world/character/Shadow.png', 'Shadow.png'),
+      loadTextureInfo(device, '/library/ninja-adventure/fx/18.png', 'fx/18.png (smoke)'),
+      loadEntityMapAsync(),
+    ]);
+    texVillage.normalMap = texVillageNormal;
+
+    // Entities with their own spritesheet (e.g. animals) get their own texture (+ optional normal map)
+    const entityTextures = new Map<string, TextureInfo>([[VILLAGE_ALBEDO_URL, texVillage]]);
+    for (const def of entityDefs.values()) {
+      if (!def.albedoUrl || entityTextures.has(def.albedoUrl)) continue;
+      try {
+        const tex = await loadTextureInfo(device, def.albedoUrl, def.albedoUrl.split('/').pop());
+        if (def.normalUrl && def.normalUrl !== VILLAGE_NORMAL_URL) {
+          tex.normalMap = await loadTextureInfo(device, def.normalUrl, def.normalUrl.split('/').pop()).catch(() => undefined);
+        }
+        entityTextures.set(def.albedoUrl, tex);
+      } catch (err) {
+        console.warn(`Entity '${def.id}': failed to load ${def.albedoUrl}, using the village tileset`, err);
+      }
+    }
+    return new VillageLevel(texVillage, texFloor, texHero, texShadow, texSmoke, entityDefs, entityTextures);
+  }
+
+  /** Albedo texture used to draw an entity (falls back to the village tileset). */
+  getEntityTexture(def: EntityDef): TextureInfo {
+    return this.entityTextures.get(def.albedoUrl) ?? this.texVillage;
+  }
+
+  /**
+   * Static (non-animated) sprite rect for an entity: texture, UVs, size in px and the downward
+   * baseline offset. Animated entities use their idle-down frame. Used by the build-mode ghost.
+   */
+  getEntityStaticSprite(def: EntityDef): { tex: TextureInfo; uv: [number, number, number, number]; width: number; height: number; offsetY: number } {
+    const tex = this.getEntityTexture(def);
+    const s = def.sprite;
+    if (s) {
+      return {
+        tex,
+        uv: frameUv(tex, s.idle.cols.down, s.idle.row, s.frameW, s.frameH),
+        width: s.frameW,
+        height: s.frameH,
+        offsetY: s.footOffset ?? 0,
+      };
+    }
+    return { tex, uv: uvFromTiles(tex, def.col, def.row, def.w, def.h), width: def.w * TILE, height: def.h * TILE, offsetY: 0 };
+  }
+
+  /** Creates a placed prop, attaching roaming state for entities that wander. */
+  private makeProp(stamp: EntityDef, x: number, y: number): PlacedProp {
+    const prop: PlacedProp = { id: this.nextPropId++, stamp, x, y };
+    if (stamp.sprite?.wander) {
+      prop.roam = {
+        homeX: x, homeY: y, dir: 'down', moving: false,
+        animTime: Math.random() * 10, timer: 0.5 + Math.random() * 2, targetX: x, targetY: y,
+      };
+    }
+    return prop;
+  }
+
+  setStressCount(count: number): void {
+    const clamped = Math.max(0, Math.min(6000, Math.floor(count)));
+    while (this.stressWalkers.length < clamped) {
+      const angle = Math.random() * Math.PI * 2;
+      const spd = 20 + Math.random() * 45;
+      this.stressWalkers.push({
+        x: TILE * 2 + Math.random() * (this.worldWidth - TILE * 4),
+        y: TILE * 2 + Math.random() * (this.worldHeight - TILE * 4),
+        vx: Math.cos(angle) * spd,
+        vy: Math.sin(angle) * spd,
+        phase: Math.random() * 10,
+      });
+    }
+    this.stressWalkers.length = clamped;
+  }
+
+  getStressCount(): number {
+    return this.stressWalkers.length;
+  }
+
+  /** Computes the 8x8px sub-tile collision cells occupied by a prop's EntityDef collision mask. */
+  getPropCells(p: PlacedProp): TileCell[] {
+    const s = p.stamp;
+    const gw = s.w * COLLISION_SUBDIV;
+    const gh = s.h * COLLISION_SUBDIV;
+    const leftCell = Math.round((p.x - (s.w * TILE) * 0.5) / COLLISION_CELL);
+    const topCell = Math.round((p.y - s.h * TILE) / COLLISION_CELL);
+    const cells: TileCell[] = [];
+
+    for (let r = 0; r < gh; r++) {
+      for (let c = 0; c < gw; c++) {
+        if (s.collisionCells[r * gw + c]) {
+          cells.push({ col: leftCell + c, row: topCell + r });
+        }
+      }
+    }
+    return cells;
+  }
+
+  /** Rebuilds the derived tile collision grid from all placed props (called on load / drag / build). */
+  rebuildCollisionGrid(): void {
+    this.collisionGrid.clear();
+    for (let i = 0; i < this.props.length; i++) {
+      const p = this.props[i];
+      const cells = this.getPropCells(p);
+      if (cells.length > 0) {
+        this.collisionGrid.stampProp(p.id, cells);
+      }
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Base Builder API (used by BuildController in src/buildMode.ts)
+  // ---------------------------------------------------------------------------
+
+  /** Entity definitions the player can build (everything except flat ground decals). */
+  getBuildableDefs(): EntityDef[] {
+    const out: EntityDef[] = [];
+    for (const def of this.entityDefs.values()) {
+      if (def.category !== 'decal') out.push(def);
+    }
+    return out;
+  }
+
+  /** Collision cells a prop of `stamp` would occupy if its bottom-center were placed at (x, y). */
+  getCellsFor(stamp: EntityDef, x: number, y: number): TileCell[] {
+    return this.getPropCells({ id: -1, stamp, x, y });
+  }
+
+  /**
+   * Returns true if `stamp` can be placed with its bottom-center at (x, y):
+   * the sprite stays inside the world, its collision cells are free, and it doesn't trap the player.
+   */
+  canPlaceProp(stamp: EntityDef, x: number, y: number): boolean {
+    const halfW = (stamp.w * TILE) * 0.5;
+    const h = stamp.h * TILE;
+    if (x - halfW < 0 || x + halfW > this.worldWidth || y - h < 0 || y > this.worldHeight) return false;
+
+    const cells = this.getCellsFor(stamp, x, y);
+    if (!this.collisionGrid.canPlace(cells)) return false;
+
+    // Reject footprints overlapping the player's feet AABB
+    const pl = this.player;
+    const minC = Math.floor((pl.x - pl.halfW) / COLLISION_CELL);
+    const maxC = Math.floor((pl.x + pl.halfW - 0.001) / COLLISION_CELL);
+    const minR = Math.floor((pl.y - pl.halfH * 2) / COLLISION_CELL);
+    const maxR = Math.floor((pl.y - 0.001) / COLLISION_CELL);
+    for (const c of cells) {
+      if (c.col >= minC && c.col <= maxC && c.row >= minR && c.row <= maxR) return false;
+    }
+    return true;
+  }
+
+  /** Places a new prop and stamps its collision cells. Returns null if the spot is invalid. */
+  placeProp(stamp: EntityDef, x: number, y: number): PlacedProp | null {
+    if (!this.canPlaceProp(stamp, x, y)) return null;
+    const prop = this.makeProp(stamp, x, y);
+    this.props.push(prop);
+    const cells = this.getPropCells(prop);
+    if (cells.length > 0) this.collisionGrid.stampProp(prop.id, cells);
+    this.player.placeTimer = PLACE_ANIM_TIME;
+    this.player.attackTimer = 0;
+    this.spawnSmokeCloud(prop, true);
+    return prop;
+  }
+
+  /** Removes a prop, clears its collision cells and spawns a smoke cloud over it. */
+  destroyProp(prop: PlacedProp): void {
+    const idx = this.props.indexOf(prop);
+    if (idx < 0) return;
+    this.props.splice(idx, 1);
+    this.collisionGrid.clearProp(prop.id, this.getPropCells(prop));
+    this.spawnSmokeCloud(prop);
+    this.onPropDestroyed?.(prop);
+  }
+
+  /** Finds the prop hit by a melee swing from the player's feet in the facing direction. */
+  findPropInAttackRange(): PlacedProp | null {
+    const pl = this.player;
+    const feetX = pl.x;
+    const feetY = pl.y - pl.halfH;
+    let hx = feetX;
+    let hy = feetY;
+    if (pl.dir === 'left') hx -= ATTACK_REACH;
+    else if (pl.dir === 'right') hx += ATTACK_REACH;
+    else if (pl.dir === 'up') hy -= ATTACK_REACH;
+    else hy += ATTACK_REACH;
+
+    const x0 = hx - ATTACK_BOX_HALF;
+    const x1 = hx + ATTACK_BOX_HALF;
+    const y0 = hy - ATTACK_BOX_HALF;
+    const y1 = hy + ATTACK_BOX_HALF;
+
+    // 1. Collision footprint hits (exact, via the sub-tile occupant grid)
+    const g = this.collisionGrid;
+    let bestId = -1;
+    let bestDist = Infinity;
+    for (let r = Math.floor(y0 / COLLISION_CELL); r <= Math.floor((y1 - 0.001) / COLLISION_CELL); r++) {
+      for (let c = Math.floor(x0 / COLLISION_CELL); c <= Math.floor((x1 - 0.001) / COLLISION_CELL); c++) {
+        const id = g.getOccupantAt(c, r);
+        if (id < 0) continue;
+        const d = Math.hypot((c + 0.5) * COLLISION_CELL - feetX, (r + 0.5) * COLLISION_CELL - feetY);
+        if (d < bestDist) {
+          bestDist = d;
+          bestId = id;
+        }
+      }
+    }
+    if (bestId >= 0) {
+      for (const p of this.props) if (p.id === bestId) return p;
+    }
+
+    // 2. Fallback for props without collision cells: overlap with the bottom tile of the sprite
+    let best: PlacedProp | null = null;
+    bestDist = Infinity;
+    for (const p of this.props) {
+      const halfW = (p.stamp.w * TILE) * 0.5;
+      if (x1 < p.x - halfW || x0 > p.x + halfW || y1 < p.y - TILE || y0 > p.y) continue;
+      const d = Math.hypot(p.x - feetX, p.y - feetY);
+      if (d < bestDist) {
+        bestDist = d;
+        best = p;
+      }
+    }
+    return best;
+  }
+
+  /** Smoke cloud over a prop; `dust` = small puffs along the base only (used when a prop is placed). */
+  private spawnSmokeCloud(prop: PlacedProp, dust = false): void {
+    const w = prop.stamp.w * TILE;
+    const h = prop.stamp.h * TILE;
+    // Bigger props get more puffs, scattered over the lower 2/3 of the sprite
+    const count = dust
+      ? 2 + prop.stamp.w
+      : Math.min(14, 3 + Math.round((prop.stamp.w * prop.stamp.h) / 2));
+    for (let i = 0; i < count; i++) {
+      const fx = (Math.random() - 0.5) * w * (dust ? 1.0 : 0.85);
+      const fy = dust ? -Math.random() * 4 : -Math.random() * h * 0.7;
+      this.smokePuffs.push({
+        x: prop.x + fx,
+        y: prop.y - 4 + fy,
+        vx: fx * 0.6 + (Math.random() - 0.5) * 10,
+        vy: -8 - Math.random() * 14,
+        delay: i === 0 ? 0 : Math.random() * 0.18,
+        age: 0,
+        size: dust ? 10 + Math.random() * 6 : 18 + Math.random() * 14 + Math.min(w, h) * 0.12,
+      });
+    }
+  }
+
+  private updateSmoke(dt: number): void {
+    let n = 0;
+    for (let i = 0; i < this.smokePuffs.length; i++) {
+      const s = this.smokePuffs[i];
+      if (s.delay > 0) {
+        s.delay -= dt;
+      } else {
+        s.age += dt;
+        s.x += s.vx * dt;
+        s.y += s.vy * dt;
+        s.vx *= Math.exp(-3 * dt);
+        s.vy *= Math.exp(-2 * dt);
+      }
+      if (s.age < SMOKE_LIFETIME) this.smokePuffs[n++] = s;
+    }
+    this.smokePuffs.length = n;
+  }
+
+  /** Picks the frontmost prop (largest Y baseline) whose bounding box contains (worldX, worldY). */
+  pickPropAt(worldX: number, worldY: number): PlacedProp | null {
+    let best: PlacedProp | null = null;
+    for (let i = 0; i < this.props.length; i++) {
+      const p = this.props[i];
+      const halfW = (p.stamp.w * TILE) * 0.5;
+      const h = p.stamp.h * TILE;
+      if (
+        worldX >= p.x - halfW &&
+        worldX <= p.x + halfW &&
+        worldY >= p.y - h &&
+        worldY <= p.y
+      ) {
+        if (!best || p.y >= best.y) best = p;
+      }
+    }
+    return best;
+  }
+
+  private buildVillageLayout(): void {
+    // Deterministic PRNG so the village looks identical every reload
+    let seed = 1337;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    // Dirt road mask: central plaza + crossroad paths leading north/south/east/west
+    const isDirt = (c: number, r: number): boolean => {
+      const inPlaza = c >= 13 && c <= 20 && r >= 10 && r <= 15;
+      const inHorizRoad = r >= 12 && r <= 13 && c >= 3 && c <= 30;
+      const inVertRoad = c >= 16 && c <= 17 && r >= 4 && r <= 21;
+      return inPlaza || inHorizRoad || inVertRoad;
+    };
+
+    const grassVariants: [number, number][] = [
+      [11, 12], [11, 12], [11, 12], [15, 12],
+      [12, 12], [13, 12], [14, 12],
+    ];
+
+    const ent = (id: string): EntityDef => this.entityDefs.get(id)!;
+
+    // Build ground tile grid using 3x3 grass-to-dirt autotile box (cols 11..13, rows 7..9)
+    for (let r = 0; r < this.mapRows; r++) {
+      for (let c = 0; c < this.mapCols; c++) {
+        let col = 11, row = 12;
+        if (isDirt(c, r)) {
+          const n = isDirt(c, r - 1);
+          const s = isDirt(c, r + 1);
+          const w = isDirt(c - 1, r);
+          const e = isDirt(c + 1, r);
+
+          const dx = !w ? 0 : !e ? 2 : 1;
+          const dy = !n ? 0 : !s ? 2 : 1;
+          col = 11 + dx;
+          row = 7 + dy;
+
+          // Occasional pebble detail inside pure interior dirt tiles
+          if (dx === 1 && dy === 1 && rand() < 0.14) {
+            col = rand() < 0.5 ? 11 : 12;
+            row = 11;
+          }
+        } else {
+          const pick = grassVariants[Math.floor(rand() * grassVariants.length)];
+          col = pick[0];
+          row = pick[1];
+
+          // Scatter flat tufts and stepping stones from tileset_village_abandoned
+          if (rand() < 0.1) {
+            const decalIds = ['grassTuftA', 'grassTuftB', 'pebblesA', 'pebblesB', 'pebblesC'];
+            const d = ent(decalIds[Math.floor(rand() * decalIds.length)]);
+            this.groundDecals.push({ col: d.col, row: d.row, x: c * TILE, y: r * TILE });
+          }
+        }
+        this.groundTiles.push({ col, row, x: c * TILE, y: r * TILE });
+      }
+    }
+
+    // Place abandoned village buildings, shrines, statues, wells, ruins & surrounding forest trees
+    const addProp = (id: string, tileX: number, tileY: number) => {
+      const stamp = ent(id);
+      if (!stamp) return;
+      this.props.push(this.makeProp(stamp, tileX * TILE, tileY * TILE));
+    };
+
+    // Main village buildings around the central plaza
+    addProp('cabinWood', 10, 10.5);
+    addProp('cottageMoss', 23.5, 10.5);
+    addProp('stoneArch', 17, 4.5);
+    addProp('ruinShackA', 9.5, 17.5);
+    addProp('ruinShackB', 24, 18);
+
+    // Ancient statues, shrine & well inside/around the plaza
+    addProp('frogStatue', 17, 12.2);
+    addProp('golemStatue', 14.2, 9.5);
+    addProp('wellCovered', 20.5, 15);
+    addProp('wellOpen', 13.5, 15.5);
+    addProp('pillarTall', 15, 6);
+    addProp('pillarShort', 19, 6);
+    addProp('ruinedFence', 11.5, 11.5);
+    addProp('ruinedFence', 22.5, 11.5);
+
+    // Forest perimeter & overgrown trees/trunks/boulders (great for walking behind/in front of!)
+    addProp('treeTriple', 4, 5);
+    addProp('treeTripleMoss', 8.5, 4.5);
+    addProp('treeTriple', 25.5, 4.8);
+    addProp('treeTripleMoss', 30, 5.5);
+
+    addProp('treeTripleMoss', 3.5, 11);
+    addProp('treeTriple', 30.5, 11.2);
+    addProp('treeTriple', 4.2, 21);
+    addProp('treeTripleMoss', 11.5, 22);
+    addProp('treeTriple', 22.5, 22.2);
+    addProp('treeTripleMoss', 29.8, 21.5);
+
+    addProp('giantTrunk', 6.5, 16);
+    addProp('giantTrunk', 27.5, 16.5);
+    addProp('treeSingle', 6.5, 8.5);
+    addProp('treeSingleMoss', 27.5, 8.5);
+    addProp('treeSingle', 14, 19.5);
+    addProp('treeSingleMoss', 20, 19.8);
+
+    addProp('boulder', 7, 19.5);
+    addProp('boulder', 26.5, 20);
+    addProp('stumpA', 12, 14.5);
+    addProp('stumpB', 21.5, 13.8);
+
+    // Roaming animals (animated entities from public/library/custom/; skipped if the entity doesn't exist)
+    addProp('boar', 15, 16.5);
+    addProp('boar', 19.5, 17);
+
+    // 12 colored fireflies drifting across the village with the wind, wrapping at map bounds & oscillating in Z
+    for (let i = 0; i < 12; i++) {
+      const rgb = FIREFLY_PALETTE[i % FIREFLY_PALETTE.length];
+      this.fireflies.push({
+        x: (2 + rand() * (this.mapCols - 4)) * TILE,
+        y: (3 + rand() * (this.mapRows - 6)) * TILE,
+        driftSpeed: 18 + rand() * 14,
+        flutterAmp: 8 + rand() * 10,
+        flutterFreq: 1.2 + rand() * 1.4,
+        zOffset: (rand() - 0.5) * 10,
+        zSpeed: 1.1 + rand() * 1.3,
+        zPhase: rand() * Math.PI * 2,
+        phase: rand() * Math.PI * 2,
+        rgb,
+        color: [rgb[0], rgb[1], rgb[2], 0.95],
+      });
+    }
+  }
+
+  private buildPreviewLayout(): void {
+    let seed = 4242;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      return seed / 0x100000000;
+    };
+
+    const isDirt = (c: number, r: number): boolean =>
+      c >= 4 && c <= 11 && r >= 4 && r <= 8;
+
+    const grassVariants: [number, number][] = [
+      [11, 12], [11, 12], [11, 12], [15, 12],
+      [12, 12], [13, 12], [14, 12],
+    ];
+
+    for (let r = 0; r < this.mapRows; r++) {
+      for (let c = 0; c < this.mapCols; c++) {
+        let col = 11, row = 12;
+        if (isDirt(c, r)) {
+          const n = isDirt(c, r - 1);
+          const s = isDirt(c, r + 1);
+          const w = isDirt(c - 1, r);
+          const e = isDirt(c + 1, r);
+          const dx = !w ? 0 : !e ? 2 : 1;
+          const dy = !n ? 0 : !s ? 2 : 1;
+          col = 11 + dx;
+          row = 7 + dy;
+          if (dx === 1 && dy === 1 && rand() < 0.12) {
+            col = rand() < 0.5 ? 11 : 12;
+            row = 11;
+          }
+        } else {
+          const pick = grassVariants[Math.floor(rand() * grassVariants.length)];
+          col = pick[0];
+          row = pick[1];
+          if (rand() < 0.08) {
+            const decalIds = ['grassTuftA', 'grassTuftB', 'pebblesA', 'pebblesB'];
+            const d = this.entityDefs.get(decalIds[Math.floor(rand() * decalIds.length)])!;
+            this.groundDecals.push({ col: d.col, row: d.row, x: c * TILE, y: r * TILE });
+          }
+        }
+        this.groundTiles.push({ col, row, x: c * TILE, y: r * TILE });
+      }
+    }
+
+    const addProp = (id: string, tileX: number, tileY: number) => {
+      const stamp = this.entityDefs.get(id);
+      if (!stamp) return;
+      this.props.push(this.makeProp(stamp, tileX * TILE, tileY * TILE));
+    };
+
+    // Only the 3 requested preview props, placed close together in the center:
+    // 1) Top-left house (cabinWood), 2) Bottom-right house (ruinShackB), 3) Giant trunk/pillar next to it (giantTrunk)
+    addProp('cabinWood', 5.2, 7.4);
+    addProp('ruinShackB', 9.6, 8.2);
+    addProp('giantTrunk', 12.2, 7.6);
+
+    // 4 colored Z-oscillating fireflies drifting across the 3 preview props with the wind
+    for (let i = 0; i < 4; i++) {
+      const rgb = FIREFLY_PALETTE[i];
+      this.fireflies.push({
+        x: (2 + i * 3.5) * TILE,
+        y: (5.2 + (i % 2) * 2.8) * TILE,
+        driftSpeed: 16 + i * 3,
+        flutterAmp: 8 + (i % 2) * 4,
+        flutterFreq: 1.4 + i * 0.25,
+        zOffset: (i - 1.5) * 3,
+        zSpeed: 1.3 + i * 0.25,
+        zPhase: i * 1.5,
+        phase: i * 1.6,
+        rgb,
+        color: [rgb[0], rgb[1], rgb[2], 0.95],
+      });
+    }
+  }
+
+  update(dt: number): void {
+    let mx = 0, my = 0;
+    if (isDown('KeyA') || isDown('ArrowLeft')) mx -= 1;
+    if (isDown('KeyD') || isDown('ArrowRight')) mx += 1;
+    if (isDown('KeyW') || isDown('ArrowUp')) my -= 1;
+    if (isDown('KeyS') || isDown('ArrowDown')) my += 1;
+
+    if (this.player.placeTimer > 0) {
+      // Plant your feet while celebrating the placed build
+      this.player.placeTimer = Math.max(0, this.player.placeTimer - dt);
+      mx = 0;
+      my = 0;
+    }
+
+    const attackDown = this.attackEnabled && isDown('Space');
+    if (attackDown) {
+      this.player.attackTimer = 0.22;
+    }
+    // Only a fresh press hits (holding Space doesn't keep destroying things)
+    if (attackDown && !this.attackHeld) {
+      const target = this.findPropInAttackRange();
+      if (target) this.destroyProp(target);
+    }
+    this.attackHeld = attackDown;
+    this.updateSmoke(dt);
+    this.updateRoamers(dt);
+    if (this.player.attackTimer > 0) {
+      this.player.attackTimer = Math.max(0, this.player.attackTimer - dt);
+    }
+
+    this.player.moving = mx !== 0 || my !== 0;
+    if (this.player.moving) {
+      const len = Math.hypot(mx, my);
+      const dx = (mx / len) * this.player.speed * dt;
+      const dy = (my / len) * this.player.speed * dt;
+      if (this.collisionsEnabled) {
+        const res = this.collisionGrid.moveAabb(
+          {
+            x: this.player.x,
+            y: this.player.y - this.player.halfH,
+            halfW: this.player.halfW,
+            halfH: this.player.halfH,
+          },
+          dx,
+          dy,
+        );
+        this.player.x = res.x;
+        this.player.y = res.y + this.player.halfH;
+      } else {
+        this.player.x += dx;
+        this.player.y += dy;
+      }
+      this.player.dir = mx < 0 ? 'left' : mx > 0 ? 'right' : my < 0 ? 'up' : 'down';
+      this.player.animTime += dt;
+    } else {
+      this.player.animTime = 0;
+    }
+
+    // Clamp to world bounds
+    this.player.x = Math.max(this.player.halfW, Math.min(this.worldWidth - this.player.halfW, this.player.x));
+    this.player.y = Math.max(this.player.halfH * 2, Math.min(this.worldHeight, this.player.y));
+
+    const step = dt * this.fireflyLights.speedScale;
+    this.fireflyTime += step;
+
+    // Drift fireflies across the map with the wind + gentle perpendicular flutter, wrapping at bounds
+    if (this.showFireflies && step > 0) {
+      const windRad = (this.fireflyLights.windAngleDeg * Math.PI) / 180;
+      const wx = Math.cos(windRad);
+      const wy = Math.sin(windRad);
+      const px = -wy;
+      const py = wx;
+      const pad = 24;
+      const spanX = this.worldWidth + pad * 2;
+      const spanY = this.worldHeight + pad * 2;
+
+      for (let i = 0; i < this.fireflies.length; i++) {
+        const f = this.fireflies[i];
+        const flutter = Math.sin(this.fireflyTime * f.flutterFreq + f.phase) * f.flutterAmp;
+        f.x += (wx * f.driftSpeed + px * flutter) * step;
+        f.y += (wy * f.driftSpeed + py * flutter) * step;
+
+        if (f.x > this.worldWidth + pad) f.x -= spanX;
+        else if (f.x < -pad) f.x += spanX;
+        if (f.y > this.worldHeight + pad) f.y -= spanY;
+        else if (f.y < -pad) f.y += spanY;
+      }
+    }
+
+    // Update optional stress-test walkers
+    for (const w of this.stressWalkers) {
+      w.x += w.vx * dt;
+      w.y += w.vy * dt;
+      if (w.x < TILE || w.x > this.worldWidth - TILE) w.vx = -w.vx;
+      if (w.y < TILE * 1.5 || w.y > this.worldHeight - TILE) w.vy = -w.vy;
+    }
+  }
+
+  /** Roaming animals: idle pause -> walk to a random point near home -> idle ... (stops at solid cells). */
+  private updateRoamers(dt: number): void {
+    for (const p of this.props) {
+      const r = p.roam;
+      const wander = p.stamp.sprite?.wander;
+      if (!r || !wander) continue;
+      r.animTime += dt;
+      r.timer -= dt;
+
+      if (!r.moving) {
+        if (r.timer > 0) continue;
+        const a = Math.random() * Math.PI * 2;
+        const d = wander.radius * Math.sqrt(Math.random());
+        r.targetX = Math.max(TILE, Math.min(this.worldWidth - TILE, r.homeX + Math.cos(a) * d));
+        r.targetY = Math.max(TILE, Math.min(this.worldHeight - TILE / 2, r.homeY + Math.sin(a) * d));
+        r.moving = true;
+        r.timer = 6; // give up on a leg after a few seconds
+        r.animTime = 0;
+        continue;
+      }
+
+      const dx = r.targetX - p.x;
+      const dy = r.targetY - p.y;
+      const dist = Math.hypot(dx, dy);
+      const step = wander.speed * dt;
+      let stop = dist <= step || r.timer <= 0;
+      if (!stop) {
+        const nx = p.x + (dx / dist) * step;
+        const ny = p.y + (dy / dist) * step;
+        const col = Math.floor(nx / COLLISION_CELL);
+        const row = Math.floor((ny - 1) / COLLISION_CELL);
+        if (this.collisionGrid.isBlocked(col, row)) {
+          stop = true;
+        } else {
+          p.x = nx;
+          p.y = ny;
+          r.dir = Math.abs(dx) > Math.abs(dy) ? (dx < 0 ? 'left' : 'right') : (dy < 0 ? 'up' : 'down');
+        }
+      }
+      if (stop) {
+        r.moving = false;
+        r.timer = 1.5 + Math.random() * 3;
+      }
+    }
+  }
+
+  /** Draws an entity that uses a character-style spritesheet (idle pose / walk cycle per direction). */
+  private submitAnimatedProp(
+    batcher: SpriteBatcher,
+    p: PlacedProp,
+    s: NonNullable<EntityDef['sprite']>,
+    useYSort: boolean,
+    time: number,
+  ): void {
+    const tex = this.getEntityTexture(p.stamp);
+    const dir = p.roam?.dir ?? 'down';
+    let col = s.idle.cols[dir];
+    let row = s.idle.row;
+    if (p.roam?.moving && s.walk) {
+      row = s.walk.rows[dir];
+      col = Math.floor((p.roam.animTime ?? time) * s.walk.fps) % s.walk.frames;
+    }
+    batcher.submit({
+      texture: tex,
+      layer: 3,
+      layerName: '3 · Y-Sorted World',
+      castShadow: p.stamp.castShadow,
+      receiveSpriteAo: p.stamp.receiveSpriteAo,
+      volumeShape: p.stamp.shadowShape,
+      volumeDepth: p.stamp.shadowDepth,
+      ySort: useYSort,
+      sortY: p.y,
+      x: p.x,
+      y: p.y + (s.footOffset ?? 0),
+      width: s.frameW,
+      height: s.frameH,
+      pivotX: 0.5,
+      pivotY: 1.0,
+      uv: frameUv(tex, col, row, s.frameW, s.frameH),
+    });
+  }
+
+  render(batcher: SpriteBatcher, time: number): void {
+    // --- Layer 0: Base Ground Grid (tileset_floor.png -> batches into 1 draw call!) ---
+    for (const t of this.groundTiles) {
+      batcher.submit({
+        texture: this.texFloor,
+        layer: 0,
+        layerName: '0 · Ground Floor',
+        x: t.x,
+        y: t.y,
+        width: TILE,
+        height: TILE,
+        pivotX: 0,
+        pivotY: 0,
+        uv: uvFromTiles(this.texFloor, t.col, t.row, 1, 1),
+      });
+    }
+
+    // --- Layer 1: Flat Ground Decals (tufts & pebbles from tileset_village_abandoned.png) ---
+    for (const d of this.groundDecals) {
+      batcher.submit({
+        texture: this.texVillage,
+        layer: 1,
+        layerName: '1 · Ground Decals',
+        x: d.x,
+        y: d.y,
+        width: TILE,
+        height: TILE,
+        pivotX: 0,
+        pivotY: 0,
+        uv: uvFromTiles(this.texVillage, d.col, d.row, 1, 1),
+      });
+    }
+
+    // --- Layer 2: Fallback Blob Shadow (only used when master Lighting is turned OFF) ---
+    if (!batcher.lighting.enabled) {
+      batcher.submit({
+        texture: this.texShadow,
+        layer: 2,
+        layerName: '2 · Blob Shadows',
+        x: this.player.x,
+        y: this.player.y + 1,
+        width: this.texShadow.width,
+        height: this.texShadow.height,
+        pivotX: 0.5,
+        pivotY: 0.65,
+        tint: [1, 1, 1, 0.65],
+        uv: [0, 0, 1, 1],
+      });
+    }
+
+    // --- Layer 3: Y-Sorted World (Village buildings/trees/statues + Player + Stress clones) ---
+    // Every upright sprite in Layer 3 sets `castShadow: true` so Pass 1 projects its animated silhouette!
+    const useYSort = this.enableYSort;
+
+    for (const p of this.props) {
+      const s = p.stamp.sprite;
+      if (s) {
+        this.submitAnimatedProp(batcher, p, s, useYSort, time);
+        continue;
+      }
+      batcher.submit({
+        texture: this.getEntityTexture(p.stamp),
+        layer: 3,
+        layerName: '3 · Y-Sorted World',
+        castShadow: p.stamp.castShadow,
+        receiveSpriteAo: p.stamp.receiveSpriteAo,
+        volumeShape: p.stamp.shadowShape,
+        volumeDepth: p.stamp.shadowDepth,
+        ySort: useYSort,
+        sortY: p.y,
+        x: p.x,
+        y: p.y,
+        width: p.stamp.w * TILE,
+        height: p.stamp.h * TILE,
+        pivotX: 0.5,
+        pivotY: 1.0,
+        uv: uvFromTiles(this.getEntityTexture(p.stamp), p.stamp.col, p.stamp.row, p.stamp.w, p.stamp.h),
+      });
+    }
+
+    // Stress-test walkers (cast shadows, but do NOT receive vertical Sprite AO)
+    for (let i = 0; i < this.stressWalkers.length; i++) {
+      const w = this.stressWalkers[i];
+      const dirCol = Math.abs(w.vx) > Math.abs(w.vy) ? (w.vx < 0 ? 2 : 3) : (w.vy < 0 ? 1 : 0);
+      const frameRow = Math.floor((time + w.phase) * 8) % 4;
+      batcher.submit({
+        texture: this.texHero,
+        layer: 3,
+        layerName: '3 · Y-Sorted World',
+        castShadow: true,
+        receiveSpriteAo: false,
+        volumeShape: 'cylinder',
+        volumeDepth: 0.25,
+        ySort: useYSort,
+        sortY: w.y,
+        x: w.x,
+        y: w.y,
+        width: TILE,
+        height: TILE,
+        pivotX: 0.5,
+        pivotY: 1.0,
+        tint: VillageLevel.WALKER_TINT,
+        uv: this.heroUvs[dirCol][frameRow],
+      });
+    }
+
+    // Player character (casts shadow, does NOT receive vertical Sprite AO)
+    let heroCol = DIR_COL[this.player.dir];
+    let heroRow = this.player.attackTimer > 0
+      ? 4
+      : this.player.moving
+        ? Math.floor(this.player.animTime * 9) % 4
+        : 0;
+    let heroLift = 0;
+    if (this.player.placeTimer > 0) {
+      const t = PLACE_ANIM_TIME - this.player.placeTimer;
+      if (t < PLACE_JUMP_TIME) {
+        heroRow = 5; // jump pose in the facing direction, with a small hop
+        heroLift = Math.round(Math.sin((t / PLACE_JUMP_TIME) * Math.PI) * PLACE_JUMP_HEIGHT);
+      } else {
+        heroRow = 6; // arms raised, facing the camera
+        heroCol = 1;
+      }
+    }
+
+    batcher.submit({
+      texture: this.texHero,
+      layer: 3,
+      layerName: '3 · Y-Sorted World',
+      castShadow: true,
+      receiveSpriteAo: false,
+      volumeShape: 'cylinder',
+      volumeDepth: 0.25,
+      ySort: useYSort,
+      sortY: this.player.y,
+      x: this.player.x,
+      y: this.player.y - heroLift,
+      width: TILE,
+      height: TILE,
+      pivotX: 0.5,
+      pivotY: 1.0,
+      uv: uvFromTiles(this.texHero, heroCol, heroRow, 1, 1),
+    });
+
+    // --- Layer 4: Additive VFX Fireflies + Point-Light Torch Orb ---
+    if (batcher.lighting.enabled && batcher.lighting.mode === 'point') {
+      const [lr, lg, lb] = batcher.lighting.lightColor;
+      batcher.submit({
+        texture: this.texShadow,
+        pipelineId: 'fx-additive',
+        layer: 4,
+        layerName: '4 · Additive VFX',
+        x: batcher.lighting.pointLightX,
+        y: batcher.lighting.pointLightY,
+        width: 34,
+        height: 34,
+        pivotX: 0.5,
+        pivotY: 0.5,
+        tint: [lr, lg, lb, 1.0],
+        uv: [0, 0, 1, 1],
+      });
+    }
+    if (this.showFireflies) {
+      const ff = this.fireflyLights;
+      const ft = this.fireflyTime;
+      for (const f of this.fireflies) {
+        const fx = f.x;
+        const fy = f.y;
+        const fz = Math.max(6, ff.avgZ + f.zOffset + Math.sin(ft * f.zSpeed + f.zPhase) * ff.zAmp);
+
+        // Submit this firefly as a shadowed point light oscillating in Z
+        batcher.submitLight({
+          mode: 'point',
+          x: fx,
+          y: fy,
+          height: fz,
+          radius: ff.radius,
+          directColor: f.rgb,
+          directIntensity: ff.intensity,
+          shadowColor: ff.shadowColor,
+          shadowIntensity: ff.shadowIntensity,
+          castShadow: ff.castShadows,
+        });
+
+        // Visual glowing orb floats above its ground (fx, fy) footprint according to Z height
+        const orbSize = 9 + Math.min(fz / 48, 1.5) * 5;
+        batcher.submit({
+          texture: this.texShadow,
+          pipelineId: 'fx-additive',
+          layer: 4,
+          layerName: '4 · Additive VFX',
+          x: fx,
+          y: fy - fz * 0.45,
+          width: orbSize,
+          height: orbSize,
+          pivotX: 0.5,
+          pivotY: 0.5,
+          tint: f.color,
+          uv: [0, 0, 1, 1],
+        });
+      }
+    }
+
+    // --- Layer 4: Smoke clouds from destroyed props (alpha-blended, drawn above the Y-sorted world) ---
+    const smokeFrameU = SMOKE_FRAME_PX / this.texSmoke.width;
+    for (const s of this.smokePuffs) {
+      if (s.delay > 0) continue;
+      const frame = Math.min(SMOKE_FRAMES - 1, Math.floor(s.age * SMOKE_FPS));
+      const fade = 1 - Math.max(0, (s.age / SMOKE_LIFETIME - 0.6) / 0.4);
+      batcher.submit({
+        texture: this.texSmoke,
+        layer: 4,
+        layerName: '4 · Smoke FX',
+        x: s.x,
+        y: s.y,
+        width: s.size,
+        height: s.size,
+        pivotX: 0.5,
+        pivotY: 0.5,
+        tint: [1, 1, 1, fade],
+        uv: [frame * smokeFrameU, 0, (frame + 1) * smokeFrameU, 1],
+      });
+    }
+
+    // --- Layer 5 (__DEBUG__): Tile Collision Grid & Player AABB Overlay (1 instanced draw call) ---
+    if (__DEBUG__ && this.showColliders) {
+      const g = this.collisionGrid;
+      const solidTint: [number, number, number, number] = [0.95, 0.28, 0.25, 0.85];
+      const playerTint: [number, number, number, number] = [0.22, 0.96, 0.62, 0.95];
+      for (let r = 0; r < g.rows; r++) {
+        for (let c = 0; c < g.cols; c++) {
+          if ((g.flags[r * g.cols + c] & COLLISION_SOLID) === 0) continue;
+          batcher.submit({
+            texture: this.texShadow,
+            pipelineId: 'debug-rect',
+            layer: 5,
+            layerName: '5 · Debug Colliders',
+            x: c * COLLISION_CELL,
+            y: r * COLLISION_CELL,
+            width: COLLISION_CELL,
+            height: COLLISION_CELL,
+            pivotX: 0,
+            pivotY: 0,
+            tint: solidTint,
+            uv: [0, 0, 1, 1],
+          });
+        }
+      }
+      // Player feet AABB
+      batcher.submit({
+        texture: this.texShadow,
+        pipelineId: 'debug-rect',
+        layer: 5,
+        layerName: '5 · Debug Colliders',
+        x: this.player.x,
+        y: this.player.y - this.player.halfH,
+        width: this.player.halfW * 2,
+        height: this.player.halfH * 2,
+        pivotX: 0.5,
+        pivotY: 0.5,
+        tint: playerTint,
+        uv: [0, 0, 1, 1],
+      });
+    }
+  }
+}

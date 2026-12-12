@@ -1,0 +1,14 @@
+{
+  "files.associations": {
+    "*.wgsl": "wgsl"
+  },
+  "wgsl.format.enable": true,
+  "wgsl.format.indentWidth": 2,
+  "wgsl.validate.onSave": true,
+  "wgsl.embedded.enabled": true,
+  "[wgsl]": {
+    "editor.defaultFormatter": "weixu.wx-vsce-wgsl-shader",
+    "editor.formatOnSave": true,
+    "editor.tabSize": 2
+  }
+}

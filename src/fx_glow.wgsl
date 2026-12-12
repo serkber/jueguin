@@ -1,0 +1,86 @@
+// Secondary FX Shader (Additive Glowing Fireflies & Torch Light).
+
+struct Globals {
+  screenSize       : vec2f,
+  cameraPos        : vec2f,
+  zoom             : f32,
+  time             : f32,
+  pixelSnap        : f32,
+  renderFlags      : f32,
+  lightCount       : f32,
+  atlasCols        : f32,
+  atlasRows        : f32,
+  normalStrength   : f32,
+  shadowBlur       : f32,
+  contactHard      : f32,
+  contactBoost     : f32,
+  volumeDepthScale : f32,
+  spriteAoStrength : f32,
+  spriteAoHeight   : f32,
+  lightingEnabled  : f32,
+  _pad0            : f32,
+  ambientColor     : vec4f,
+};
+
+struct SpriteInstance {
+  pos         : vec2f,
+  size        : vec2f,
+  uvRect      : vec4f,
+  tint        : vec4f,
+  pivot       : vec2f,
+  rotation    : f32,
+  volumeParam : f32,
+  depth       : f32,
+  _pad0       : f32,
+  _pad1       : f32,
+  _pad2       : f32,
+};
+
+@group(0) @binding(0) var<uniform> g : Globals;
+@group(0) @binding(1) var<storage, read> sprites : array<SpriteInstance>;
+@group(0) @binding(2) var nearestSamp : sampler;
+
+@group(1) @binding(0) var spriteTex : texture_2d<f32>;
+
+struct VsOut {
+  @builtin(position) clipPos : vec4f,
+  @location(0) uv      : vec2f,
+  @location(1) tint    : vec4f,
+  @location(2) localUv : vec2f,
+};
+
+@vertex
+fn vs_main(
+  @builtin(vertex_index) vi : u32,
+  @builtin(instance_index) ii : u32,
+) -> VsOut {
+  var corners = array<vec2f, 6>(
+    vec2f(0.0, 0.0), vec2f(1.0, 0.0), vec2f(0.0, 1.0),
+    vec2f(0.0, 1.0), vec2f(1.0, 0.0), vec2f(1.0, 1.0),
+  );
+  let corner = corners[vi];
+  let s = sprites[ii];
+
+  let local = (corner - s.pivot) * s.size;
+  let worldPos = s.pos + local;
+  let screenPx = (worldPos - g.cameraPos) * g.zoom + g.screenSize * 0.5;
+  let ndc = screenPx / g.screenSize * 2.0 - 1.0;
+
+  var out : VsOut;
+  out.clipPos = vec4f(ndc.x, -ndc.y, s.depth, 1.0);
+  out.uv = mix(s.uvRect.xy, s.uvRect.zw, corner);
+  out.tint = s.tint;
+  out.localUv = corner;
+  return out;
+}
+
+@fragment
+fn fs_main(in : VsOut) -> @location(0) vec4f {
+  let tex = textureSample(spriteTex, nearestSamp, in.uv);
+  let d = length(in.localUv - vec2f(0.5)) * 2.0;
+  let falloff = pow(max(0.0, 1.0 - d), 2.2);
+  let pulse = 0.75 + 0.25 * sin(g.time * 4.0 + in.uv.x * 12.0);
+  let col = in.tint.rgb * falloff * pulse * mix(1.0, tex.a, 0.35);
+
+  return vec4f(col * in.tint.a, falloff * in.tint.a);
+}

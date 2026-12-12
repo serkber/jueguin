@@ -1,0 +1,97 @@
+# Jueguin — AI Agent Handoff & Project Guide
+
+A custom **2D top-down RPG + grid-snapped Base Builder** engine built from scratch on **WebGPU + TypeScript + Vite**, designed for full shader/pipeline control, high sprite throughput, and in-browser developer tooling.
+
+---
+
+## 1. Quick Start & Commands (Windows PowerShell 5.1)
+
+> **Important (Windows PowerShell 5.1):** `npm.ps1` / `npx.ps1` are blocked by execution policy. Always invoke **`npm.cmd`** and **`npx.cmd`**, and never use `&&` / `||` chaining (use `;` and check `$LASTEXITCODE`).
+
+```powershell
+npx.cmd vite --port 5173 --strictPort   # Dev server (COOP/COEP enabled, __DEBUG__ = true)
+npx.cmd tsc --noEmit                    # TypeScript check
+npx.cmd vite build                      # Production build (__DEBUG__ = false, strips debug code & shaders)
+```
+
+### Live Dev Routes
+- **Game + Inspector (`F1`):** `http://localhost:5173/` (`index.html` → `src/main.ts`)
+- **Entity Editor (WebGPU preview + sub-tile footprint painter):** `http://localhost:5173/entities.html` (`src/entityEditor.ts`)
+- **CC0 Asset Catalog & Spritesheet Inspector:** `http://localhost:5173/catalog.html` (`src/catalog.ts`)
+- **Dev Save API:** `POST /__api/entities` (Vite middleware in `vite.config.ts`, writes directly to `public/data/entities.json`)
+
+---
+
+## 2. User Preferences & Non-Negotiable Rules
+
+1. **Language policy:** Converse with the user in **Spanish**, but write **ALL code, comments, documentation, UI labels, logs, and error messages in English**.
+2. **Compile-time debug stripping:** All debug-only UI, telemetry, overlays, and WGSL visualization branches must live behind `__DEBUG__` (TS/Vite) and `// #ifdef DEBUG` ... `// #endif` (WGSL via `src/wgslPreprocessor.ts`). Production builds must stay completely clean.
+3. **UI style:** Minimalist flat dark-graphite developer tool aesthetic (`#18181c`, 1px hairlines, tabular monospace metrics, zero flashy gradients or nested card clutter). Keep all error overlay text selectable (`user-select: text`).
+4. **Explicit Save over auto-save:** For editors/tools (like Entity Editor), prefer explicit **Save (`Ctrl+S`)** + **Discard** buttons rather than auto-saving every click so the user can experiment freely.
+5. **Collisions:** Pure **AABB** (no circles, including the player's feet box) on a **single-threaded** sub-tile (`8×8px`) collision grid (`TileCollisionGrid`). Do **not** move collisions to a Web Worker (save Workers for A* pathfinding / procedural gen / heavy base simulation later).
+6. **Character AO:** Characters (`player`, `stressWalkers`) must **not** receive vertical Sprite Ground AO (`receiveSpriteAo: false`).
+7. **Fireflies:** Disabled by default (`showFireflies = false` in `src/level.ts`), toggleable from `Lighting → Firefly Lights (N)` or `Scene`.
+8. **Lighting model:** Strictly decoupled 3-channel model:
+   - **Scene Ambient** affects everything (modulated by ground contact AO).
+   - **Per-light Direct** affects **only** lit areas.
+   - **Per-light Shadow** affects **only** shadowed / back-facing areas.
+   - Default preset values in `src/lightingPresets.ts` (`Default`) were hand-tuned by the user — do not overwrite them unless asked.
+
+---
+
+## 3. Repository File Map
+
+### Active Engine & Shaders (`src/`)
+| File | Responsibility |
+|---|---|
+| `src/main.ts` | Entry point, HMR lifecycle (`window.__jueguinCleanup` + `AbortController`), pipeline registration, RAF loop. |
+| `src/gpu.ts` | WebGPU bootstrap (`window.__jueguinDevice` singleton for safe HMR), `TextureInfo` (with optional `normalMap`), `loadTextureInfo()`. |
+| `src/spriteBatcher.ts` | Two-level auto-batcher, `O(N)` bucketed batching, pooled commands, `depth24plus` Z-Test, 3-pass Multi-Light 2D Shadow Atlas renderer, live WGSL hot-reload. |
+| `src/batch.wgsl` | Pass 3 main sprite shader: `depth24plus` Z-Test, tangent-space normal mapping (OpenGL `+Y` up), N-light shadow atlas sampling, 3-channel decoupled lighting, vertical Sprite Ground AO. |
+| `src/shadow_cast.wgsl` | Pass 1 multi-light 2.5D ray-slab volumetric shadow caster + 360° ground contact AO (on light 0) writing into 2D Shadow Atlas (`MAX` blend, strictly tile-clipped). |
+| `src/shadow_blur.wgsl` | Pass 2 single-draw-call contact-hardening 16-tap Vogel disk blur over all N atlas tiles (strictly tile-clamped, zero cross-tile bleed) + `#ifdef DEBUG` raw atlas viewer. |
+| `src/fx_glow.wgsl` | Pass 3 additive glow shader for fireflies & point-light torch orb (`depthMode: 'read-only'`). |
+| `src/debug_rect.wgsl` | `__DEBUG__`-only unlit bordered-rect shader for tile collision overlay & Entity Editor sub-tile grid (`depthMode: 'always'`). |
+| `src/wgslPreprocessor.ts` | Strips `// #ifdef DEBUG` ... `// #endif` blocks in production builds. |
+| `src/camera.ts` | 2D camera with smooth follow, pixel-perfect snap, middle-mouse free pan (`C` re-locks). |
+| `src/input.ts` | Keyboard state tracker (`WASD`, arrows, `Space`). |
+| `src/collision.ts` | `TileCollisionGrid` (`Uint8Array` flags + `Int32Array` occupantId) & axis-separated AABB `moveAabb()` resolver. |
+| `src/entities.ts` | Shared `EntityDef` registry (`public/data/entities.json`), sub-tile `8×8px` shadow & collision masks, alpha-based `autoGenerateMaskFromImage()`. |
+| `src/level.ts` | `VillageLevel` with 2 selectable levels (`Abandoned Village` & `Preview (3 Props)`), wind-drifting Z-oscillating firefly lights, stress-test walkers, prop hit-testing (`pickPropAt`). |
+| `src/lightingPresets.ts` | Built-in (`Default`, `Golden Hour`, `Moonlight`, `Overcast`, `Torchlight`) + `localStorage` custom lighting presets. |
+| `src/debugPanel.ts` | `__DEBUG__` in-game Inspector (`F1`): `Lighting`, `Scene`, `Draw Calls` scrubber, live `WGSL` editor, level selector, left-click prop dragging (`Shift` snaps 8px). |
+| `src/errorOverlay.ts` | `__DEBUG__` selectable/copyable WebGPU validation & runtime error overlay. |
+
+### Standalone Tools & Data
+| File | Responsibility |
+|---|---|
+| `entities.html` + `src/entityEditor.ts` | Standalone Entity Editor using the real WebGPU `SpriteBatcher`, lighting presets, interactive `8×8px` sub-tile grid painter (collision & shadow), alpha auto-gen, explicit `Save` to `public/data/entities.json`. |
+| `catalog.html` + `src/catalog.ts` | CC0 asset browser & animation/audio inspector for 1127 assets in `public/library/` (`public/library/catalog.json`, which records each pack's license, author and source URL; each pack folder also has a `SOURCE.md`). |
+| `public/data/entities.json` | Persisted entity definitions saved from the Entity Editor. |
+| `public/library/ninja-world/map/tileset_village_abandoned_n.png` | User-generated OpenGL (`+Y` up) tangent-space normal map (`320×192`) paired with `tileset_village_abandoned.png`. |
+| `tools/fetch-free-assets.mjs` | Script that downloaded and indexed the CC0 library into `public/library/` (Pixel-Boy packs, plus `ninja-actors`: animals, characters & monsters from the full Ninja Adventure pack by Pixel-Boy & AAA, CC0). |
+
+### Legacy Files (Unused, Kept from Early Prototypes)
+- `src/sprite.wgsl`, `src/spriteRenderer.ts` (Lesson 01 single-sprite demo)
+- `src/shadow_composite.wgsl` (replaced by `src/shadow_blur.wgsl` when moving to decoupled 3-pass lighting)
+
+---
+
+## 4. Solved Gotchas (Do Not Re-Introduce!)
+
+1. **WGSL Uniformity Analysis:** Never call `textureSample()` after a non-uniform branch (e.g. `if (col.a < 0.01) discard;` or `if (edge < 0.04) return;`). Use **`textureSampleLevel(..., 0.0)`** instead (pixel art has no mipmaps anyway).
+2. **WGSL `discard;` control flow:** `discard;` does **not** terminate control flow in WGSL; always follow it with `return vec4f(0.0);` if it's at the end of a fragment function.
+3. **WebGPU Texture Usage Hazard:** Never bind `shadowBlurredTex` as both `TEXTURE_BINDING` and `RENDER_ATTACHMENT` in the same pass. `SpriteBatcher` keeps two `@group(0)` bind groups (`pass12Group0BindGroup` with a 1×1 dummy vs `pass3Group0BindGroup` with `shadowBlurredTex`).
+4. **Vite HMR Dual `GPUDevice` Crash:** HMR re-executing `main.ts` used to create a second `GPUDevice` while the old RAF loop still held the swapchain texture. Fixed via `window.__jueguinDevice` singleton in `src/gpu.ts` + `window.__jueguinCleanup` & `AbortController` in `src/main.ts`.
+5. **Pass 3 Depth Attachment Match:** Every pipeline drawn inside Pass 3 (including `__DEBUG__` `shadow-raw-preview` and `debug-rect`) **must** declare `depthStencil: { format: 'depth24plus', ... }` matching Pass 3's `depthStencilAttachment`.
+6. **Struct Alignment:** Keep `Globals` (24 floats = 96 B), `SpriteInstance` (20 floats = 80 B), and `LightData` (16 floats = 64 B) byte-identical across all WGSL shaders (`batch.wgsl`, `shadow_cast.wgsl`, `shadow_blur.wgsl`, `fx_glow.wgsl`, `debug_rect.wgsl`).
+
+---
+
+## 5. Recommended Next Steps
+
+See [`docs/04-architecture-handoff.md`](docs/04-architecture-handoff.md) for full technical details. Logical next features aligned with the user's vision:
+1. **Base Builder Placement Mode:** Build menu picking from `EntityDef`, translucent ghost preview snapped to `8px`/`16px` grid, green/red validity feedback via `collisionGrid.canPlace(cells)`, place/demolish updating `TileCollisionGrid` incrementally (`stampProp` / `clearProp`).
+2. **Per-Cell Shadow Footprint Extrusion:** Use the `shadowCells` mask already authored in the Entity Editor to drive custom non-rectangular 2.5D shadow shapes (e.g., hollow archways, L-shaped buildings) in `shadow_cast.wgsl`.
+3. **Web Worker A* Pathfinding:** Share `TileCollisionGrid.flags` (`Uint8Array`) with a Worker for villager/enemy navigation around player-built structures.
+4. **Map / Save Serialization:** Serialize placed buildings, ground tiles, and level state to JSON alongside `public/data/entities.json`.
