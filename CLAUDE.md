@@ -14,6 +14,8 @@ when project-wide facts change, and use this file only for Claude-specific notes
   messages in **English** (see AGENTS.md §2.1).
 - **Shell:** the user's machine is Windows with **PowerShell 5.1**. Use `npm.cmd` / `npx.cmd` (never `npm` / `npx`),
   never chain with `&&` / `||` (use `;` and check `$LASTEXITCODE`).
+- **Git:** commit and push directly to `main`, never create branches or pull requests (see the `git-commit-push`
+  skill).
 - **Verify before reporting done:** run `npx.cmd tsc --noEmit` after any TypeScript change and `npx.cmd vite build`
   after anything touching `__DEBUG__` code or `.wgsl` files (see the `verify-build` skill).
 - **Deep reference docs** (read on demand, not every session):
@@ -37,3 +39,4 @@ when project-wide facts change, and use this file only for Claude-specific notes
 | `wgsl-shader-change` | Editing or adding any `.wgsl` shader or a pipeline in `spriteBatcher.ts`. |
 | `gpu-struct-layout-change` | Adding/changing fields in `Globals`, `SpriteInstance` or `LightData`. |
 | `process-spritesheet` | Turning a raw AI-generated spritesheet (magenta background) into an engine atlas. |
+| `git-commit-push` | Any commit / push. **Always commit and push straight to `main`; never create branches or PRs.** |
