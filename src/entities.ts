@@ -8,7 +8,7 @@ export const ENTITY_TILE = 16;
 export const ENTITY_SUBDIV = 2; // 2x2 sub-tiles (8x8px each) per 16x16px visual tile
 export const ENTITY_CELL_PX = ENTITY_TILE / ENTITY_SUBDIV;
 
-export type EntityCategory = 'building' | 'nature' | 'prop' | 'animal' | 'decal';
+export type EntityCategory = 'building' | 'nature' | 'prop' | 'animal' | 'character' | 'decal';
 
 export type FacingDir = 'down' | 'left' | 'right' | 'up';
 
@@ -24,8 +24,11 @@ export interface EntitySpriteAnim {
   footOffset?: number;
   /** Standing pose per facing direction (column index in `row`). */
   idle: { row: number; cols: Record<FacingDir, number> };
-  /** Walk cycle: one row per direction, `frames` columns played at `fps`. */
-  walk?: { rows: Record<FacingDir, number>; frames: number; fps: number };
+  /**
+   * Walk cycle played at `fps`, laid out either as one ROW per direction (`rows`, frames go across columns 0..n-1)
+   * or as one COLUMN per direction (`cols`, frames go down rows 0..n-1, e.g. Ninja Adventure character sheets).
+   */
+  walk?: { rows?: Record<FacingDir, number>; cols?: Record<FacingDir, number>; frames: number; fps: number };
   /**
    * Looping animation played while not walking (e.g. fire, torches): starting at the idle frame,
    * step through `frames` frames down the column (`axis: 'col'`) or across the row (`axis: 'row'`) at `fps`.

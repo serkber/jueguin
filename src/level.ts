@@ -602,9 +602,9 @@ export class VillageLevel {
     }
   }
 
-  /** Living things a thrown object crushes: animals and anything with a walk cycle (characters, monsters). */
+  /** Living things a thrown object crushes: animals, characters and anything with a walk cycle (e.g. monsters). */
   private isCreature(def: EntityDef): boolean {
-    return def.category === 'animal' || def.sprite?.walk !== undefined;
+    return def.category === 'animal' || def.category === 'character' || def.sprite?.walk !== undefined;
   }
 
   /**
@@ -1147,8 +1147,15 @@ export class VillageLevel {
     let col = s.idle.cols[dir];
     let row = s.idle.row;
     if (p.roam?.moving && s.walk) {
-      row = s.walk.rows[dir];
-      col = Math.floor((p.roam.animTime ?? time) * s.walk.fps) % s.walk.frames;
+      const frame = Math.floor((p.roam.animTime ?? time) * s.walk.fps) % s.walk.frames;
+      if (s.walk.cols) {
+        // One column per direction, frames going down
+        col = s.walk.cols[dir];
+        row = frame;
+      } else {
+        row = s.walk.rows?.[dir] ?? row;
+        col = frame;
+      }
     } else if (s.loop && s.loop.frames > 1 && s.loop.fps > 0) {
       // Per-prop phase offset so identical looping props (e.g. several fires) don't flicker in sync
       const step = Math.floor((time + p.id * 0.37) * s.loop.fps) % s.loop.frames;

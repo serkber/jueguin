@@ -369,6 +369,7 @@ async function main() {
             <option value="prop"${ent.category === 'prop' ? ' selected' : ''}>Prop / Statue</option>
             <option value="nature"${ent.category === 'nature' ? ' selected' : ''}>Nature</option>
             <option value="animal"${ent.category === 'animal' ? ' selected' : ''}>Animal</option>
+            <option value="character"${ent.category === 'character' ? ' selected' : ''}>Character</option>
             <option value="decal"${ent.category === 'decal' ? ' selected' : ''}>Ground Decal</option>
           </select>
         </div>
