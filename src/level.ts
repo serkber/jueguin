@@ -38,11 +38,6 @@ export interface PlacedProp {
   y: number; // bottom-center world Y in pixels (also Y-sort baseline!)
   /** Runtime roaming state for animated entities with `sprite.wander` (e.g. animals). */
   roam?: RoamState;
-  /**
-   * Pick-ups only: false while the player's feet already overlap it when it appears (e.g. built on top of the
-   * player), so it isn't collected until the player has stepped off once.
-   */
-  pickupArmed?: boolean;
 }
 
 interface RoamState {
@@ -219,10 +214,6 @@ export class VillageLevel {
   private attackHeld = false;
   /** Called after a prop is destroyed by a player hit (e.g. for HUD feedback). */
   onPropDestroyed: ((p: PlacedProp) => void) | null = null;
-  /** Collected pick-ups: entity id -> count (insertion order = order first collected). */
-  readonly pickupCounts = new Map<string, number>();
-  /** Called after a pick-up is collected (e.g. to refresh the on-screen counter). */
-  onPickUp: ((def: EntityDef, count: number) => void) | null = null;
   private readonly heroUvs: [number, number, number, number][][] = [];
   private static readonly WALKER_TINT: [number, number, number, number] = [0.85, 0.95, 1.0, 1.0];
 
@@ -349,64 +340,7 @@ export class VillageLevel {
         animTime: Math.random() * 10, timer: 0.5 + Math.random() * 2, targetX: x, targetY: y,
       };
     }
-    if (stamp.pickUp) prop.pickupArmed = !this.playerTouchesPickup(prop);
     return prop;
-  }
-
-  /** Pick-ups never block movement, so their collision cells are not stamped into the grid. */
-  private stampsCollision(p: PlacedProp): boolean {
-    return !p.stamp.pickUp;
-  }
-
-  /**
-   * True if the player's feet AABB overlaps a pick-up's area: the bounding box of its collision footprint,
-   * or the sprite's bottom tile row when it has no footprint.
-   */
-  private playerTouchesPickup(p: PlacedProp): boolean {
-    const s = p.stamp;
-    const left = p.x - (s.w * TILE) * 0.5;
-    const top = p.y - s.h * TILE;
-    const gw = s.w * COLLISION_SUBDIV;
-    const gh = s.h * COLLISION_SUBDIV;
-    let c0 = gw, c1 = -1, r0 = gh, r1 = -1;
-    for (let r = 0; r < gh; r++) {
-      for (let c = 0; c < gw; c++) {
-        if (!s.collisionCells[r * gw + c]) continue;
-        if (c < c0) c0 = c;
-        if (c > c1) c1 = c;
-        if (r < r0) r0 = r;
-        if (r > r1) r1 = r;
-      }
-    }
-    let x0: number, x1: number, y0: number, y1: number;
-    if (c1 < 0) {
-      x0 = left; x1 = left + s.w * TILE; y0 = p.y - TILE; y1 = p.y;
-    } else {
-      x0 = left + c0 * COLLISION_CELL;
-      x1 = left + (c1 + 1) * COLLISION_CELL;
-      y0 = top + r0 * COLLISION_CELL;
-      y1 = top + (r1 + 1) * COLLISION_CELL;
-    }
-    const pl = this.player;
-    return pl.x + pl.halfW > x0 && pl.x - pl.halfW < x1 && pl.y > y0 && pl.y - pl.halfH * 2 < y1;
-  }
-
-  /** Collects every armed pick-up the player is touching (removes it and bumps its counter). */
-  private updatePickups(): void {
-    for (let i = this.props.length - 1; i >= 0; i--) {
-      const p = this.props[i];
-      if (!p.stamp.pickUp) continue;
-      const touching = this.playerTouchesPickup(p);
-      if (!p.pickupArmed) {
-        if (!touching) p.pickupArmed = true;
-        continue;
-      }
-      if (!touching) continue;
-      this.props.splice(i, 1);
-      const count = (this.pickupCounts.get(p.stamp.id) ?? 0) + 1;
-      this.pickupCounts.set(p.stamp.id, count);
-      this.onPickUp?.(p.stamp, count);
-    }
   }
 
   setStressCount(count: number): void {
@@ -453,7 +387,6 @@ export class VillageLevel {
     this.collisionGrid.clear();
     for (let i = 0; i < this.props.length; i++) {
       const p = this.props[i];
-      if (!this.stampsCollision(p)) continue;
       const cells = this.getPropCells(p);
       if (cells.length > 0) {
         this.collisionGrid.stampProp(p.id, cells);
@@ -509,7 +442,7 @@ export class VillageLevel {
     const prop = this.makeProp(stamp, x, y);
     this.props.push(prop);
     const cells = this.getPropCells(prop);
-    if (cells.length > 0 && this.stampsCollision(prop)) this.collisionGrid.stampProp(prop.id, cells);
+    if (cells.length > 0) this.collisionGrid.stampProp(prop.id, cells);
     this.player.placeTimer = PLACE_ANIM_TIME;
     this.player.attackTimer = 0;
     this.spawnSmokeCloud(prop, true);
@@ -905,8 +838,6 @@ export class VillageLevel {
     // Clamp to world bounds
     this.player.x = Math.max(this.player.halfW, Math.min(this.worldWidth - this.player.halfW, this.player.x));
     this.player.y = Math.max(this.player.halfH * 2, Math.min(this.worldHeight, this.player.y));
-
-    this.updatePickups();
 
     const step = dt * this.fireflyLights.speedScale;
     this.fireflyTime += step;

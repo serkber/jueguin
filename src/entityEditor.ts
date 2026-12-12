@@ -276,9 +276,6 @@ async function main() {
             <option value="decal"${ent.category === 'decal' ? ' selected' : ''}>Ground Decal</option>
           </select>
         </div>
-        <label class="chk-row" title="Collected when the player touches it (doesn't block movement; the collision footprint becomes the pick-up area)">
-          <input id="f-pickup" type="checkbox" ${ent.pickUp ? 'checked' : ''} /><span>Pick up</span>
-        </label>
       </div>
 
       <div class="sec">
@@ -357,12 +354,6 @@ async function main() {
     byId<HTMLSelectElement>('f-cat').addEventListener('change', (ev) => {
       ent.category = (ev.target as HTMLSelectElement).value as EntityCategory;
       renderList();
-      persist();
-    });
-    byId<HTMLInputElement>('f-pickup').addEventListener('change', (ev) => {
-      // Only store the flag when set, so regular entities stay unchanged in entities.json
-      if ((ev.target as HTMLInputElement).checked) ent.pickUp = true;
-      else delete ent.pickUp;
       persist();
     });
     byId<HTMLInputElement>('f-albedo').addEventListener('change', (ev) => {

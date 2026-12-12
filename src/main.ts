@@ -5,7 +5,6 @@ import { SpriteBatcher } from './spriteBatcher';
 import { VillageLevel, TILE } from './level';
 import { DebugPanel } from './debugPanel';
 import { BuildController } from './buildMode';
-import { PickupCounter } from './pickupCounter';
 import batchShader from './batch.wgsl?raw';
 import fxGlowShader from './fx_glow.wgsl?raw';
 import shadowCastShader from './shadow_cast.wgsl?raw';
@@ -68,7 +67,6 @@ async function main() {
     : null;
 
   const build = new BuildController(level, abortController.signal);
-  new PickupCounter(level, abortController.signal);
 
   if (__DEBUG__ && import.meta.hot) {
     const wireHmr = (path: string, id: string, label: string) => {

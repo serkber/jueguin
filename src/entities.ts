@@ -53,12 +53,6 @@ export interface EntityDef {
   shadowCells: number[];
   collisionCells: number[];
   sprite?: EntitySpriteAnim;
-  /**
-   * Collectible: the player picks it up by touching it; it disappears and adds 1 to its counter.
-   * Pick-ups never block movement; their collision footprint is used as the pick-up area instead
-   * (falls back to the sprite's bottom tile row when the footprint is empty).
-   */
-  pickUp?: boolean;
 }
 
 const ENTITIES_JSON_URL = '/data/entities.json';
