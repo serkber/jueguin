@@ -320,6 +320,27 @@ export function shadowBaseFromMask(shadowCells: number[], wTiles: number, hTiles
 }
 
 /**
+ * Horizontal extent of the active shadow cells as fractions of the sprite width: `[minU, maxU]` in 0..1.
+ * Full width `[0, 1]` when the mask is empty. Drives the ground contact AO footprint in `shadow_cast.wgsl`.
+ */
+export function shadowSpanXFromMask(shadowCells: number[], wTiles: number, hTiles: number): [number, number] {
+  const gw = Math.max(1, wTiles * ENTITY_SUBDIV);
+  const gh = Math.max(1, hTiles * ENTITY_SUBDIV);
+  let minC = gw;
+  let maxC = -1;
+  for (let r = 0; r < gh; r++) {
+    for (let c = 0; c < gw; c++) {
+      if (shadowCells[r * gw + c]) {
+        if (c < minC) minC = c;
+        if (c > maxC) maxC = c;
+      }
+    }
+  }
+  if (maxC < 0) return [0, 1];
+  return [minC / gw, (maxC + 1) / gw];
+}
+
+/**
  * Auto-generates collision or shadow sub-tile mask directly from the sprite's opaque alpha pixels.
  * `srcRect` (px) overrides the `col/row/w/h` source area, e.g. one animation frame; it is scaled to `w x h` tiles.
  */

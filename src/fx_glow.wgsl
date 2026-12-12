@@ -33,7 +33,7 @@ struct SpriteInstance {
   depth       : f32,
   shadowBase  : f32, // world px from sprite bottom edge to shadow footprint base
   unlit       : f32, // 1 = albedo * tint only, ignoring all lighting (batch.wgsl)
-  _pad2       : f32,
+  shadowSpanX : f32, // shadow footprint X insets (1/1023 of width): left * 1024 + right; 0 = full width
 };
 
 @group(0) @binding(0) var<uniform> g : Globals;

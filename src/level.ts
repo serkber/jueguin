@@ -19,6 +19,7 @@ import {
   resolveEntityLight,
   loadEntityMapAsync,
   shadowBaseFromMask,
+  shadowSpanXFromMask,
   type EntityDef,
 } from './entities';
 
@@ -189,6 +190,11 @@ export type FacingDir = 'down' | 'up' | 'left' | 'right';
 const DIR_COL: Record<FacingDir, number> = { down: 0, up: 1, left: 2, right: 3 };
 
 /** UVs of frame (col, row) in a spritesheet with `fw x fh` px frames (epsilon-inset like uvFromTiles). */
+/** Mirrors a `[minU, maxU]` shadow footprint span horizontally when the sprite is drawn flipped. */
+function mirrorSpanIf(span: [number, number], mirror: boolean): [number, number] {
+  return mirror ? [1 - span[1], 1 - span[0]] : span;
+}
+
 function frameUv(tex: TextureInfo, col: number, row: number, fw: number, fh: number): [number, number, number, number] {
   const epsX = 0.02 / tex.width;
   const epsY = 0.02 / tex.height;
@@ -1317,6 +1323,7 @@ export class VillageLevel {
     const tex = this.getEntityTexture(p.stamp);
     const dir = p.roam?.dir ?? 'down';
     const shadow = getDirShadow(p.stamp, dir); // per-facing footprint (falls back to the base one)
+    const mirrored = s.mirrorRight === true && p.roam?.faceRight === true;
     let col = s.idle.cols[dir];
     let row = s.idle.row;
     let lift = 0; // px the sprite is raised off the ground (hops)
@@ -1356,6 +1363,7 @@ export class VillageLevel {
       volumeDepth: shadow.depth,
       // Mask is authored at the entity's w x h tiles; scale it to the rendered frame height
       shadowBase: shadowBaseFromMask(shadow.cells, p.stamp.w, p.stamp.h) * (s.frameH / (p.stamp.h * TILE)),
+      shadowSpanX: mirrorSpanIf(shadowSpanXFromMask(shadow.cells, p.stamp.w, p.stamp.h), mirrored),
       ySort: useYSort,
       sortY: p.y,
       x: p.x,
@@ -1364,7 +1372,7 @@ export class VillageLevel {
       height: s.frameH,
       pivotX: 0.5,
       pivotY: 1.0,
-      uv: this.mirrorUvIf(frameUv(tex, col, row, s.frameW, s.frameH), s.mirrorRight === true && p.roam?.faceRight === true),
+      uv: this.mirrorUvIf(frameUv(tex, col, row, s.frameW, s.frameH), mirrored),
     });
   }
 
@@ -1439,6 +1447,7 @@ export class VillageLevel {
         volumeShape: p.stamp.shadowShape,
         volumeDepth: p.stamp.shadowDepth,
         shadowBase: shadowBaseFromMask(p.stamp.shadowCells, p.stamp.w, p.stamp.h),
+        shadowSpanX: shadowSpanXFromMask(p.stamp.shadowCells, p.stamp.w, p.stamp.h),
         ySort: useYSort,
         sortY: p.y,
         x: p.x,

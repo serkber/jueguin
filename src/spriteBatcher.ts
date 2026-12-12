@@ -53,6 +53,11 @@ export interface SpriteCommand {
    * Lets sprites with empty transparent margins below the drawn object cast from where the object stands.
    */
   shadowBase?: number;
+  /**
+   * Horizontal extent of the shadow footprint as fractions of the sprite width `[minU, maxU]` (from the authored
+   * shadow cells). Limits the ground contact AO to where the object actually stands. Default `[0, 1]`.
+   */
+  shadowSpanX?: [number, number];
   /** Draw the sprite with its albedo * tint only, ignoring ambient, lights, shadows and AO (e.g. fire). */
   unlit?: boolean;
   ySort?: boolean;
@@ -178,6 +183,7 @@ interface InternalCommand {
   volumeShape: VolumeShape;
   volumeDepth: number;
   shadowBase: number;
+  shadowSpanX: [number, number];
   unlit: boolean;
   ySort: boolean;
   resolvedSortY: number;
@@ -193,6 +199,7 @@ interface InternalCommand {
 }
 
 const WHITE_TINT: [number, number, number, number] = [1, 1, 1, 1];
+const FULL_SPAN_X: [number, number] = [0, 1];
 
 interface PendingBatch {
   passIndex: 1 | 2 | 3;
@@ -756,6 +763,7 @@ export class SpriteBatcher {
         volumeShape: 'cylinder',
         volumeDepth: 0.32,
         shadowBase: 0,
+        shadowSpanX: FULL_SPAN_X,
         unlit: false,
         ySort: false,
         resolvedSortY: 0,
@@ -781,6 +789,7 @@ export class SpriteBatcher {
     slot.volumeShape = cmd.volumeShape ?? 'cylinder';
     slot.volumeDepth = cmd.volumeDepth ?? 0.32;
     slot.shadowBase = Math.max(0, Math.min(cmd.height, cmd.shadowBase ?? 0));
+    slot.shadowSpanX = cmd.shadowSpanX ?? FULL_SPAN_X;
     slot.unlit = cmd.unlit === true;
     slot.ySort = cmd.ySort === true;
     slot.resolvedSortY = cmd.ySort ? (cmd.sortY ?? cmd.y) : 0;
@@ -1090,7 +1099,10 @@ export class SpriteBatcher {
       data[o + 16] = zDepth;
       data[o + 17] = c.shadowBase;
       data[o + 18] = c.unlit ? 1 : 0;
-      data[o + 19] = 0;
+      // Shadow footprint X span packed as integer insets (1/1023 of the width): left * 1024 + right; 0 = full width
+      const insetL = Math.round(Math.max(0, Math.min(1, c.shadowSpanX[0])) * 1023);
+      const insetR = Math.round(Math.max(0, Math.min(1, 1 - c.shadowSpanX[1])) * 1023);
+      data[o + 19] = insetL * 1024 + insetR;
     }
 
     const bytesUsed = count * BYTES_PER_INSTANCE;

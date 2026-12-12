@@ -37,7 +37,7 @@ struct SpriteInstance {
   depth       : f32,
   shadowBase  : f32, // world px from sprite bottom edge to shadow footprint base
   unlit       : f32, // 1 = albedo * tint only, ignoring all lighting (batch.wgsl)
-  _pad2       : f32,
+  shadowSpanX : f32, // shadow footprint X insets (1/1023 of width): left * 1024 + right; 0 = full width
 };
 
 struct LightData {
@@ -65,6 +65,7 @@ struct VsOut {
   @location(3) @interpolate(flat) boxSizeH : vec4f, // (width, footprintDepth, verticalH, volumeParam)
   @location(4) @interpolate(flat) uvRect   : vec4f,
   @location(5) @interpolate(flat) lightIdx : u32,
+  @location(6) @interpolate(flat) aoSpanX  : vec2f, // contact AO footprint world X (min, max) from the shadow cells
 };
 
 fn projectTopCorner(cornerXY : vec2f, verticalH : f32, lt : LightData) -> vec2f {
@@ -142,6 +143,13 @@ fn vs_main(
   let vBase = mix(s.uvRect.y, s.uvRect.w, visibleH / s.size.y);
   out.uvRect = vec4f(s.uvRect.xy, s.uvRect.z, vBase);
   out.lightIdx = lightIdx;
+  // Contact AO footprint: only the columns covered by authored shadow cells, not the sprite's empty margins
+  let insets = round(s.shadowSpanX);
+  let insetL = floor(insets / 1024.0) / 1023.0;
+  let insetR = (insets - floor(insets / 1024.0) * 1024.0) / 1023.0;
+  let aoMinX = boxMinX + insetL * s.size.x;
+  let aoMaxX = max(aoMinX + 1.0, boxMaxX - insetR * s.size.x);
+  out.aoSpanX = vec2f(aoMinX, aoMaxX);
   return out;
 }
 
@@ -177,17 +185,19 @@ fn fs_main(in : VsOut) -> @location(0) vec4f {
   // 1. 360° Ground Contact AO (computed once on light 0's tile, stored in B)
   var ao = 0.0;
   if (in.lightIdx == 0u) {
+    let aoMin = vec2f(in.aoSpanX.x, bMin.y);
+    let aoMax = vec2f(in.aoSpanX.y, bMax.y);
     var distOutside = 0.0;
     if (isCylinder) {
-      let center = (bMin + bMax) * 0.5;
-      let rad = max((bMax - bMin) * 0.5, vec2f(1.0));
+      let center = (aoMin + aoMax) * 0.5;
+      let rad = max((aoMax - aoMin) * 0.5, vec2f(1.0));
       let rel = (P - center) / rad;
       distOutside = max(0.0, (length(rel) - 1.0) * min(rad.x, rad.y));
     } else {
-      let dBox = max(bMin - P, P - bMax);
+      let dBox = max(aoMin - P, P - aoMax);
       distOutside = length(max(dBox, vec2f(0.0)));
     }
-    let aoRange = clamp(min(bW, bD) * 0.22, 2.2, 5.5);
+    let aoRange = clamp(min(aoMax.x - aoMin.x, bD) * 0.22, 2.2, 5.5);
     ao = pow(clamp(1.0 - distOutside / aoRange, 0.0, 1.0), 2.2) * 0.65;
   }
 

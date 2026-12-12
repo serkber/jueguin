@@ -37,7 +37,7 @@ struct SpriteInstance {
   depth       : f32,
   shadowBase  : f32, // world px from sprite bottom edge to shadow footprint base
   unlit       : f32, // 1 = albedo * tint only, ignoring all lighting (batch.wgsl)
-  _pad2       : f32,
+  shadowSpanX : f32, // shadow footprint X insets (1/1023 of width): left * 1024 + right; 0 = full width
 };
 
 struct LightData {
@@ -170,7 +170,7 @@ fn fs_main(in : VsOut) -> @location(0) vec4f {
       }
     }
 
-    let groundAo = clamp(1.0 - groundContactAo * g.contactBoost, 0.15, 1.0);
+    let groundAo = clamp(1.0 - groundContactAo * g.contactBoost, 0.05, 1.0);
     var lit = (g.ambientColor.rgb * g.ambientColor.a) * groundAo;
 
     // Accumulate all N lights (Sun + Mouse Point Light + Oscillating Firefly Lights!)
