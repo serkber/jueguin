@@ -71,6 +71,136 @@ export interface EntityDef {
    * and knocks out any creature (animal / walking character) it falls on, like a punch.
    */
   throwable?: boolean;
+  /**
+   * Draw the whole sprite unlit (albedo only: no ambient, lights, shadows or AO), e.g. fire. A per-pixel emissive
+   * mask may replace this later.
+   */
+  unlit?: boolean;
+  /** Point lights attached to the entity (torches, lamps, fires...), edited in the Entity Editor's Lights section. */
+  lights?: EntityLight[];
+}
+
+/**
+ * A point light attached to an entity. `x` / `y` place the light source (the glowing spot) in sprite px from the
+ * top-left of the entity's `w x h` tile rect, exactly as shown in the Entity Editor; animated entities map it onto
+ * their drawn frame. `height` lifts the source above the ground: the light sits on the ground `height * LIGHT_Z_TO_Y`
+ * px below the source, like the fireflies.
+ */
+export interface EntityLight {
+  x: number;
+  y: number;
+  height: number;                          // px above the ground (0..96)
+  color: [number, number, number];         // direct light RGB [0..1]
+  intensity: number;                       // 0..3
+  radius: number;                          // attenuation radius in world px
+  castShadow: boolean;                     // each shadowed light costs one shadow-atlas tile
+  shadowColor: [number, number, number];
+  shadowIntensity: number;                 // 0..1.5
+  flicker: number;                         // 0 = steady .. 1 = strong flicker (intensity & glow)
+  flickerSpeed: number;                    // flicker rate in Hz
+  glow: boolean;                           // additive glowing orb drawn at the source
+  glowSize: number;                        // orb diameter in world px
+}
+
+/** Screen-space Y offset per px of light height (same projection the fireflies use for their orb). */
+export const LIGHT_Z_TO_Y = 0.45;
+
+export function makeDefaultLight(x: number, y: number): EntityLight {
+  return {
+    x, y,
+    height: 12,
+    color: [1.0, 0.72, 0.36],
+    intensity: 1.2,
+    radius: 56,
+    castShadow: false,
+    shadowColor: [0.06, 0.08, 0.22],
+    shadowIntensity: 0.0,
+    flicker: 0.25,
+    flickerSpeed: 6,
+    glow: true,
+    glowSize: 12,
+  };
+}
+
+/** Light resolved for one frame: ground position + height for the batcher, source position for the glow orb. */
+export interface ResolvedEntityLight {
+  x: number;
+  y: number;
+  height: number;
+  sourceX: number;
+  sourceY: number;
+  intensity: number;
+  /** 0..1 flicker multiplier, also used to pulse the glow orb. */
+  pulse: number;
+}
+
+/**
+ * Places `light` for an entity drawn in `rect` (world px) whose authored size is `nativeW x nativeH` px,
+ * and applies flicker at `time` (`phase` de-syncs identical lights).
+ */
+export function resolveEntityLight(
+  light: EntityLight,
+  rect: { x: number; y: number; w: number; h: number },
+  nativeW: number,
+  nativeH: number,
+  time: number,
+  phase: number,
+): ResolvedEntityLight {
+  const sourceX = rect.x + light.x * (rect.w / Math.max(1, nativeW));
+  const sourceY = rect.y + light.y * (rect.h / Math.max(1, nativeH));
+  let pulse = 1;
+  if (light.flicker > 0) {
+    const f = time * light.flickerSpeed * Math.PI * 2 + phase;
+    const n = 0.5 + 0.5 * (0.55 * Math.sin(f) + 0.3 * Math.sin(f * 2.37 + phase * 1.7) + 0.15 * Math.sin(f * 5.11 + phase * 0.6));
+    pulse = 1 - light.flicker * n;
+  }
+  return {
+    x: sourceX,
+    y: sourceY + light.height * LIGHT_Z_TO_Y,
+    height: light.height,
+    sourceX,
+    sourceY,
+    intensity: light.intensity * pulse,
+    pulse,
+  };
+}
+
+function clampNum(v: unknown, min: number, max: number, fallback: number): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? Math.max(min, Math.min(max, n)) : fallback;
+}
+
+function rgbOr(v: unknown, fallback: [number, number, number]): [number, number, number] {
+  return Array.isArray(v) && v.length === 3 && v.every((c) => Number.isFinite(Number(c)))
+    ? [clampNum(v[0], 0, 1, 0), clampNum(v[1], 0, 1, 0), clampNum(v[2], 0, 1, 0)]
+    : [...fallback];
+}
+
+/** Validates lights loaded from entities.json, filling missing options with the defaults. */
+function normalizeLights(raw: unknown): EntityLight[] | undefined {
+  if (!Array.isArray(raw) || raw.length === 0) return undefined;
+  return raw.filter((l) => l && typeof l === 'object').map((l) => {
+    const d = makeDefaultLight(Number(l.x) || 0, Number(l.y) || 0);
+    return {
+      x: clampNum(l.x, -512, 512, d.x),
+      y: clampNum(l.y, -512, 512, d.y),
+      height: clampNum(l.height, 0, 96, d.height),
+      color: rgbOr(l.color, d.color),
+      intensity: clampNum(l.intensity, 0, 3, d.intensity),
+      radius: clampNum(l.radius, 8, 320, d.radius),
+      castShadow: l.castShadow === true,
+      shadowColor: rgbOr(l.shadowColor, d.shadowColor),
+      shadowIntensity: clampNum(l.shadowIntensity, 0, 1.5, d.shadowIntensity),
+      flicker: clampNum(l.flicker, 0, 1, d.flicker),
+      flickerSpeed: clampNum(l.flickerSpeed, 0.1, 20, d.flickerSpeed),
+      glow: l.glow !== false,
+      glowSize: clampNum(l.glowSize, 2, 64, d.glowSize),
+    };
+  });
+}
+
+export function cloneLight(l: EntityLight): EntityLight {
+  return { ...l, color: [...l.color], shadowColor: [...l.shadowColor] };
 }
 
 /** Shadow footprint for one facing direction: same (w*2 x h*2) mask layout as `shadowCells`. */
@@ -337,6 +467,7 @@ export function cloneEntity(e: EntityDef): EntityDef {
     shadowCells: [...e.shadowCells],
     collisionCells: [...e.collisionCells],
   };
+  if (e.lights) out.lights = e.lights.map(cloneLight);
   if (e.shadowByDir) {
     out.shadowByDir = {};
     for (const d of FACING_DIRS) {
@@ -371,6 +502,7 @@ function normalizeEntities(parsed: unknown): EntityDef[] {
         ? item.collisionCells.map((v: number) => (v ? 1 : 0))
         : resizeMask(base.collisionCells, base.w, base.h, w, h),
       shadowByDir: normalizeShadowByDir(item.shadowByDir, expectedLen),
+      lights: normalizeLights(item.lights),
     });
   }
   return [...byId.values()];

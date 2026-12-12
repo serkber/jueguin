@@ -12,7 +12,10 @@ import {
   ENTITY_TILE,
   FACING_DIRS,
   getDefaultEntities,
+  cloneLight,
   getDirShadow,
+  makeDefaultLight,
+  resolveEntityLight,
   loadEntitiesAsync,
   makeBottomRectMask,
   resizeMask,
@@ -20,6 +23,7 @@ import {
   shadowBaseFromMask,
   type EntityCategory,
   type EntityDef,
+  type EntityLight,
   type FacingDir,
 } from './entities';
 
@@ -27,8 +31,18 @@ import batchShader from './batch.wgsl?raw';
 import shadowCastShader from './shadow_cast.wgsl?raw';
 import shadowBlurShader from './shadow_blur.wgsl?raw';
 import debugRectShader from './debug_rect.wgsl?raw';
+import fxGlowShader from './fx_glow.wgsl?raw';
 
-type GridEditMode = 'none' | 'collision' | 'shadow';
+type GridEditMode = 'none' | 'collision' | 'shadow' | 'light';
+
+function rgbToHex(c: [number, number, number]): string {
+  return '#' + c.map((v) => Math.round(Math.max(0, Math.min(1, v)) * 255).toString(16).padStart(2, '0')).join('');
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const n = parseInt(hex.replace('#', ''), 16) || 0;
+  return [((n >> 16) & 255) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255];
+}
 
 function uvFromTiles(tex: TextureInfo, col: number, row: number, wTiles: number, hTiles: number): [number, number, number, number] {
   const epsX = 0.02 / tex.width;
@@ -65,6 +79,7 @@ async function main() {
   batcher.registerPipeline('shadow-cast', 'shadow_cast.wgsl', shadowCastShader, 'max', 'rgba8unorm', 'none');
   batcher.registerPipeline('shadow-blur', 'shadow_blur.wgsl', shadowBlurShader, 'replace', 'rgba8unorm', 'none');
   batcher.registerPipeline('debug-rect', 'debug_rect.wgsl', debugRectShader, 'alpha', undefined, 'always');
+  batcher.registerPipeline('fx-additive', 'fx_glow.wgsl', fxGlowShader, 'additive', undefined, 'read-only');
 
   // Texture & HTMLImage caches keyed by URL so custom spritesheets load seamlessly
   const gpuTexCache = new Map<string, TextureInfo>();
@@ -103,6 +118,8 @@ async function main() {
   let entities = await loadEntitiesAsync();
   let selectedId = entities[0].id;
   let editMode: GridEditMode = 'none';
+  /** Index into the selected entity's `lights` being edited / placed (-1 = none). */
+  let selectedLight = -1;
   let previewZoom = 5;
   let orbitSun = false;
   let hasUnsavedChanges = false;
@@ -283,6 +300,10 @@ async function main() {
     }
     elBanner.classList.remove('hidden');
     canvas.style.cursor = 'crosshair';
+    if (editMode === 'light') {
+      elBanner.textContent = `Placing Light ${selectedLight + 1} · Left-click / drag: move the light source · Esc: done`;
+      return;
+    }
     const label = editMode === 'collision' ? 'Collision Footprint (8×8px)' : 'Shadow Footprint (8×8px)';
     elBanner.textContent = `Editing ${label} · Left-drag: paint · Right-drag: erase · Esc: done`;
   }
@@ -300,7 +321,11 @@ async function main() {
       row.className = `ent-item${e.id === selectedId ? ' active' : ''}`;
       row.innerHTML = `<span>${e.name}</span><span class="ent-meta">${e.w}&times;${e.h}</span>`;
       row.addEventListener('click', () => {
-        if (e.id !== selectedId) shadowDir = 'down';
+        if (e.id !== selectedId) {
+          shadowDir = 'down';
+          selectedLight = -1;
+          if (editMode === 'light') { editMode = 'none'; updateEditBanner(); }
+        }
         selectedId = e.id;
         renderList();
         renderInspector();
@@ -339,6 +364,7 @@ async function main() {
 
   function renderInspector(): void {
     const ent = getSelected();
+    const lights = ent.lights ?? [];
     const totalCells = ent.w * ENTITY_SUBDIV * ent.h * ENTITY_SUBDIV;
     const colCount = countMask(ent.collisionCells);
     const dir = editDir(ent);
@@ -375,6 +401,9 @@ async function main() {
         </div>
         <label class="chk-row" title="In game: E lifts it when facing it, E / Space throws it (it lands as a prop and knocks out creatures it falls on)">
           <input id="f-throwable" type="checkbox" ${ent.throwable ? 'checked' : ''} /><span>Throwable</span>
+        </label>
+        <label class="chk-row" title="Draw the whole sprite with its own colors, ignoring ambient, lights, shadows and AO (fire, glowing FX)">
+          <input id="f-unlit" type="checkbox" ${ent.unlit ? 'checked' : ''} /><span>Unlit</span>
         </label>
       </div>
 
@@ -440,6 +469,18 @@ async function main() {
           <button id="btn-col-clear" class="btn mini">Clear</button>
         </div>
       </div>
+
+      <div class="sec">
+        <div class="sec-title">
+          <span>Lights</span>
+          <span class="mono">${lights.length}</span>
+        </div>
+        ${lights.length === 0 ? '<div class="muted" style="font-size:11px;">No lights. Add torches, lamps or fire glows.</div>' : ''}
+        ${lights.map((l, li) => lightCardHtml(l, li)).join('')}
+        <div class="btn-row">
+          <button id="btn-light-add" class="btn mini">+ Add light</button>
+        </div>
+      </div>
     `;
 
     drawSheetMiniPreview();
@@ -461,6 +502,12 @@ async function main() {
       // Only store the flag when set, so other entities stay unchanged in entities.json
       if ((ev.target as HTMLInputElement).checked) ent.throwable = true;
       else delete ent.throwable;
+      persist();
+    });
+    byId<HTMLInputElement>('f-unlit').addEventListener('change', (ev) => {
+      // Only store the flag when set, so other entities stay unchanged in entities.json
+      if ((ev.target as HTMLInputElement).checked) ent.unlit = true;
+      else delete ent.unlit;
       persist();
     });
     byId<HTMLInputElement>('f-albedo').addEventListener('change', (ev) => {
@@ -578,8 +625,154 @@ async function main() {
       persist('Cleared');
       renderInspector();
     });
+
+    wireLights(ent);
   }
 
+  /** HTML for one light's editor card (`li` = index in ent.lights). */
+  function lightCardHtml(l: EntityLight, li: number): string {
+    const sel = li === selectedLight;
+    const placing = editMode === 'light' && sel;
+    const slider = (key: string, label: string, min: number, max: number, step: number, value: number, digits: number) => `
+      <div class="field-row">
+        <span class="field-lbl">${label}</span>
+        <input type="range" data-li="${li}" data-lk="${key}" min="${min}" max="${max}" step="${step}" value="${value}" />
+        <span id="lv-${li}-${key}" class="mono" style="min-width:34px;text-align:right;">${value.toFixed(digits)}</span>
+      </div>`;
+    return `
+      <div class="light-card" data-li-card="${li}" style="border-top:1px solid #2a2a31;padding-top:6px;margin-top:6px;${sel ? 'border-left:2px solid #ffb347;padding-left:6px;' : ''}">
+        <div class="btn-row" style="justify-content:space-between;">
+          <span class="mono" style="font-size:11px;">Light ${li + 1}</span>
+          <span style="display:flex;gap:4px;">
+            <button class="btn mini${placing ? ' sh-active' : ''}" data-light-place="${li}" title="Click / drag on the preview to move the light source">${placing ? 'Done' : 'Place'}</button>
+            <button class="btn mini" data-light-dup="${li}" title="Duplicate this light">Dup</button>
+            <button class="btn mini" data-light-del="${li}" title="Remove this light">&times;</button>
+          </span>
+        </div>
+        <div class="coord-grid">
+          <label class="coord-cell"><span>X (px)</span><input type="number" step="1" data-li="${li}" data-lk="x" value="${Math.round(l.x)}" /></label>
+          <label class="coord-cell"><span>Y (px)</span><input type="number" step="1" data-li="${li}" data-lk="y" value="${Math.round(l.y)}" /></label>
+        </div>
+        <div class="field-row">
+          <span class="field-lbl">Color</span>
+          <input type="color" data-li="${li}" data-lk="color" value="${rgbToHex(l.color)}" />
+        </div>
+        ${slider('intensity', 'Intensity', 0, 3, 0.05, l.intensity, 2)}
+        ${slider('radius', 'Radius', 8, 240, 1, l.radius, 0)}
+        ${slider('height', 'Height', 0, 96, 1, l.height, 0)}
+        ${slider('flicker', 'Flicker', 0, 1, 0.05, l.flicker, 2)}
+        ${slider('flickerSpeed', 'Flicker Hz', 0.5, 20, 0.5, l.flickerSpeed, 1)}
+        <label class="chk-row"><input type="checkbox" data-li="${li}" data-lk="glow" ${l.glow ? 'checked' : ''} /><span>Glow orb</span></label>
+        ${slider('glowSize', 'Glow size', 2, 48, 1, l.glowSize, 0)}
+        <label class="chk-row" title="Each shadow-casting light costs one shadow-atlas tile"><input type="checkbox" data-li="${li}" data-lk="castShadow" ${l.castShadow ? 'checked' : ''} /><span>Cast shadows</span></label>
+        <div class="field-row">
+          <span class="field-lbl">Shadow</span>
+          <input type="color" data-li="${li}" data-lk="shadowColor" value="${rgbToHex(l.shadowColor)}" />
+        </div>
+        ${slider('shadowIntensity', 'Shadow int.', 0, 1.5, 0.05, l.shadowIntensity, 2)}
+      </div>`;
+  }
+
+  /** Wires the Lights section of the inspector for `ent`. */
+  function wireLights(ent: EntityDef): void {
+    const lights = ent.lights ?? [];
+    elInspector.querySelector('#btn-light-add')?.addEventListener('click', () => {
+      ent.lights ??= [];
+      // Default spot: horizontally centered, a third of the way down the sprite
+      ent.lights.push(makeDefaultLight(Math.round(ent.w * ENTITY_TILE * 0.5), Math.round(ent.h * ENTITY_TILE * 0.33)));
+      selectedLight = ent.lights.length - 1;
+      editMode = 'light';
+      updateEditBanner();
+      persist('Light added');
+      renderInspector();
+    });
+    for (const card of elInspector.querySelectorAll<HTMLElement>('[data-li-card]')) {
+      card.addEventListener('mousedown', () => {
+        const li = Number(card.dataset.liCard);
+        if (li !== selectedLight) {
+          selectedLight = li;
+          if (editMode === 'light') updateEditBanner();
+          card.style.borderLeft = '2px solid #ffb347';
+          card.style.paddingLeft = '6px';
+          for (const other of elInspector.querySelectorAll<HTMLElement>('[data-li-card]')) {
+            if (other !== card) { other.style.borderLeft = ''; other.style.paddingLeft = ''; }
+          }
+        }
+      });
+    }
+    for (const btn of elInspector.querySelectorAll<HTMLButtonElement>('[data-light-place]')) {
+      btn.addEventListener('click', () => {
+        const li = Number(btn.dataset.lightPlace);
+        const wasPlacing = editMode === 'light' && selectedLight === li;
+        selectedLight = li;
+        editMode = wasPlacing ? 'none' : 'light';
+        updateEditBanner();
+        renderInspector();
+      });
+    }
+    for (const btn of elInspector.querySelectorAll<HTMLButtonElement>('[data-light-dup]')) {
+      btn.addEventListener('click', () => {
+        const li = Number(btn.dataset.lightDup);
+        const copy = cloneLight(lights[li]);
+        copy.x += 4;
+        lights.splice(li + 1, 0, copy);
+        selectedLight = li + 1;
+        persist('Light duplicated');
+        renderInspector();
+      });
+    }
+    for (const btn of elInspector.querySelectorAll<HTMLButtonElement>('[data-light-del]')) {
+      btn.addEventListener('click', () => {
+        const li = Number(btn.dataset.lightDel);
+        lights.splice(li, 1);
+        if (lights.length === 0) delete ent.lights;
+        if (selectedLight >= lights.length) selectedLight = lights.length - 1;
+        if (selectedLight < 0 && editMode === 'light') { editMode = 'none'; updateEditBanner(); }
+        persist('Light removed');
+        renderInspector();
+      });
+    }
+    for (const input of elInspector.querySelectorAll<HTMLInputElement>('[data-lk]')) {
+      const li = Number(input.dataset.li);
+      const key = input.dataset.lk as keyof EntityLight;
+      // Checkboxes commit on change; sliders, numbers and color pickers update live while dragging
+      input.addEventListener(input.type === 'checkbox' ? 'change' : 'input', () => {
+        const l = lights[li];
+        if (!l) return;
+        if (input.type === 'checkbox') {
+          (l as unknown as Record<string, boolean>)[key] = input.checked;
+        } else if (input.type === 'color') {
+          (l as unknown as Record<string, [number, number, number]>)[key] = hexToRgb(input.value);
+        } else {
+          const v = Number(input.value);
+          if (!Number.isFinite(v)) return;
+          (l as unknown as Record<string, number>)[key] = v;
+          const label = elInspector.querySelector<HTMLElement>(`#lv-${li}-${key}`);
+          if (label) label.textContent = v.toFixed(Number(input.step) >= 1 ? 0 : (Number(input.step) >= 0.5 ? 1 : 2));
+        }
+        persist();
+      });
+    }
+  }
+
+  /** Moves the selected light's source to the preview-canvas point under the mouse (sprite px, rounded). */
+  function placeSelectedLight(clientX: number, clientY: number): void {
+    const ent = getSelected();
+    const l = ent.lights?.[selectedLight];
+    if (!l) return;
+    const rect = canvas.getBoundingClientRect();
+    const worldX = (clientX - rect.left - rect.width * 0.5) / previewZoom;
+    const worldY = (clientY - rect.top - rect.height * 0.5) / previewZoom;
+    const leftX = ENT_WORLD_X - (ent.w * ENTITY_TILE) * 0.5;
+    const topY = ENT_WORLD_Y - ent.h * ENTITY_TILE;
+    l.x = Math.round(Math.max(-ENTITY_TILE, Math.min(ent.w * ENTITY_TILE + ENTITY_TILE, worldX - leftX)));
+    l.y = Math.round(Math.max(-ENTITY_TILE, Math.min(ent.h * ENTITY_TILE + ENTITY_TILE, worldY - topY)));
+    const xIn = elInspector.querySelector<HTMLInputElement>(`[data-li="${selectedLight}"][data-lk="x"]`);
+    const yIn = elInspector.querySelector<HTMLInputElement>(`[data-li="${selectedLight}"][data-lk="y"]`);
+    if (xIn) xIn.value = String(l.x);
+    if (yIn) yIn.value = String(l.y);
+    persist();
+  }
   // Interactive Sub-Tile Grid Painting directly on the live WebGPU preview canvas!
   let painting = false;
   let paintValue = 1;
@@ -604,7 +797,7 @@ async function main() {
   }
 
   function paintCellAt(clientX: number, clientY: number, value: number): void {
-    if (editMode === 'none') return;
+    if (editMode !== 'collision' && editMode !== 'shadow') return;
     const hit = pickSubTileCell(clientX, clientY);
     if (!hit) return;
     const ent = getSelected();
@@ -636,7 +829,16 @@ async function main() {
     if (editMode !== 'none') e.preventDefault();
   });
 
+  let placingLight = false;
+
   canvas.addEventListener('mousedown', (e) => {
+    if (editMode === 'light') {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      placingLight = true;
+      placeSelectedLight(e.clientX, e.clientY);
+      return;
+    }
     if (editMode === 'none') return;
     const hit = pickSubTileCell(e.clientX, e.clientY);
     if (!hit) return;
@@ -657,9 +859,12 @@ async function main() {
     if (painting) {
       paintCellAt(e.clientX, e.clientY, paintValue);
     }
+    if (placingLight) {
+      placeSelectedLight(e.clientX, e.clientY);
+    }
   });
 
-  window.addEventListener('mouseup', () => { painting = false; });
+  window.addEventListener('mouseup', () => { painting = false; placingLight = false; });
 
   window.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.code === 'KeyS') {
@@ -800,6 +1005,7 @@ async function main() {
         layerName: '3 · Preview Entity',
         castShadow: ent.castShadow,
         receiveSpriteAo: ent.receiveSpriteAo,
+        unlit: ent.unlit,
         upright: ent.category !== 'decal',
         volumeShape: ent.shadowShape,
         volumeDepth: previewShadow.depth,
@@ -819,8 +1025,68 @@ async function main() {
       });
     }
 
+    // 2b. Entity lights (same resolution as the game), glow orbs, and source / ground markers while placing
+    if (ent.lights && batcher.lighting.enabled) {
+      const rect = {
+        x: ENT_WORLD_X - (ent.w * ENTITY_TILE) * 0.5,
+        y: ENT_WORLD_Y - ent.h * ENTITY_TILE,
+        w: ent.w * ENTITY_TILE,
+        h: ent.h * ENTITY_TILE,
+      };
+      ent.lights.forEach((l, li) => {
+        const r = resolveEntityLight(l, rect, rect.w, rect.h, elapsed, li * 1.7);
+        batcher.submitLight({
+          mode: 'point',
+          x: r.x,
+          y: r.y,
+          height: r.height,
+          radius: l.radius,
+          directColor: l.color,
+          directIntensity: r.intensity,
+          shadowColor: l.shadowColor,
+          shadowIntensity: l.shadowIntensity,
+          castShadow: l.castShadow,
+        });
+        if (l.glow) {
+          const size = l.glowSize * (0.8 + 0.2 * r.pulse);
+          batcher.submit({
+            texture: texDummy,
+            pipelineId: 'fx-additive',
+            layer: 4,
+            layerName: '4 · Light Glow',
+            x: r.sourceX,
+            y: r.sourceY,
+            width: size,
+            height: size,
+            pivotX: 0.5,
+            pivotY: 0.5,
+            tint: [l.color[0], l.color[1], l.color[2], Math.min(1, 0.35 + 0.65 * r.pulse)],
+            uv: [0, 0, 1, 1],
+          });
+        }
+        if (editMode === 'light') {
+          const on = li === selectedLight;
+          const tint: [number, number, number, number] = on ? [1.0, 0.7, 0.28, 1.0] : [0.85, 0.88, 0.95, 0.6];
+          const mark = (x: number, y: number, s: number) => batcher.submit({
+            texture: texDummy, pipelineId: 'debug-rect', layer: 5, layerName: '5 · Light Markers',
+            x, y, width: s, height: s, pivotX: 0.5, pivotY: 0.5, tint, uv: [0, 0, 1, 1],
+          });
+          mark(r.sourceX, r.sourceY, on ? 3 : 2);
+          if (on && l.height > 0) {
+            // Thin stem down to where the light sits on the ground
+            batcher.submit({
+              texture: texDummy, pipelineId: 'debug-rect', layer: 5, layerName: '5 · Light Markers',
+              x: r.sourceX, y: r.sourceY, width: 0.3, height: r.y - r.sourceY, pivotX: 0.5, pivotY: 0,
+              tint: [1.0, 0.7, 0.28, 0.6], uv: [0, 0, 1, 1],
+            });
+            mark(r.x, r.y, 1.5);
+          }
+        }
+      });
+    }
+
     // 3. Interactive Sub-Tile (8x8px) Footprint Grid Overlay when editing
-    if (editMode !== 'none') {
+    if (editMode === 'collision' || editMode === 'shadow') {
       const gw = ent.w * ENTITY_SUBDIV;
       const gh = ent.h * ENTITY_SUBDIV;
       const leftX = ENT_WORLD_X - (ent.w * ENTITY_TILE) * 0.5;

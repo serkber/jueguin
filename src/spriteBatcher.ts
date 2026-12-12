@@ -53,6 +53,8 @@ export interface SpriteCommand {
    * Lets sprites with empty transparent margins below the drawn object cast from where the object stands.
    */
   shadowBase?: number;
+  /** Draw the sprite with its albedo * tint only, ignoring ambient, lights, shadows and AO (e.g. fire). */
+  unlit?: boolean;
   ySort?: boolean;
   sortY?: number;
   x: number;
@@ -176,6 +178,7 @@ interface InternalCommand {
   volumeShape: VolumeShape;
   volumeDepth: number;
   shadowBase: number;
+  unlit: boolean;
   ySort: boolean;
   resolvedSortY: number;
   x: number;
@@ -753,6 +756,7 @@ export class SpriteBatcher {
         volumeShape: 'cylinder',
         volumeDepth: 0.32,
         shadowBase: 0,
+        unlit: false,
         ySort: false,
         resolvedSortY: 0,
         x: 0,
@@ -777,6 +781,7 @@ export class SpriteBatcher {
     slot.volumeShape = cmd.volumeShape ?? 'cylinder';
     slot.volumeDepth = cmd.volumeDepth ?? 0.32;
     slot.shadowBase = Math.max(0, Math.min(cmd.height, cmd.shadowBase ?? 0));
+    slot.unlit = cmd.unlit === true;
     slot.ySort = cmd.ySort === true;
     slot.resolvedSortY = cmd.ySort ? (cmd.sortY ?? cmd.y) : 0;
     slot.x = cmd.x;
@@ -1084,7 +1089,7 @@ export class SpriteBatcher {
       data[o + 15] = signedVolume;
       data[o + 16] = zDepth;
       data[o + 17] = c.shadowBase;
-      data[o + 18] = 0;
+      data[o + 18] = c.unlit ? 1 : 0;
       data[o + 19] = 0;
     }
 

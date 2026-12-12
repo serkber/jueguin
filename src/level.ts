@@ -15,6 +15,7 @@ import {
   ENTITY_SUBDIV,
   ENTITY_TILE,
   getDirShadow,
+  resolveEntityLight,
   loadEntityMapAsync,
   shadowBaseFromMask,
   type EntityDef,
@@ -1150,6 +1151,56 @@ export class VillageLevel {
     return mirror ? [uv[2], uv[1], uv[0], uv[3]] : uv;
   }
 
+  /**
+   * Submits a prop's authored lights: positions are mapped onto where its sprite is drawn (animated frames are
+   * shifted by footOffset and mirrored with the frame), with per-prop flicker phase.
+   */
+  private submitEntityLights(batcher: SpriteBatcher, p: PlacedProp, time: number): void {
+    const stamp = p.stamp;
+    const s = stamp.sprite;
+    const nativeW = stamp.w * TILE;
+    const nativeH = stamp.h * TILE;
+    const rect = s
+      ? { x: p.x - s.frameW * 0.5, y: p.y + (s.footOffset ?? 0) - s.frameH, w: s.frameW, h: s.frameH }
+      : { x: p.x - nativeW * 0.5, y: p.y - nativeH, w: nativeW, h: nativeH };
+    const mirrored = s?.mirrorRight === true && p.roam?.faceRight === true;
+    const lights = stamp.lights!;
+    for (let li = 0; li < lights.length; li++) {
+      const l = lights[li];
+      const placed = mirrored ? { ...l, x: nativeW - l.x } : l;
+      const r = resolveEntityLight(placed, rect, nativeW, nativeH, time, p.id * 1.7 + li * 2.3);
+      batcher.submitLight({
+        mode: 'point',
+        x: r.x,
+        y: r.y,
+        height: r.height,
+        radius: l.radius,
+        directColor: l.color,
+        directIntensity: r.intensity,
+        shadowColor: l.shadowColor,
+        shadowIntensity: l.shadowIntensity,
+        castShadow: l.castShadow,
+      });
+      if (l.glow) {
+        const size = l.glowSize * (0.8 + 0.2 * r.pulse);
+        batcher.submit({
+          texture: this.texShadow,
+          pipelineId: 'fx-additive',
+          layer: 4,
+          layerName: '4 · Additive VFX',
+          x: r.sourceX,
+          y: r.sourceY,
+          width: size,
+          height: size,
+          pivotX: 0.5,
+          pivotY: 0.5,
+          tint: [l.color[0], l.color[1], l.color[2], Math.min(1, 0.35 + 0.65 * r.pulse)],
+          uv: [0, 0, 1, 1],
+        });
+      }
+    }
+  }
+
   /** Draws an entity that uses a character-style spritesheet (idle pose / walk cycle per direction). */
   private submitAnimatedProp(
     batcher: SpriteBatcher,
@@ -1185,6 +1236,7 @@ export class VillageLevel {
       layerName: '3 · Y-Sorted World',
       castShadow: p.stamp.castShadow,
       receiveSpriteAo: p.stamp.receiveSpriteAo,
+      unlit: p.stamp.unlit,
       upright: p.stamp.category !== 'decal',
       volumeShape: p.stamp.shadowShape,
       volumeDepth: shadow.depth,
@@ -1268,6 +1320,7 @@ export class VillageLevel {
         layerName: '3 · Y-Sorted World',
         castShadow: p.stamp.castShadow,
         receiveSpriteAo: p.stamp.receiveSpriteAo,
+        unlit: p.stamp.unlit,
         upright: p.stamp.category !== 'decal',
         volumeShape: p.stamp.shadowShape,
         volumeDepth: p.stamp.shadowDepth,
@@ -1357,6 +1410,7 @@ export class VillageLevel {
         layerName: '3 · Y-Sorted World',
         upright: true,
         receiveSpriteAo: false,
+        unlit: this.carried.unlit,
         ySort: useYSort,
         sortY: this.player.y + 0.5,
         x: this.player.x,
@@ -1392,6 +1446,7 @@ export class VillageLevel {
         layerName: '3 · Y-Sorted World',
         upright: true,
         receiveSpriteAo: false,
+        unlit: t.stamp.unlit,
         ySort: useYSort,
         sortY: t.y,
         x: t.x,
@@ -1421,6 +1476,12 @@ export class VillageLevel {
         tint: [lr, lg, lb, 1.0],
         uv: [0, 0, 1, 1],
       });
+    }
+    // --- Layer 4: Entity lights (torches, lamps...) + their additive glow orbs ---
+    if (batcher.lighting.enabled) {
+      for (const p of this.props) {
+        if (p.stamp.lights) this.submitEntityLights(batcher, p, time);
+      }
     }
     if (this.showFireflies) {
       const ff = this.fireflyLights;

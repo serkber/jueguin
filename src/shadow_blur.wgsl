@@ -35,7 +35,7 @@ struct SpriteInstance {
   volumeParam : f32,
   depth       : f32,
   shadowBase  : f32, // world px from sprite bottom edge to shadow footprint base
-  _pad1       : f32,
+  unlit       : f32, // 1 = albedo * tint only, ignoring all lighting (batch.wgsl)
   _pad2       : f32,
 };
 

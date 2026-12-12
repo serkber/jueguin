@@ -36,7 +36,7 @@ struct SpriteInstance {
   volumeParam : f32,
   depth       : f32,
   shadowBase  : f32, // world px from sprite bottom edge to shadow footprint base
-  _pad1       : f32,
+  unlit       : f32, // 1 = albedo * tint only, ignoring all lighting (batch.wgsl)
   _pad2       : f32,
 };
 
@@ -66,6 +66,7 @@ struct VsOut {
   @location(3) worldPos  : vec2f,
   @location(4) isGround  : f32,
   @location(5) rotCS     : vec2f,
+  @location(7) @interpolate(flat) unlit : f32,
   // #ifdef DEBUG
   @location(6) localUv   : vec2f,
   // #endif
@@ -109,6 +110,7 @@ fn vs_main(
   out.worldPos = worldPos;
   out.isGround = select(0.0, 1.0, isGround);
   out.rotCS = vec2f(c, sn);
+  out.unlit = s.unlit;
   // #ifdef DEBUG
   out.localUv = corner;
   // #endif
@@ -131,6 +133,11 @@ fn fs_main(in : VsOut) -> @location(0) vec4f {
 
   if (col.a < 0.01) {
     discard;
+  }
+
+  // Unlit sprites (fire, glowing FX...) keep their authored colors: no ambient, direct light, shadows or AO
+  if (in.unlit > 0.5) {
+    return col;
   }
 
   // Sample tangent-space normal map (1x1 flat (0.5, 0.5, 1.0) bound when sprite has no normal map)
