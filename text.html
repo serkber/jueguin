@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Jueguin — Text Lab</title>
+    <style>
+      :root {
+        --bg-app: #141417;
+        --bg-panel: #18181c;
+        --bg-input: #222227;
+        --bg-hover: #2a2a30;
+        --line: rgba(255, 255, 255, 0.08);
+        --line-input: rgba(255, 255, 255, 0.12);
+        --text: #e4e4e7;
+        --muted: #9898a2;
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0; width: 100%; height: 100%; overflow: hidden;
+        background: var(--bg-app); color: var(--text);
+        font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        display: flex; flex-direction: column;
+        font-variant-numeric: tabular-nums;
+      }
+      .topbar {
+        height: 40px; flex-shrink: 0;
+        display: flex; align-items: center; gap: 8px;
+        padding: 0 12px; background: var(--bg-panel); border-bottom: 1px solid var(--line);
+      }
+      .brand { font-weight: 600; font-size: 13px; color: #f4f4f5; margin-right: 6px; }
+      .nav-link {
+        color: var(--muted); text-decoration: none; font-size: 11.5px;
+        padding: 3px 8px; border: 1px solid var(--line-input); border-radius: 3px;
+      }
+      .nav-link:hover { color: var(--text); background: var(--bg-hover); }
+      .nav-link.active { color: #fff; background: #2c2c33; border-color: rgba(255,255,255,0.22); }
+      .status { margin-left: auto; font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); user-select: text; }
+
+      .workspace { flex: 1; min-height: 0; display: grid; grid-template-columns: 1fr 320px; }
+      .stage-col { display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+      .stage { position: relative; flex: 1; min-width: 0; min-height: 0; }
+      .atlas-strip {
+        height: 300px; flex-shrink: 0; display: flex; flex-direction: column;
+        background: var(--bg-panel); border-top: 1px solid var(--line);
+      }
+      .atlas-strip.collapsed { height: auto; }
+      .atlas-strip.collapsed .atlas-scroll { display: none; }
+      .atlas-bar { display: flex; align-items: center; gap: 6px; padding: 5px 10px; border-bottom: 1px solid var(--line); }
+      .atlas-bar .btn.active { background: #34343c; border-color: rgba(255,255,255,0.34); color: #fff; }
+      .atlas-bar .info { margin-left: auto; font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); }
+      .atlas-scroll { flex: 1; min-height: 0; overflow: auto; background: #0c0c0e; }
+      #atlas-canvas { display: block; image-rendering: pixelated; }
+      #stage-canvas { display: block; width: 100%; height: 100%; cursor: grab; }
+      #stage-canvas.dragging { cursor: grabbing; }
+      .hint {
+        position: absolute; left: 10px; bottom: 8px; font-size: 11px; color: var(--muted);
+        pointer-events: none;
+      }
+
+      .panel { background: var(--bg-panel); border-left: 1px solid var(--line); overflow-y: auto; }
+      .sec { padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 7px; }
+      .sec-title { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+      .row { display: flex; align-items: center; gap: 8px; }
+      .lbl { min-width: 78px; color: var(--muted); font-size: 11.5px; }
+      .val { min-width: 38px; text-align: right; font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); }
+      .row input[type="range"] { flex: 1; min-width: 0; accent-color: #a1a1aa; height: 3px; cursor: pointer; }
+      .row input[type="text"], .row select { flex: 1; min-width: 0; }
+      input[type="color"] { width: 28px; height: 20px; padding: 0; border: 1px solid var(--line-input); background: none; cursor: pointer; }
+      .btn, select, input[type="text"], textarea {
+        font: inherit; font-size: 11.5px; color: var(--text); background: var(--bg-input);
+        border: 1px solid var(--line-input); border-radius: 3px; padding: 3px 7px;
+      }
+      .btn, select { cursor: pointer; }
+      .btn:hover, select:hover { background: var(--bg-hover); }
+      textarea { width: 100%; resize: vertical; min-height: 56px; font-family: inherit; }
+      .chk { display: flex; align-items: center; gap: 6px; cursor: pointer; font-size: 11.5px; color: #d4d4d8; }
+      .chk input { margin: 0; accent-color: #a1a1aa; }
+      .stats { font-family: ui-monospace, Consolas, monospace; font-size: 11px; color: var(--muted); white-space: pre; user-select: text; }
+      .note { font-size: 11px; color: var(--muted); }
+    </style>
+  </head>
+  <body>
+    <header class="topbar">
+      <span class="brand">Text Lab</span>
+      <a class="nav-link" href="/">&larr; Game</a>
+      <a class="nav-link" href="/catalog.html">Catalog</a>
+      <a class="nav-link" href="/entities.html">Entities</a>
+      <a class="nav-link active" href="/text.html">Text</a>
+      <span id="status" class="status"></span>
+    </header>
+    <div class="workspace">
+      <div class="stage-col">
+        <main class="stage">
+          <canvas id="stage-canvas"></canvas>
+          <div class="hint">Drag to pan · Wheel to zoom · Double-click to reset view</div>
+        </main>
+        <section id="atlas-strip" class="atlas-strip">
+          <div id="atlas-bar" class="atlas-bar"></div>
+          <div class="atlas-scroll"><canvas id="atlas-canvas"></canvas></div>
+        </section>
+      </div>
+      <aside id="panel" class="panel"></aside>
+    </div>
+    <script type="module" src="/src/textLab.ts"></script>
+  </body>
+</html>
