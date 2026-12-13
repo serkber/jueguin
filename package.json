@@ -9,6 +9,7 @@
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "sheet": "node tools/process-spritesheet.mjs",
+    "art": "node tools/ai-art.mjs",
     "assets:fetch": "node tools/fetch-free-assets.mjs"
   },
   "devDependencies": {
