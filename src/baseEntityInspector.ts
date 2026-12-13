@@ -29,7 +29,9 @@ import {
   makeDefaultLight,
   ownDirShadowCells,
   resetDirShadowToDown,
+  makeBottomRectMask,
   resizeMask,
+  sheetAnimLayout,
   setDirShadow,
   setDirShadowDepth,
   shadowEditDir,
@@ -38,6 +40,7 @@ import {
   type EntityCategory,
   type EntityDef,
   type EntityLight,
+  type SheetAnimLayout,
   type FacingDir,
 } from './entities';
 import { EntityPreviewViewport, type PreviewEditMode } from './entityPreviewViewport';
@@ -548,6 +551,8 @@ export class BaseEntityInspector {
     const oldW = def.w;
     const oldH = def.h;
     const sameSheet = item.url === def.albedoUrl;
+    let layout: SheetAnimLayout | null = null;
+    let masksSet = false;
 
     if (area) {
       // A tileset area: a static entity drawn from that tile rect
@@ -557,14 +562,33 @@ export class BaseEntityInspector {
       def.h = area.h;
       delete def.sprite;
       delete def.shadowByDir;
-    } else if (def.sprite) {
-      // Animated entity: keep its clip layout, take the frame size from the sheet's grid when known
-      if (item.gridHint) {
-        def.sprite.frameW = item.gridHint.frameW;
-        def.sprite.frameH = item.gridHint.frameH;
-      }
+    } else if (def.sprite && item.gridHint) {
+      // Animated entity: keep its clip layout, take the frame size from the sheet's grid
+      def.sprite.frameW = item.gridHint.frameW;
+      def.sprite.frameH = item.gridHint.frameH;
+    } else if ((layout = sheetAnimLayout(item.gridHint, item.category))) {
+      // A static entity given a character / animal spritesheet becomes animated, with the defaults that kind of
+      // entity uses (directional clips, cylinder shadow and collision under the feet, no sprite AO)
+      const w = Math.max(1, Math.ceil(layout.sprite.frameW / ENTITY_TILE));
+      const h = Math.max(1, Math.ceil(layout.sprite.frameH / ENTITY_TILE));
+      def.sprite = layout.sprite;
+      def.category = layout.kind;
+      def.col = 0;
+      def.row = 0;
+      def.w = w;
+      def.h = h;
+      def.castShadow = true;
+      def.receiveSpriteAo = false;
+      def.shadowShape = 'cylinder';
+      def.shadowDepth = layout.kind === 'animal' ? 0.35 : 0.25;
+      def.shadowCells = makeBottomRectMask(w, h, w, 0.5);
+      def.collisionCells = makeBottomRectMask(w, h, w, 0.5);
+      delete def.shadowByDir;
+      masksSet = true;
     } else {
       // A single image (or a sheet's first frame) as a static entity
+      delete def.sprite;
+      delete def.shadowByDir;
       const fw = item.gridHint?.frameW ?? item.width;
       const fh = item.gridHint?.frameH ?? item.height;
       def.col = 0;
@@ -573,7 +597,7 @@ export class BaseEntityInspector {
       def.h = Math.max(1, Math.ceil(fh / ENTITY_TILE));
     }
 
-    if (def.w !== oldW || def.h !== oldH) {
+    if (!masksSet && (def.w !== oldW || def.h !== oldH)) {
       def.collisionCells = resizeMask(def.collisionCells, oldW, oldH, def.w, def.h);
       def.shadowCells = resizeMask(def.shadowCells, oldW, oldH, def.w, def.h);
       for (const d of FACING_DIRS) {

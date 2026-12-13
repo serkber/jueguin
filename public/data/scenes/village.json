@@ -107,7 +107,7 @@
     { "set": "tileset_village_abandoned", "id": "grassTuftB", "x": 328, "y": 333 },
     { "set": "tileset_village_abandoned", "id": "grassTuftB", "x": 316, "y": 299 }
   ],
-  "variables": [{ "name": "pigKilled", "value": 0 }],
+  "variables": [{ "name": "pigKilled", "value": 0 }, { "name": "piggyCameBack", "value": 0 }],
   "entities": [
     { "entity": "player", "uid": "player-1", "x": 275, "y": 230.33 },
     { "entity": "cabinWood", "uid": "cabinWood-1", "x": 160, "y": 168 },
@@ -558,7 +558,39 @@
           }
         ]
       }
-    }
+    },
+    {
+      "entity": "new_entity",
+      "uid": "new_entity-1",
+      "x": 176.83,
+      "y": 268.83,
+      "def": {
+        "id": "new_entity",
+        "name": "Young Lady",
+        "category": "character",
+        "albedoUrl": "/library/ninja-actors/Character/Samurai/SpriteSheet.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": true,
+        "receiveSpriteAo": false,
+        "shadowShape": "cylinder",
+        "shadowDepth": 0.25,
+        "shadowCells": [0, 0, 1, 1],
+        "collisionCells": [0, 0, 1, 1],
+        "sprite": {
+          "frameW": 16,
+          "frameH": 16,
+          "idle": { "row": 0, "cols": { "down": 0, "up": 1, "left": 2, "right": 3 } },
+          "walk": { "cols": { "down": 0, "up": 1, "left": 2, "right": 3 }, "frames": 4, "fps": 8 },
+          "jumpRow": 5
+        },
+        "behaviours": [{ "type": "triggerSequence", "params": { "sequence": "sequence" } }]
+      }
+    },
+    { "entity": "pig", "uid": "pig-3", "x": 144.83, "y": 369.16 }
   ],
   "lighting": {
     "preset": "default",

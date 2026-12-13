@@ -15,6 +15,11 @@
       "id": "villager-1_copy",
       "name": "Aldeano2",
       "portrait": "/library/ninja-adventure/characters/faceset/9.png"
+    },
+    {
+      "id": "npc",
+      "name": "YoungLady",
+      "portrait": "/library/ninja-adventure/characters/faceset/5.png"
     }
   ],
   "sequences": [
@@ -147,7 +152,7 @@
           "type": "line",
           "x": -17,
           "y": -59,
-          "group": "g1",
+          "group": "g3",
           "speakerId": "villager-1",
           "text": "¿¡Por qué has hecho eso!?",
           "textStyle": "dialogue",
@@ -157,8 +162,8 @@
         {
           "id": "n2",
           "type": "line",
-          "x": 545,
-          "y": -84,
+          "x": 433,
+          "y": -162,
           "group": "g1",
           "speakerId": "hero",
           "text": "Porque me apetecia... jeje.",
@@ -193,8 +198,8 @@
         {
           "id": "n5",
           "type": "moveTo",
-          "x": -493,
-          "y": -256,
+          "x": -447,
+          "y": -255,
           "group": "g1",
           "speakerId": "villager-1",
           "text": "",
@@ -207,8 +212,8 @@
           "id": "n6",
           "type": "jump",
           "x": -17,
-          "y": -360,
-          "group": "g1",
+          "y": -354,
+          "group": "g3",
           "speakerId": "",
           "text": "",
           "textStyle": "dialogue",
@@ -221,7 +226,7 @@
           "type": "sound",
           "x": -15,
           "y": -205,
-          "group": "g1",
+          "group": "g3",
           "speakerId": "",
           "text": "",
           "textStyle": "dialogue",
@@ -338,19 +343,157 @@
           "type": "setVariable",
           "x": 1192,
           "y": 202,
+          "group": "g1",
           "speakerId": "",
           "text": "",
           "textStyle": "dialogue",
           "next": [],
           "choices": [],
-          "setVariable": { "variable": "scene:pigKilled", "op": "set", "value": 1 },
-          "group": "g1"
+          "setVariable": { "variable": "scene:pigKilled", "op": "set", "value": 1 }
         }
       ],
       "groups": [
         { "id": "g1", "name": "Primer Dialogo", "x": -99, "y": -284 },
-        { "id": "g2", "name": "Segundo diálogo", "x": -97, "y": -135 }
+        { "id": "g2", "name": "Segundo diálogo", "x": -97, "y": -135 },
+        { "id": "g3", "name": "Reaction", "x": -18, "y": -247, "group": "g1" }
       ]
+    },
+    {
+      "id": "sequence",
+      "name": "YoungLady",
+      "notes": "",
+      "participants": [],
+      "scene": "village",
+      "lockPlayer": true,
+      "nodes": [
+        {
+          "id": "n1",
+          "type": "line",
+          "x": -266,
+          "y": 107,
+          "speakerId": "npc",
+          "text": "¡Hola! He perdido un cerdo rojo. ¿Me ayudas a encontrarlo?",
+          "textStyle": "dialogue",
+          "next": ["n2"],
+          "choices": [],
+          "group": "g1"
+        },
+        {
+          "id": "n2",
+          "type": "line",
+          "x": 87,
+          "y": 73,
+          "speakerId": "npc",
+          "text": "Por favor...",
+          "textStyle": "dialogue",
+          "next": ["n3"],
+          "choices": [],
+          "group": "g1"
+        },
+        {
+          "id": "n3",
+          "type": "choice",
+          "x": 405,
+          "y": 96,
+          "speakerId": "hero",
+          "text": "",
+          "textStyle": "dialogue",
+          "next": [],
+          "choices": [
+            { "id": "c1", "text": "Búscate la vida", "next": ["n5", "n4"] },
+            { "id": "c2", "text": "No me interesa", "next": ["n5", "n4"] }
+          ],
+          "group": "g1"
+        },
+        {
+          "id": "n4",
+          "type": "line",
+          "x": 852,
+          "y": 215,
+          "speakerId": "npc",
+          "text": "¡Qué bruto!",
+          "textStyle": "dialogue",
+          "next": ["n6"],
+          "choices": [],
+          "group": "g1"
+        },
+        {
+          "id": "n5",
+          "type": "jump",
+          "x": 843,
+          "y": 38,
+          "speakerId": "",
+          "text": "",
+          "textStyle": "dialogue",
+          "next": [],
+          "choices": [],
+          "jump": { "entity": "new_entity-1", "hops": 1, "height": 5, "hopTime": 0.3, "wait": true },
+          "group": "g1"
+        },
+        {
+          "id": "n6",
+          "type": "moveTo",
+          "x": 1226,
+          "y": 241,
+          "speakerId": "",
+          "text": "",
+          "textStyle": "dialogue",
+          "next": ["n7"],
+          "choices": [],
+          "moveTo": { "entity": "pig-3", "target": "new_entity-1", "speed": 3, "wait": true },
+          "group": "g1"
+        },
+        {
+          "id": "n7",
+          "type": "line",
+          "x": 1542,
+          "y": 288,
+          "speakerId": "npc",
+          "text": "¡Oh! Has vuelto. No necesito nada de ti, ninja malaje.",
+          "textStyle": "dialogue",
+          "next": ["n10"],
+          "choices": [],
+          "group": "g1"
+        },
+        {
+          "id": "n8",
+          "type": "ifVariable",
+          "x": -598,
+          "y": -68,
+          "speakerId": "",
+          "text": "",
+          "textStyle": "dialogue",
+          "next": ["n9"],
+          "elseNext": ["n1"],
+          "choices": [],
+          "ifVariable": { "variable": "scene:piggyCameBack", "op": "==", "value": 1 }
+        },
+        {
+          "id": "n9",
+          "type": "line",
+          "x": -235,
+          "y": -81,
+          "speakerId": "npc",
+          "text": "Vete de aquí, no te necesitamos.",
+          "textStyle": "dialogue",
+          "next": [],
+          "choices": []
+        },
+        {
+          "id": "n10",
+          "type": "setVariable",
+          "x": 1922,
+          "y": 343,
+          "speakerId": "",
+          "text": "",
+          "textStyle": "dialogue",
+          "next": [],
+          "choices": [],
+          "setVariable": { "variable": "scene:piggyCameBack", "op": "set", "value": 1 },
+          "group": "g1"
+        }
+      ],
+      "groups": [{ "id": "g1", "name": "Primer Dialogo", "x": -228, "y": 46 }]
     }
   ]
 }

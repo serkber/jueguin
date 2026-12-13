@@ -574,6 +574,56 @@ function def(
   };
 }
 
+/** Grid of a spritesheet as the asset catalog detects it (same shape as `GridHint` in src/assetCatalog.ts). */
+export interface SheetGrid {
+  cols: number;
+  rows: number;
+  frameW: number;
+  frameH: number;
+  axis: 'col' | 'row' | 'tile';
+}
+
+/** What a picked spritesheet looks like to an entity: the animation it gets, and whether it's a character. */
+export interface SheetAnimLayout {
+  sprite: EntitySpriteAnim;
+  kind: 'character' | 'animal';
+}
+
+/**
+ * Animation layout of a spritesheet from its detected grid, or null when it isn't a known animated layout:
+ * - Ninja Adventure character / monster sheets: 4 direction columns (down, up, left, right) of 16x16 frames, walk
+ *   frames going down rows 0..3; 7-row character sheets add the jump pose on row 5.
+ * - Side-view animal strips: one row of 2+ frames drawn facing left (mirrored when facing right).
+ */
+export function sheetAnimLayout(grid: SheetGrid | null | undefined, category = ''): SheetAnimLayout | null {
+  if (!grid || grid.frameW <= 0 || grid.frameH <= 0) return null;
+  const dirCols: Record<FacingDir, number> = { down: 0, up: 1, left: 2, right: 3 };
+  if (grid.axis === 'col' && grid.cols === 4 && grid.rows >= 4) {
+    const sprite: EntitySpriteAnim = {
+      frameW: grid.frameW,
+      frameH: grid.frameH,
+      idle: { row: 0, cols: { ...dirCols } },
+      walk: { cols: { ...dirCols }, frames: 4, fps: 8 },
+    };
+    if (grid.rows >= 6) sprite.jumpRow = 5;
+    return { sprite, kind: 'character' };
+  }
+  if (grid.axis === 'row' && grid.rows === 1 && grid.cols >= 2 && /animal/i.test(category)) {
+    const same: Record<FacingDir, number> = { down: 0, up: 0, left: 0, right: 0 };
+    return {
+      sprite: {
+        frameW: grid.frameW,
+        frameH: grid.frameH,
+        idle: { row: 0, cols: { ...same } },
+        walk: { rows: { ...same }, frames: grid.cols, fps: 6 },
+        mirrorRight: true,
+      },
+      kind: 'animal',
+    };
+  }
+  return null;
+}
+
 /** Id of the player entity every scene spawns (see VillageLevel.loadScene). */
 export const PLAYER_ENTITY_ID = 'player';
 
