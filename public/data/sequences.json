@@ -20,41 +20,6 @@
       "id": "npc",
       "name": "YoungLady",
       "portrait": "/library/ninja-adventure/characters/faceset/5.png"
-    },
-    {
-      "id": "ng-kai",
-      "name": "Kai",
-      "portrait": "/library/ninja-actors/Character/NinjaBlue/Faceset.png"
-    },
-    {
-      "id": "ng-maestro",
-      "name": "Maestro Ren",
-      "portrait": "/library/ninja-actors/Character/Master/Faceset.png"
-    },
-    {
-      "id": "ng-goro",
-      "name": "Goro",
-      "portrait": "/library/ninja-actors/Character/Villager/Faceset.png"
-    },
-    {
-      "id": "ng-oraculo",
-      "name": "La Oráculo",
-      "portrait": "/library/ninja-actors/Character/Shaman/Faceset.png"
-    },
-    {
-      "id": "ng-espiritu",
-      "name": "Espíritu del Miedo",
-      "portrait": "/library/ninja-actors/Character/Spirit/Faceset.png"
-    },
-    {
-      "id": "ng-sombra",
-      "name": "La Sombra",
-      "portrait": "/library/ninja-actors/Character/NinjaDark/Faceset.png"
-    },
-    {
-      "id": "ng-narrador",
-      "name": "",
-      "portrait": ""
     }
   ],
   "sequences": [
@@ -62,10 +27,7 @@
       "id": "aldeano1_1",
       "name": "Aldeano1_1",
       "notes": "",
-      "participants": [
-        "villager-1",
-        "hero"
-      ],
+      "participants": ["villager-1", "hero"],
       "scene": "village",
       "lockPlayer": true,
       "nodes": [
@@ -77,9 +39,7 @@
           "speakerId": "villager-1_copy",
           "text": "¡Forastero! Hace semanas que nadie cruzaba el puente viejo.",
           "textStyle": "dialogue",
-          "next": [
-            "n2"
-          ],
+          "next": ["n2"],
           "choices": []
         },
         {
@@ -92,20 +52,8 @@
           "textStyle": "dialogue",
           "next": [],
           "choices": [
-            {
-              "id": "c1",
-              "text": "¿Qué ha pasado en la villa?",
-              "next": [
-                "n5"
-              ]
-            },
-            {
-              "id": "c2",
-              "text": "Solo estoy de paso.",
-              "next": [
-                "n4"
-              ]
-            }
+            { "id": "c1", "text": "¿Qué ha pasado en la villa?", "next": ["n5"] },
+            { "id": "c2", "text": "Solo estoy de paso.", "next": ["n4"] }
           ]
         },
         {
@@ -116,9 +64,7 @@
           "speakerId": "villager-1_copy",
           "text": "Las luciérnagas tomaron las ruinas cuando cayó la noche eterna.",
           "textStyle": "dialogue",
-          "next": [
-            "n6"
-          ],
+          "next": ["n6"],
           "choices": []
         },
         {
@@ -151,10 +97,7 @@
           "speakerId": "villager-1_copy",
           "text": "Sígueme.",
           "textStyle": "dialogue",
-          "next": [
-            "n7",
-            "n8"
-          ],
+          "next": ["n7", "n8"],
           "choices": []
         },
         {
@@ -165,19 +108,9 @@
           "speakerId": "",
           "text": "",
           "textStyle": "dialogue",
-          "next": [
-            "n3"
-          ],
+          "next": ["n3"],
           "choices": [],
-          "move": {
-            "entity": "master-1",
-            "target": {
-              "x": 264,
-              "y": 128
-            },
-            "duration": 1,
-            "wait": true
-          }
+          "move": { "entity": "master-1", "target": { "x": 264, "y": 128 }, "duration": 1, "wait": true }
         },
         {
           "id": "n8",
@@ -187,13 +120,9 @@
           "speakerId": "",
           "text": "",
           "textStyle": "dialogue",
-          "next": [
-            "n9"
-          ],
+          "next": ["n9"],
           "choices": [],
-          "wait": {
-            "duration": 1
-          }
+          "wait": { "duration": 1 }
         },
         {
           "id": "n9",
@@ -203,19 +132,9 @@
           "speakerId": "",
           "text": "",
           "textStyle": "dialogue",
-          "next": [
-            "n3"
-          ],
+          "next": ["n3"],
           "choices": [],
-          "move": {
-            "entity": "player-1",
-            "target": {
-              "x": 280,
-              "y": 128
-            },
-            "duration": 1,
-            "wait": true
-          }
+          "move": { "entity": "player-1", "target": { "x": 280, "y": 128 }, "duration": 1, "wait": true }
         }
       ],
       "groups": []
@@ -237,9 +156,7 @@
           "speakerId": "villager-1",
           "text": "¿¡Por qué has hecho eso!?",
           "textStyle": "dialogue",
-          "next": [
-            "n2"
-          ],
+          "next": ["n2"],
           "choices": []
         },
         {
@@ -251,9 +168,7 @@
           "speakerId": "hero",
           "text": "Porque me apetecia... jeje.",
           "textStyle": "dialogue",
-          "next": [
-            "n3"
-          ],
+          "next": ["n3"],
           "choices": []
         },
         {
@@ -265,9 +180,7 @@
           "speakerId": "villager-1",
           "text": "Eres despreciable.",
           "textStyle": "dialogue",
-          "next": [
-            "n4"
-          ],
+          "next": ["n4"],
           "choices": []
         },
         {
@@ -279,9 +192,7 @@
           "speakerId": "hero",
           "text": "Lo mismo dijo mi madre cuando nací.",
           "textStyle": "dialogue",
-          "next": [
-            "n15"
-          ],
+          "next": ["n15"],
           "choices": []
         },
         {
@@ -293,18 +204,9 @@
           "speakerId": "villager-1",
           "text": "",
           "textStyle": "dialogue",
-          "next": [
-            "n6",
-            "n7",
-            "n1"
-          ],
+          "next": ["n6", "n7", "n1"],
           "choices": [],
-          "moveTo": {
-            "entity": "oldMan3-1",
-            "target": "player-1",
-            "speed": 3,
-            "wait": true
-          }
+          "moveTo": { "entity": "oldMan3-1", "target": "player-1", "speed": 3, "wait": true }
         },
         {
           "id": "n6",
@@ -315,17 +217,9 @@
           "speakerId": "",
           "text": "",
           "textStyle": "dialogue",
-          "next": [
-            "n2"
-          ],
+          "next": ["n2"],
           "choices": [],
-          "jump": {
-            "entity": "oldMan3-1",
-            "hops": 4,
-            "height": 5,
-            "hopTime": 0.3,
-            "wait": true
-          }
+          "jump": { "entity": "oldMan3-1", "hops": 4, "height": 5, "hopTime": 0.3, "wait": true }
         },
         {
           "id": "n7",
@@ -336,9 +230,7 @@
           "speakerId": "",
           "text": "",
           "textStyle": "dialogue",
-          "next": [
-            "n2"
-          ],
+          "next": ["n2"],
           "choices": [],
           "sound": {
             "text": "Mataste a mi cerdo",
@@ -359,9 +251,7 @@
           "speakerId": "villager-1",
           "text": "¿¡Otra vez!? Márchate de nuestra aldea.",
           "textStyle": "dialogue",
-          "next": [
-            "n9"
-          ],
+          "next": ["n9"],
           "choices": []
         },
         {
@@ -373,9 +263,7 @@
           "speakerId": "hero",
           "text": "Pero aún quedan cerditos que matar...",
           "textStyle": "dialogue",
-          "next": [
-            "n10"
-          ],
+          "next": ["n10"],
           "choices": []
         },
         {
@@ -399,18 +287,9 @@
           "speakerId": "",
           "text": "",
           "textStyle": "dialogue",
-          "next": [
-            "n8",
-            "n12",
-            "n13"
-          ],
+          "next": ["n8", "n12", "n13"],
           "choices": [],
-          "moveTo": {
-            "entity": "oldMan3-1",
-            "target": "player-1",
-            "speed": 3,
-            "wait": true
-          }
+          "moveTo": { "entity": "oldMan3-1", "target": "player-1", "speed": 3, "wait": true }
         },
         {
           "id": "n12",
@@ -421,17 +300,9 @@
           "speakerId": "",
           "text": "",
           "textStyle": "dialogue",
-          "next": [
-            "n9"
-          ],
+          "next": ["n9"],
           "choices": [],
-          "jump": {
-            "entity": "oldMan3-1",
-            "hops": 4,
-            "height": 10,
-            "hopTime": 0.3,
-            "wait": true
-          }
+          "jump": { "entity": "oldMan3-1", "hops": 4, "height": 10, "hopTime": 0.3, "wait": true }
         },
         {
           "id": "n13",
@@ -442,9 +313,7 @@
           "speakerId": "",
           "text": "",
           "textStyle": "dialogue",
-          "next": [
-            "n9"
-          ],
+          "next": ["n9"],
           "choices": [],
           "sound": {
             "text": "otra vez mataste a mi cerdo",
@@ -464,18 +333,10 @@
           "speakerId": "",
           "text": "",
           "textStyle": "dialogue",
-          "next": [
-            "n5"
-          ],
-          "elseNext": [
-            "n11"
-          ],
+          "next": ["n5"],
+          "elseNext": ["n11"],
           "choices": [],
-          "ifVariable": {
-            "variable": "scene:pigKilled",
-            "op": "==",
-            "value": 0
-          }
+          "ifVariable": { "variable": "scene:pigKilled", "op": "==", "value": 0 }
         },
         {
           "id": "n15",
@@ -488,33 +349,13 @@
           "textStyle": "dialogue",
           "next": [],
           "choices": [],
-          "setVariable": {
-            "variable": "scene:pigKilled",
-            "op": "set",
-            "value": 1
-          }
+          "setVariable": { "variable": "scene:pigKilled", "op": "set", "value": 1 }
         }
       ],
       "groups": [
-        {
-          "id": "g1",
-          "name": "Primer Dialogo",
-          "x": -99,
-          "y": -284
-        },
-        {
-          "id": "g2",
-          "name": "Segundo diálogo",
-          "x": -97,
-          "y": -135
-        },
-        {
-          "id": "g3",
-          "name": "Reaction",
-          "x": -18,
-          "y": -247,
-          "group": "g1"
-        }
+        { "id": "g1", "name": "Primer Dialogo", "x": -99, "y": -284 },
+        { "id": "g2", "name": "Segundo diálogo", "x": -97, "y": -135 },
+        { "id": "g3", "name": "Reaction", "x": -18, "y": -247, "group": "g1" }
       ]
     },
     {
@@ -533,9 +374,7 @@
           "speakerId": "npc",
           "text": "¡Hola! He perdido un cerdo rojo. ¿Me ayudas a encontrarlo?",
           "textStyle": "dialogue",
-          "next": [
-            "n2"
-          ],
+          "next": ["n2"],
           "choices": [],
           "group": "g1"
         },
@@ -547,9 +386,7 @@
           "speakerId": "npc",
           "text": "Por favor...",
           "textStyle": "dialogue",
-          "next": [
-            "n3"
-          ],
+          "next": ["n3"],
           "choices": [],
           "group": "g1"
         },
@@ -563,22 +400,8 @@
           "textStyle": "dialogue",
           "next": [],
           "choices": [
-            {
-              "id": "c1",
-              "text": "Búscate la vida",
-              "next": [
-                "n5",
-                "n4"
-              ]
-            },
-            {
-              "id": "c2",
-              "text": "No me interesa",
-              "next": [
-                "n5",
-                "n4"
-              ]
-            }
+            { "id": "c1", "text": "Búscate la vida", "next": ["n5", "n4"] },
+            { "id": "c2", "text": "No me interesa", "next": ["n5", "n4"] }
           ],
           "group": "g1"
         },
@@ -590,9 +413,7 @@
           "speakerId": "npc",
           "text": "¡Qué bruto!",
           "textStyle": "dialogue",
-          "next": [
-            "n6"
-          ],
+          "next": ["n6"],
           "choices": [],
           "group": "g1"
         },
@@ -606,13 +427,7 @@
           "textStyle": "dialogue",
           "next": [],
           "choices": [],
-          "jump": {
-            "entity": "new_entity-1",
-            "hops": 1,
-            "height": 5,
-            "hopTime": 0.3,
-            "wait": true
-          },
+          "jump": { "entity": "new_entity-1", "hops": 1, "height": 5, "hopTime": 0.3, "wait": true },
           "group": "g1"
         },
         {
@@ -623,16 +438,9 @@
           "speakerId": "",
           "text": "",
           "textStyle": "dialogue",
-          "next": [
-            "n7"
-          ],
+          "next": ["n7"],
           "choices": [],
-          "moveTo": {
-            "entity": "pig-3",
-            "target": "new_entity-1",
-            "speed": 3,
-            "wait": true
-          },
+          "moveTo": { "entity": "pig-3", "target": "new_entity-1", "speed": 3, "wait": true },
           "group": "g1"
         },
         {
@@ -643,9 +451,7 @@
           "speakerId": "npc",
           "text": "¡Oh! Has vuelto. No necesito nada de ti, ninja malaje.",
           "textStyle": "dialogue",
-          "next": [
-            "n10"
-          ],
+          "next": ["n10"],
           "choices": [],
           "group": "g1"
         },
@@ -657,18 +463,10 @@
           "speakerId": "",
           "text": "",
           "textStyle": "dialogue",
-          "next": [
-            "n9"
-          ],
-          "elseNext": [
-            "n1"
-          ],
+          "next": ["n9"],
+          "elseNext": ["n1"],
           "choices": [],
-          "ifVariable": {
-            "variable": "scene:piggyCameBack",
-            "op": "==",
-            "value": 1
-          }
+          "ifVariable": { "variable": "scene:piggyCameBack", "op": "==", "value": 1 }
         },
         {
           "id": "n9",
@@ -691,1478 +489,11 @@
           "textStyle": "dialogue",
           "next": [],
           "choices": [],
-          "setVariable": {
-            "variable": "scene:piggyCameBack",
-            "op": "set",
-            "value": 1
-          },
+          "setVariable": { "variable": "scene:piggyCameBack", "op": "set", "value": 1 },
           "group": "g1"
         }
       ],
-      "groups": [
-        {
-          "id": "g1",
-          "name": "Primer Dialogo",
-          "x": -228,
-          "y": 46
-        }
-      ]
-    },
-    {
-      "id": "ng_maestro",
-      "name": "Maestro Ren",
-      "notes": "Generated by tools/build-ninja-game.mjs",
-      "participants": [
-        "ng-maestro",
-        "ng-kai",
-        "ng-narrador"
-      ],
-      "scene": "dojo",
-      "lockPlayer": true,
-      "groups": [],
-      "nodes": [
-        {
-          "id": "n1",
-          "type": "ifVariable",
-          "x": 40,
-          "y": 80,
-          "speakerId": "",
-          "text": "",
-          "textStyle": "dialogue",
-          "next": [
-            "n2"
-          ],
-          "choices": [],
-          "ifVariable": {
-            "variable": "gameFinished",
-            "op": ">=",
-            "value": 1
-          },
-          "elseNext": [
-            "n5"
-          ]
-        },
-        {
-          "id": "n2",
-          "type": "line",
-          "x": 340,
-          "y": 260,
-          "speakerId": "ng-maestro",
-          "text": "Has vuelto, Kai. ¿Qué decía el pergamino?",
-          "textStyle": "dialogue",
-          "next": [
-            "n3"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n3",
-          "type": "line",
-          "x": 640,
-          "y": 260,
-          "speakerId": "ng-kai",
-          "text": "Lo que yo quiera que diga, Maestro.",
-          "textStyle": "dialogue",
-          "next": [
-            "n4"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n4",
-          "type": "line",
-          "x": 940,
-          "y": 260,
-          "speakerId": "ng-maestro",
-          "text": "Entonces ya no necesitas maestro. Solo camino.",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": []
-        },
-        {
-          "id": "n5",
-          "type": "ifVariable",
-          "x": 1240,
-          "y": 440,
-          "speakerId": "",
-          "text": "",
-          "textStyle": "dialogue",
-          "next": [
-            "n6"
-          ],
-          "choices": [],
-          "ifVariable": {
-            "variable": "dojoDone",
-            "op": ">=",
-            "value": 1
-          },
-          "elseNext": [
-            "n8"
-          ]
-        },
-        {
-          "id": "n6",
-          "type": "line",
-          "x": 1540,
-          "y": 620,
-          "speakerId": "ng-maestro",
-          "text": "El sello está abierto. La aldea queda al oeste del dojo; el bosque, al este de la aldea.",
-          "textStyle": "dialogue",
-          "next": [
-            "n7"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n7",
-          "type": "line",
-          "x": 1840,
-          "y": 620,
-          "speakerId": "ng-maestro",
-          "text": "Y recuerda: quien busca su destino con prisa, suele pasarlo de largo.",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": []
-        },
-        {
-          "id": "n8",
-          "type": "ifVariable",
-          "x": 2140,
-          "y": 800,
-          "speakerId": "",
-          "text": "",
-          "textStyle": "dialogue",
-          "next": [
-            "n9"
-          ],
-          "choices": [],
-          "ifVariable": {
-            "variable": "dummies",
-            "op": ">=",
-            "value": 3
-          },
-          "elseNext": [
-            "n17"
-          ]
-        },
-        {
-          "id": "n9",
-          "type": "line",
-          "x": 2440,
-          "y": 980,
-          "speakerId": "ng-maestro",
-          "text": "Bien. Tus golpes ya no dudan.",
-          "textStyle": "dialogue",
-          "next": [
-            "n10"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n10",
-          "type": "line",
-          "x": 2740,
-          "y": 980,
-          "speakerId": "ng-kai",
-          "text": "Entonces, Maestro... ¿cuál es mi destino?",
-          "textStyle": "dialogue",
-          "next": [
-            "n11"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n11",
-          "type": "line",
-          "x": 3040,
-          "y": 980,
-          "speakerId": "ng-maestro",
-          "text": "Dicen que está escrito en el Pergamino del Destino, en la cima del Monte Kaze.",
-          "textStyle": "dialogue",
-          "next": [
-            "n12"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n12",
-          "type": "line",
-          "x": 3340,
-          "y": 980,
-          "speakerId": "ng-maestro",
-          "text": "Yo nunca lo he leído. Nunca quise saber lo que decía del mío.",
-          "textStyle": "dialogue",
-          "next": [
-            "n13"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n13",
-          "type": "line",
-          "x": 3640,
-          "y": 980,
-          "speakerId": "ng-maestro",
-          "text": "Cruza la aldea y el bosque. Por el camino te dirán qué es el destino. No te creas a nadie.",
-          "textStyle": "dialogue",
-          "next": [
-            "n14"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n14",
-          "type": "line",
-          "x": 3940,
-          "y": 980,
-          "speakerId": "ng-maestro",
-          "text": "Ni siquiera a mí.",
-          "textStyle": "dialogue",
-          "next": [
-            "n15"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n15",
-          "type": "setVariable",
-          "x": 4240,
-          "y": 980,
-          "speakerId": "",
-          "text": "",
-          "textStyle": "dialogue",
-          "next": [
-            "n16"
-          ],
-          "choices": [],
-          "setVariable": {
-            "variable": "dojoDone",
-            "op": "set",
-            "value": 1
-          }
-        },
-        {
-          "id": "n16",
-          "type": "line",
-          "x": 4540,
-          "y": 980,
-          "speakerId": "ng-narrador",
-          "text": "El sello del dojo se ha disuelto.",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": []
-        },
-        {
-          "id": "n17",
-          "type": "ifVariable",
-          "x": 4840,
-          "y": 1160,
-          "speakerId": "",
-          "text": "",
-          "textStyle": "dialogue",
-          "next": [
-            "n18"
-          ],
-          "choices": [],
-          "ifVariable": {
-            "variable": "talkedMaster",
-            "op": ">=",
-            "value": 1
-          },
-          "elseNext": [
-            "n19"
-          ]
-        },
-        {
-          "id": "n18",
-          "type": "line",
-          "x": 5140,
-          "y": 1340,
-          "speakerId": "ng-maestro",
-          "text": "Tres muñecos, Kai. Espacio para golpear. Cuando caigan, hablaremos.",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": []
-        },
-        {
-          "id": "n19",
-          "type": "line",
-          "x": 5440,
-          "y": 1520,
-          "speakerId": "ng-maestro",
-          "text": "Kai. Hoy cumples dieciséis inviernos.",
-          "textStyle": "dialogue",
-          "next": [
-            "n20"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n20",
-          "type": "line",
-          "x": 5740,
-          "y": 1520,
-          "speakerId": "ng-kai",
-          "text": "Maestro, ¿cuál es mi destino?",
-          "textStyle": "dialogue",
-          "next": [
-            "n21"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n21",
-          "type": "line",
-          "x": 6040,
-          "y": 1520,
-          "speakerId": "ng-maestro",
-          "text": "Todos preguntan eso. Pocos preguntan por qué lo preguntan.",
-          "textStyle": "dialogue",
-          "next": [
-            "n22"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n22",
-          "type": "line",
-          "x": 6340,
-          "y": 1520,
-          "speakerId": "ng-maestro",
-          "text": "Antes de buscarlo, demuéstrame que sabes defenderte: derriba esos tres muñecos de paja.",
-          "textStyle": "dialogue",
-          "next": [
-            "n23"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n23",
-          "type": "line",
-          "x": 6640,
-          "y": 1520,
-          "speakerId": "ng-narrador",
-          "text": "WASD o flechas: moverte.  Espacio: atacar.  E: hablar o levantar objetos.",
-          "textStyle": "dialogue",
-          "next": [
-            "n24"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n24",
-          "type": "setVariable",
-          "x": 6940,
-          "y": 1520,
-          "speakerId": "",
-          "text": "",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": [],
-          "setVariable": {
-            "variable": "talkedMaster",
-            "op": "set",
-            "value": 1
-          }
-        }
-      ]
-    },
-    {
-      "id": "ng_sello_dojo",
-      "name": "Sello del dojo",
-      "notes": "Generated by tools/build-ninja-game.mjs",
-      "participants": [
-        "ng-narrador"
-      ],
-      "scene": "dojo",
-      "lockPlayer": true,
-      "groups": [],
-      "nodes": [
-        {
-          "id": "n1",
-          "type": "line",
-          "x": 40,
-          "y": 80,
-          "speakerId": "ng-narrador",
-          "text": "Un sello de runas cierra la puerta. Habla con el Maestro.",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": []
-        }
-      ]
-    },
-    {
-      "id": "ng_goro",
-      "name": "Goro",
-      "notes": "Generated by tools/build-ninja-game.mjs",
-      "participants": [
-        "ng-goro",
-        "ng-kai"
-      ],
-      "scene": "aldea",
-      "lockPlayer": true,
-      "groups": [],
-      "nodes": [
-        {
-          "id": "n1",
-          "type": "ifVariable",
-          "x": 40,
-          "y": 80,
-          "speakerId": "",
-          "text": "",
-          "textStyle": "dialogue",
-          "next": [
-            "n2"
-          ],
-          "choices": [],
-          "ifVariable": {
-            "variable": "helpedGoro",
-            "op": ">=",
-            "value": 1
-          },
-          "elseNext": [
-            "n4"
-          ]
-        },
-        {
-          "id": "n2",
-          "type": "line",
-          "x": 340,
-          "y": 260,
-          "speakerId": "ng-goro",
-          "text": "¡Kai! Gracias a ti los niños vuelven a jugar junto al bosque.",
-          "textStyle": "dialogue",
-          "next": [
-            "n3"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n3",
-          "type": "line",
-          "x": 640,
-          "y": 260,
-          "speakerId": "ng-goro",
-          "text": "Que el deber te lleve lejos, muchacho.",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": []
-        },
-        {
-          "id": "n4",
-          "type": "ifVariable",
-          "x": 940,
-          "y": 440,
-          "speakerId": "",
-          "text": "",
-          "textStyle": "dialogue",
-          "next": [
-            "n5"
-          ],
-          "choices": [],
-          "ifVariable": {
-            "variable": "slimes",
-            "op": ">=",
-            "value": 4
-          },
-          "elseNext": [
-            "n10"
-          ]
-        },
-        {
-          "id": "n5",
-          "type": "line",
-          "x": 1240,
-          "y": 620,
-          "speakerId": "ng-goro",
-          "text": "¿Has acabado con los limos? ¡Por fin!",
-          "textStyle": "dialogue",
-          "next": [
-            "n6"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n6",
-          "type": "line",
-          "x": 1540,
-          "y": 620,
-          "speakerId": "ng-goro",
-          "text": "Nadie te lo pidió dos veces. Eso es el destino, ¿sabes? Hacer lo que toca, cada día.",
-          "textStyle": "dialogue",
-          "next": [
-            "n7"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n7",
-          "type": "line",
-          "x": 1840,
-          "y": 620,
-          "speakerId": "ng-kai",
-          "text": "¿Y si lo que toca no es lo que quiero?",
-          "textStyle": "dialogue",
-          "next": [
-            "n8"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n8",
-          "type": "line",
-          "x": 2140,
-          "y": 620,
-          "speakerId": "ng-goro",
-          "text": "Entonces... no sé. Nunca me lo había preguntado.",
-          "textStyle": "dialogue",
-          "next": [
-            "n9"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n9",
-          "type": "setVariable",
-          "x": 2440,
-          "y": 620,
-          "speakerId": "",
-          "text": "",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": [],
-          "setVariable": {
-            "variable": "helpedGoro",
-            "op": "set",
-            "value": 1
-          }
-        },
-        {
-          "id": "n10",
-          "type": "line",
-          "x": 2740,
-          "y": 800,
-          "speakerId": "ng-goro",
-          "text": "¿Vas al bosque, Kai? Los limos no dejan pasar a nadie desde hace semanas.",
-          "textStyle": "dialogue",
-          "next": [
-            "n11"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n11",
-          "type": "line",
-          "x": 3040,
-          "y": 800,
-          "speakerId": "ng-goro",
-          "text": "Si acabas con cuatro de ellos, te lo agradeceré toda la vida.",
-          "textStyle": "dialogue",
-          "next": [
-            "n12"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n12",
-          "type": "line",
-          "x": 3340,
-          "y": 800,
-          "speakerId": "ng-goro",
-          "text": "¿El destino? Para mí es el deber. Uno nace para algo y lo cumple. Sin más.",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": []
-        }
-      ]
-    },
-    {
-      "id": "ng_oraculo",
-      "name": "La Oráculo",
-      "notes": "Generated by tools/build-ninja-game.mjs",
-      "participants": [
-        "ng-oraculo",
-        "ng-kai"
-      ],
-      "scene": "cabana",
-      "lockPlayer": true,
-      "groups": [],
-      "nodes": [
-        {
-          "id": "n1",
-          "type": "ifVariable",
-          "x": 40,
-          "y": 80,
-          "speakerId": "",
-          "text": "",
-          "textStyle": "dialogue",
-          "next": [
-            "n2"
-          ],
-          "choices": [],
-          "ifVariable": {
-            "variable": "hasKey",
-            "op": ">=",
-            "value": 1
-          },
-          "elseNext": [
-            "n4"
-          ]
-        },
-        {
-          "id": "n2",
-          "type": "line",
-          "x": 340,
-          "y": 260,
-          "speakerId": "ng-oraculo",
-          "text": "La llave ya es tuya. El sello de la cueva está al este del bosque.",
-          "textStyle": "dialogue",
-          "next": [
-            "n3"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n3",
-          "type": "line",
-          "x": 640,
-          "y": 260,
-          "speakerId": "ng-oraculo",
-          "text": "Lo que encuentres dentro... eso no lo vi. O no quise verlo.",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": []
-        },
-        {
-          "id": "n4",
-          "type": "line",
-          "x": 940,
-          "y": 440,
-          "speakerId": "ng-oraculo",
-          "text": "Te esperaba, Kai. O quizá no. Quizá el azar te ha traído hasta aquí.",
-          "textStyle": "dialogue",
-          "next": [
-            "n5"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n5",
-          "type": "line",
-          "x": 1240,
-          "y": 440,
-          "speakerId": "ng-oraculo",
-          "text": "El destino es una moneda en el aire, pequeño ninja. Dime:",
-          "textStyle": "dialogue",
-          "next": [
-            "n6"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n6",
-          "type": "choice",
-          "x": 1540,
-          "y": 440,
-          "speakerId": "ng-oraculo",
-          "text": "¿Cara o cruz?",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": [
-            {
-              "id": "c1",
-              "text": "Cara",
-              "next": [
-                "n7"
-              ]
-            },
-            {
-              "id": "c2",
-              "text": "Cruz",
-              "next": [
-                "n8"
-              ]
-            },
-            {
-              "id": "c3",
-              "text": "No quiero elegir",
-              "next": [
-                "n9"
-              ]
-            }
-          ]
-        },
-        {
-          "id": "n7",
-          "type": "line",
-          "x": 1840,
-          "y": 620,
-          "speakerId": "ng-oraculo",
-          "text": "Cara. ¿Ves? Podría haber sido cruz.",
-          "textStyle": "dialogue",
-          "next": [
-            "n10"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n8",
-          "type": "line",
-          "x": 2140,
-          "y": 800,
-          "speakerId": "ng-oraculo",
-          "text": "Cruz. ¿Ves? Podría haber sido cara.",
-          "textStyle": "dialogue",
-          "next": [
-            "n10"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n9",
-          "type": "line",
-          "x": 2440,
-          "y": 980,
-          "speakerId": "ng-oraculo",
-          "text": "No elegir también es elegir. La moneda cae igual.",
-          "textStyle": "dialogue",
-          "next": [
-            "n10"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n10",
-          "type": "line",
-          "x": 2740,
-          "y": 440,
-          "speakerId": "ng-oraculo",
-          "text": "Sobre el altar hay una llave de jade. Abre el sello de la Cueva del Eco.",
-          "textStyle": "dialogue",
-          "next": [
-            "n11"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n11",
-          "type": "line",
-          "x": 3040,
-          "y": 440,
-          "speakerId": "ng-oraculo",
-          "text": "Cógela... si el azar lo quiere.",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": []
-        }
-      ]
-    },
-    {
-      "id": "ng_llave",
-      "name": "Llave de Jade",
-      "notes": "Generated by tools/build-ninja-game.mjs",
-      "participants": [
-        "ng-narrador"
-      ],
-      "scene": "cabana",
-      "lockPlayer": true,
-      "groups": [],
-      "nodes": [
-        {
-          "id": "n1",
-          "type": "line",
-          "x": 40,
-          "y": 80,
-          "speakerId": "ng-narrador",
-          "text": "Has conseguido la Llave de Jade. Abre el sello de la Cueva del Eco.",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": []
-        }
-      ]
-    },
-    {
-      "id": "ng_sello_cueva",
-      "name": "Sello de la cueva",
-      "notes": "Generated by tools/build-ninja-game.mjs",
-      "participants": [
-        "ng-narrador"
-      ],
-      "scene": "bosque",
-      "lockPlayer": true,
-      "groups": [],
-      "nodes": [
-        {
-          "id": "n1",
-          "type": "line",
-          "x": 40,
-          "y": 80,
-          "speakerId": "ng-narrador",
-          "text": "Runas azules sellan la entrada de la cueva. Tiene la forma de una llave.",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": []
-        }
-      ]
-    },
-    {
-      "id": "ng_sello_cima",
-      "name": "Sello de la cima",
-      "notes": "Generated by tools/build-ninja-game.mjs",
-      "participants": [
-        "ng-narrador"
-      ],
-      "scene": "bosque",
-      "lockPlayer": true,
-      "groups": [],
-      "nodes": [
-        {
-          "id": "n1",
-          "type": "line",
-          "x": 40,
-          "y": 80,
-          "speakerId": "ng-narrador",
-          "text": "Un sello antiguo cierra el sendero de la montaña. Se oye un eco que viene del este.",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": []
-        }
-      ]
-    },
-    {
-      "id": "ng_espiritu",
-      "name": "Espíritu (encuentro)",
-      "notes": "Generated by tools/build-ninja-game.mjs",
-      "participants": [
-        "ng-espiritu",
-        "ng-kai"
-      ],
-      "scene": "cueva",
-      "lockPlayer": true,
-      "groups": [],
-      "nodes": [
-        {
-          "id": "n1",
-          "type": "line",
-          "x": 40,
-          "y": 80,
-          "speakerId": "ng-espiritu",
-          "text": "Otro que busca su destino...",
-          "textStyle": "dialogue",
-          "next": [
-            "n2"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n2",
-          "type": "line",
-          "x": 340,
-          "y": 80,
-          "speakerId": "ng-espiritu",
-          "text": "Yo soy lo que temes encontrar. Para muchos, el destino es eso: lo que temen.",
-          "textStyle": "dialogue",
-          "next": [
-            "n3"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n3",
-          "type": "line",
-          "x": 640,
-          "y": 80,
-          "speakerId": "ng-espiritu",
-          "text": "Por eso no lo buscan. Por eso se quedan en casa.",
-          "textStyle": "dialogue",
-          "next": [
-            "n4"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n4",
-          "type": "line",
-          "x": 940,
-          "y": 80,
-          "speakerId": "ng-kai",
-          "text": "Yo ya he salido de casa.",
-          "textStyle": "dialogue",
-          "next": [
-            "n5"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n5",
-          "type": "line",
-          "x": 1240,
-          "y": 80,
-          "speakerId": "ng-espiritu",
-          "text": "Entonces demuéstramelo.",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": []
-        }
-      ]
-    },
-    {
-      "id": "ng_espiritu_fin",
-      "name": "Espíritu (derrota)",
-      "notes": "Generated by tools/build-ninja-game.mjs",
-      "participants": [
-        "ng-espiritu"
-      ],
-      "scene": "cueva",
-      "lockPlayer": true,
-      "groups": [],
-      "nodes": [
-        {
-          "id": "n1",
-          "type": "line",
-          "x": 40,
-          "y": 80,
-          "speakerId": "ng-espiritu",
-          "text": "Ya no me temes...",
-          "textStyle": "dialogue",
-          "next": [
-            "n2"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n2",
-          "type": "line",
-          "x": 340,
-          "y": 80,
-          "speakerId": "ng-espiritu",
-          "text": "El miedo no era tu destino. Solo estaba en el camino.",
-          "textStyle": "dialogue",
-          "next": [
-            "n3"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n3",
-          "type": "line",
-          "x": 640,
-          "y": 80,
-          "speakerId": "ng-espiritu",
-          "text": "El sendero de la cima está abierto. Ve.",
-          "textStyle": "dialogue",
-          "next": [
-            "n4"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n4",
-          "type": "setVariable",
-          "x": 940,
-          "y": 80,
-          "speakerId": "",
-          "text": "",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": [],
-          "setVariable": {
-            "variable": "spiritFreed",
-            "op": "set",
-            "value": 1
-          }
-        }
-      ]
-    },
-    {
-      "id": "ng_sombra",
-      "name": "La Sombra (encuentro)",
-      "notes": "Generated by tools/build-ninja-game.mjs",
-      "participants": [
-        "ng-sombra",
-        "ng-kai"
-      ],
-      "scene": "cima",
-      "lockPlayer": true,
-      "groups": [],
-      "nodes": [
-        {
-          "id": "n1",
-          "type": "line",
-          "x": 40,
-          "y": 80,
-          "speakerId": "ng-sombra",
-          "text": "Llegas tarde, Kai. O pronto. Nunca lo sabrás.",
-          "textStyle": "dialogue",
-          "next": [
-            "n2"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n2",
-          "type": "line",
-          "x": 340,
-          "y": 80,
-          "speakerId": "ng-kai",
-          "text": "¿Quién eres?",
-          "textStyle": "dialogue",
-          "next": [
-            "n3"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n3",
-          "type": "line",
-          "x": 640,
-          "y": 80,
-          "speakerId": "ng-sombra",
-          "text": "Soy el que no salió del dojo. El que eligió no elegir.",
-          "textStyle": "dialogue",
-          "next": [
-            "n4"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n4",
-          "type": "line",
-          "x": 940,
-          "y": 80,
-          "speakerId": "ng-sombra",
-          "text": "Si quieres el pergamino, tendrás que pasar a través de ti mismo.",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": []
-        }
-      ]
-    },
-    {
-      "id": "ng_sombra_fin",
-      "name": "La Sombra (derrota)",
-      "notes": "Generated by tools/build-ninja-game.mjs",
-      "participants": [
-        "ng-sombra"
-      ],
-      "scene": "cima",
-      "lockPlayer": true,
-      "groups": [],
-      "nodes": [
-        {
-          "id": "n1",
-          "type": "line",
-          "x": 40,
-          "y": 80,
-          "speakerId": "ng-sombra",
-          "text": "Entonces... era verdad. Sí podías.",
-          "textStyle": "dialogue",
-          "next": [
-            "n2"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n2",
-          "type": "line",
-          "x": 340,
-          "y": 80,
-          "speakerId": "ng-sombra",
-          "text": "Ve. Lee lo que hay escrito.",
-          "textStyle": "dialogue",
-          "next": [
-            "n3"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n3",
-          "type": "setVariable",
-          "x": 640,
-          "y": 80,
-          "speakerId": "",
-          "text": "",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": [],
-          "setVariable": {
-            "variable": "shadowDefeated",
-            "op": "set",
-            "value": 1
-          }
-        }
-      ]
-    },
-    {
-      "id": "ng_pergamino",
-      "name": "Pergamino del Destino",
-      "notes": "Generated by tools/build-ninja-game.mjs",
-      "participants": [
-        "ng-kai",
-        "ng-maestro",
-        "ng-goro",
-        "ng-oraculo",
-        "ng-espiritu",
-        "ng-sombra",
-        "ng-narrador"
-      ],
-      "scene": "cima",
-      "lockPlayer": true,
-      "groups": [],
-      "nodes": [
-        {
-          "id": "n1",
-          "type": "ifVariable",
-          "x": 40,
-          "y": 80,
-          "speakerId": "",
-          "text": "",
-          "textStyle": "dialogue",
-          "next": [
-            "n2"
-          ],
-          "choices": [],
-          "ifVariable": {
-            "variable": "shadowDefeated",
-            "op": ">=",
-            "value": 1
-          },
-          "elseNext": [
-            "n24"
-          ]
-        },
-        {
-          "id": "n2",
-          "type": "line",
-          "x": 340,
-          "y": 260,
-          "speakerId": "ng-narrador",
-          "text": "Kai desenrolla el Pergamino del Destino.",
-          "textStyle": "dialogue",
-          "next": [
-            "n3"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n3",
-          "type": "line",
-          "x": 640,
-          "y": 260,
-          "speakerId": "ng-narrador",
-          "text": "...",
-          "textStyle": "dialogue",
-          "next": [
-            "n4"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n4",
-          "type": "line",
-          "x": 940,
-          "y": 260,
-          "speakerId": "ng-narrador",
-          "text": "Está en blanco.",
-          "textStyle": "dialogue",
-          "next": [
-            "n5"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n5",
-          "type": "line",
-          "x": 1240,
-          "y": 260,
-          "speakerId": "ng-kai",
-          "text": "¿En blanco? ¿Todo este camino... para nada?",
-          "textStyle": "dialogue",
-          "next": [
-            "n6"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n6",
-          "type": "wait",
-          "x": 1540,
-          "y": 260,
-          "speakerId": "",
-          "text": "",
-          "textStyle": "dialogue",
-          "next": [
-            "n7"
-          ],
-          "choices": [],
-          "wait": {
-            "duration": 1
-          }
-        },
-        {
-          "id": "n7",
-          "type": "line",
-          "x": 1840,
-          "y": 260,
-          "speakerId": "ng-narrador",
-          "text": "Pero, poco a poco, la tinta aparece. Son tus pasos:",
-          "textStyle": "dialogue",
-          "next": [
-            "n8"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n8",
-          "type": "line",
-          "x": 2140,
-          "y": 260,
-          "speakerId": "ng-narrador",
-          "text": "Aprendiste a defenderte.",
-          "textStyle": "dialogue",
-          "next": [
-            "n9"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n9",
-          "type": "ifVariable",
-          "x": 2440,
-          "y": 260,
-          "speakerId": "",
-          "text": "",
-          "textStyle": "dialogue",
-          "next": [
-            "n10"
-          ],
-          "choices": [],
-          "ifVariable": {
-            "variable": "helpedGoro",
-            "op": ">=",
-            "value": 1
-          },
-          "elseNext": [
-            "n11"
-          ]
-        },
-        {
-          "id": "n10",
-          "type": "line",
-          "x": 2740,
-          "y": 440,
-          "speakerId": "ng-narrador",
-          "text": "Ayudaste a Goro cuando nadie lo hacía.",
-          "textStyle": "dialogue",
-          "next": [
-            "n12"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n11",
-          "type": "line",
-          "x": 3040,
-          "y": 620,
-          "speakerId": "ng-narrador",
-          "text": "Pasaste de largo ante quien necesitaba ayuda. También eso fue un paso.",
-          "textStyle": "dialogue",
-          "next": [
-            "n12"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n12",
-          "type": "ifVariable",
-          "x": 3340,
-          "y": 260,
-          "speakerId": "",
-          "text": "",
-          "textStyle": "dialogue",
-          "next": [
-            "n13"
-          ],
-          "choices": [],
-          "ifVariable": {
-            "variable": "kills",
-            "op": ">=",
-            "value": 8
-          },
-          "elseNext": [
-            "n14"
-          ]
-        },
-        {
-          "id": "n13",
-          "type": "line",
-          "x": 3640,
-          "y": 440,
-          "speakerId": "ng-narrador",
-          "text": "Luchaste contra todo lo que se cruzó en tu camino.",
-          "textStyle": "dialogue",
-          "next": [
-            "n15"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n14",
-          "type": "line",
-          "x": 3940,
-          "y": 620,
-          "speakerId": "ng-narrador",
-          "text": "Elegiste tus batallas.",
-          "textStyle": "dialogue",
-          "next": [
-            "n15"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n15",
-          "type": "ifVariable",
-          "x": 4240,
-          "y": 260,
-          "speakerId": "",
-          "text": "",
-          "textStyle": "dialogue",
-          "next": [
-            "n16"
-          ],
-          "choices": [],
-          "ifVariable": {
-            "variable": "deaths",
-            "op": ">=",
-            "value": 1
-          },
-          "elseNext": [
-            "n17"
-          ]
-        },
-        {
-          "id": "n16",
-          "type": "line",
-          "x": 4540,
-          "y": 440,
-          "speakerId": "ng-narrador",
-          "text": "Caíste. Y te levantaste.",
-          "textStyle": "dialogue",
-          "next": [
-            "n18"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n17",
-          "type": "line",
-          "x": 4840,
-          "y": 620,
-          "speakerId": "ng-narrador",
-          "text": "No caíste ni una sola vez. Quizá no arriesgaste lo suficiente.",
-          "textStyle": "dialogue",
-          "next": [
-            "n18"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n18",
-          "type": "line",
-          "x": 5140,
-          "y": 260,
-          "speakerId": "ng-narrador",
-          "text": "Escuchaste al deber, al azar y al miedo. Ninguno de ellos era tu destino.",
-          "textStyle": "dialogue",
-          "next": [
-            "n19"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n19",
-          "type": "line",
-          "x": 5440,
-          "y": 260,
-          "speakerId": "ng-maestro",
-          "text": "El destino no se encuentra, Kai. Se camina.",
-          "textStyle": "dialogue",
-          "next": [
-            "n20"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n20",
-          "type": "line",
-          "x": 5740,
-          "y": 260,
-          "speakerId": "ng-kai",
-          "text": "Entonces... lo que está escrito soy yo.",
-          "textStyle": "dialogue",
-          "next": [
-            "n21"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n21",
-          "type": "line",
-          "x": 6040,
-          "y": 260,
-          "speakerId": "ng-narrador",
-          "text": "— FIN —   Gracias por jugar «El Pergamino en Blanco».",
-          "textStyle": "dialogue",
-          "next": [
-            "n22"
-          ],
-          "choices": []
-        },
-        {
-          "id": "n22",
-          "type": "setVariable",
-          "x": 6340,
-          "y": 260,
-          "speakerId": "",
-          "text": "",
-          "textStyle": "dialogue",
-          "next": [
-            "n23"
-          ],
-          "choices": [],
-          "setVariable": {
-            "variable": "gameFinished",
-            "op": "set",
-            "value": 1
-          }
-        },
-        {
-          "id": "n23",
-          "type": "changeScene",
-          "x": 6640,
-          "y": 260,
-          "speakerId": "",
-          "text": "",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": [],
-          "changeScene": {
-            "scene": "dojo",
-            "spawnId": 2
-          }
-        },
-        {
-          "id": "n24",
-          "type": "line",
-          "x": 6940,
-          "y": 440,
-          "speakerId": "ng-narrador",
-          "text": "Una presencia oscura te impide acercarte al pergamino.",
-          "textStyle": "dialogue",
-          "next": [],
-          "choices": []
-        }
-      ]
+      "groups": [{ "id": "g1", "name": "Primer Dialogo", "x": -228, "y": 46 }]
     }
   ]
 }

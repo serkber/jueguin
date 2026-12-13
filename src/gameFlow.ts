@@ -14,7 +14,6 @@ import type { EntityDef } from './entities';
 import type { VillageLevel } from './level';
 import { normalizeLightingSettings } from './lightingPresets';
 import { loadSceneData } from './scene';
-import { applyVariable } from './variables';
 import type { SpriteBatcher } from './spriteBatcher';
 
 const HEART_URL = '/library/ninja-adventure/hud/heart.png';
@@ -24,8 +23,6 @@ const HEART_SCALE = 3;
 const FADE_SECONDS = 0.35;
 const RESPAWN_DELAY = 0.9;
 const MUSIC_VOLUME = 0.35;
-/** Global variable counting the player's defeats (sequences can read it, e.g. an ending). */
-export const DEATHS_VARIABLE = 'deaths';
 
 const FLOW_CSS = `
 .flow-overlay { pointer-events: none; z-index: 5; }
@@ -221,7 +218,6 @@ export class GameFlow {
   private async respawn(): Promise<void> {
     if (this.busy || !this.checkpoint) return;
     this.level.flowFrozen = true;
-    applyVariable(this.level.variableStores, DEATHS_VARIABLE, 'add', 1);
     const gen = this.generation;
     await wait(RESPAWN_DELAY);
     if (gen !== this.generation) return;

@@ -1,38 +1,5 @@
 [
-  {
-    "id": "dojo",
-    "name": "Dojo"
-  },
-  {
-    "id": "aldea",
-    "name": "Aldea"
-  },
-  {
-    "id": "bosque",
-    "name": "Bosque"
-  },
-  {
-    "id": "cabana",
-    "name": "Cabaña"
-  },
-  {
-    "id": "cueva",
-    "name": "Cueva"
-  },
-  {
-    "id": "cima",
-    "name": "Cima"
-  },
-  {
-    "id": "village",
-    "name": "Abandoned Village"
-  },
-  {
-    "id": "preview",
-    "name": "Preview (3 Props)"
-  },
-  {
-    "id": "new-scene",
-    "name": "New Scene"
-  }
+  { "id": "village", "name": "Abandoned Village" },
+  { "id": "preview", "name": "Preview (3 Props)" },
+  { "id": "new-scene", "name": "New Scene" }
 ]
