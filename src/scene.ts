@@ -91,6 +91,8 @@ export interface SceneData {
   entities: SceneEntity[];
   /** Scene variables (src/variables.ts) with their defaults: only this scene's sequences and entities use them. */
   variables?: VariableDef[];
+  /** Music looped while the scene plays (a /library/... audio file; src/gameFlow.ts). */
+  music?: string;
 }
 
 export function cloneSceneData(s: SceneData): SceneData {

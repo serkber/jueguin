@@ -2583,5 +2583,2389 @@
       0,
       0
     ]
+  },
+  {
+    "id": "kai",
+    "name": "Kai",
+    "category": "character",
+    "albedoUrl": "/library/ninja-actors/Character/NinjaBlue/SpriteSheet.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": true,
+    "receiveSpriteAo": false,
+    "shadowShape": "cylinder",
+    "shadowDepth": 0.25,
+    "shadowCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "collisionCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "sprite": {
+      "frameW": 16,
+      "frameH": 16,
+      "idle": {
+        "row": 0,
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        }
+      },
+      "walk": {
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        },
+        "frames": 4,
+        "fps": 9
+      },
+      "jumpRow": 5
+    },
+    "behaviours": [
+      {
+        "type": "playerInput",
+        "params": {}
+      },
+      {
+        "type": "locomotion",
+        "params": {
+          "maxSpeed": 82,
+          "acceleration": 1600,
+          "deceleration": 1600,
+          "feetHalfW": 5,
+          "feetHalfH": 3
+        }
+      },
+      {
+        "type": "attack",
+        "params": {
+          "reach": 11,
+          "hitBoxHalf": 7,
+          "swingTime": 0.22,
+          "damage": 1,
+          "targets": "health"
+        }
+      },
+      {
+        "type": "carryThrow",
+        "params": {
+          "liftReach": 10,
+          "liftBoxHalf": 6,
+          "carryHeight": 12,
+          "carrySpeedScale": 0.75,
+          "throwSpeed": 150,
+          "throwUpSpeed": 70,
+          "gravity": 420
+        }
+      },
+      {
+        "type": "health",
+        "params": {
+          "maxHp": 5,
+          "invulnTime": 1,
+          "knockback": 170,
+          "drop": "",
+          "dropChance": 0,
+          "bossBar": "no"
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngMaestro",
+    "name": "Maestro Ren",
+    "category": "character",
+    "albedoUrl": "/library/ninja-actors/Character/Master/SpriteSheet.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": true,
+    "receiveSpriteAo": false,
+    "shadowShape": "cylinder",
+    "shadowDepth": 0.25,
+    "shadowCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "collisionCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "sprite": {
+      "frameW": 16,
+      "frameH": 16,
+      "idle": {
+        "row": 0,
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        }
+      },
+      "walk": {
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        },
+        "frames": 4,
+        "fps": 8
+      },
+      "jumpRow": 5
+    },
+    "behaviours": [
+      {
+        "type": "triggerSequence",
+        "params": {
+          "sequence": "ng_maestro"
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngGoro",
+    "name": "Goro",
+    "category": "character",
+    "albedoUrl": "/library/ninja-actors/Character/Villager/SpriteSheet.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": true,
+    "receiveSpriteAo": false,
+    "shadowShape": "cylinder",
+    "shadowDepth": 0.25,
+    "shadowCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "collisionCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "sprite": {
+      "frameW": 16,
+      "frameH": 16,
+      "idle": {
+        "row": 0,
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        }
+      },
+      "walk": {
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        },
+        "frames": 4,
+        "fps": 8
+      },
+      "jumpRow": 5
+    },
+    "behaviours": [
+      {
+        "type": "triggerSequence",
+        "params": {
+          "sequence": "ng_goro"
+        }
+      },
+      {
+        "type": "wander",
+        "params": {
+          "radius": 24,
+          "speed": 14,
+          "pauseMin": 2,
+          "pauseMax": 5
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngOraculo",
+    "name": "La Oráculo",
+    "category": "character",
+    "albedoUrl": "/library/ninja-actors/Character/Shaman/SpriteSheet.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": true,
+    "receiveSpriteAo": false,
+    "shadowShape": "cylinder",
+    "shadowDepth": 0.25,
+    "shadowCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "collisionCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "sprite": {
+      "frameW": 16,
+      "frameH": 16,
+      "idle": {
+        "row": 0,
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        }
+      },
+      "walk": {
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        },
+        "frames": 4,
+        "fps": 8
+      },
+      "jumpRow": 5
+    },
+    "behaviours": [
+      {
+        "type": "triggerSequence",
+        "params": {
+          "sequence": "ng_oraculo"
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngSlime",
+    "name": "Limo",
+    "category": "animal",
+    "albedoUrl": "/library/ninja-actors/Monster/Slime/Slime.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": true,
+    "receiveSpriteAo": false,
+    "shadowShape": "cylinder",
+    "shadowDepth": 0.25,
+    "shadowCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "collisionCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "sprite": {
+      "frameW": 16,
+      "frameH": 16,
+      "idle": {
+        "row": 0,
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        }
+      },
+      "walk": {
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        },
+        "frames": 4,
+        "fps": 8
+      }
+    },
+    "behaviours": [
+      {
+        "type": "enemyChase",
+        "params": {
+          "aggroRadius": 70,
+          "loseRadius": 160,
+          "speed": 26,
+          "attackRange": 12,
+          "windup": 0.55,
+          "cooldown": 1,
+          "damage": 1,
+          "lunge": 130,
+          "touchDamage": "yes"
+        }
+      },
+      {
+        "type": "attack",
+        "params": {
+          "reach": 10,
+          "hitBoxHalf": 6,
+          "swingTime": 0.22,
+          "damage": 1,
+          "targets": "health"
+        }
+      },
+      {
+        "type": "health",
+        "params": {
+          "maxHp": 2,
+          "invulnTime": 0.35,
+          "knockback": 170,
+          "drop": "ngHeart",
+          "dropChance": 25,
+          "bossBar": "no"
+        }
+      },
+      {
+        "type": "onDie",
+        "params": {
+          "action": "setVariable",
+          "sequence": "",
+          "variable": "slimes",
+          "op": "add",
+          "value": 1
+        }
+      },
+      {
+        "type": "locomotion",
+        "params": {
+          "maxSpeed": 40,
+          "acceleration": 1600,
+          "deceleration": 1600,
+          "feetHalfW": 4,
+          "feetHalfH": 3
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngSnake",
+    "name": "Serpiente",
+    "category": "animal",
+    "albedoUrl": "/library/ninja-actors/Monster/Snake/Snake.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": true,
+    "receiveSpriteAo": false,
+    "shadowShape": "cylinder",
+    "shadowDepth": 0.25,
+    "shadowCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "collisionCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "sprite": {
+      "frameW": 16,
+      "frameH": 16,
+      "idle": {
+        "row": 0,
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        }
+      },
+      "walk": {
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        },
+        "frames": 4,
+        "fps": 8
+      }
+    },
+    "behaviours": [
+      {
+        "type": "enemyChase",
+        "params": {
+          "aggroRadius": 90,
+          "loseRadius": 160,
+          "speed": 40,
+          "attackRange": 14,
+          "windup": 0.35,
+          "cooldown": 1,
+          "damage": 1,
+          "lunge": 170,
+          "touchDamage": "yes"
+        }
+      },
+      {
+        "type": "attack",
+        "params": {
+          "reach": 10,
+          "hitBoxHalf": 6,
+          "swingTime": 0.22,
+          "damage": 1,
+          "targets": "health"
+        }
+      },
+      {
+        "type": "health",
+        "params": {
+          "maxHp": 2,
+          "invulnTime": 0.35,
+          "knockback": 170,
+          "drop": "ngHeart",
+          "dropChance": 25,
+          "bossBar": "no"
+        }
+      },
+      {
+        "type": "onDie",
+        "params": {
+          "action": "setVariable",
+          "sequence": "",
+          "variable": "kills",
+          "op": "add",
+          "value": 1
+        }
+      },
+      {
+        "type": "locomotion",
+        "params": {
+          "maxSpeed": 80,
+          "acceleration": 1600,
+          "deceleration": 1600,
+          "feetHalfW": 4,
+          "feetHalfH": 3
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngBat",
+    "name": "Murciélago",
+    "category": "animal",
+    "albedoUrl": "/library/ninja-actors/Monster/BlueBat/SpriteSheet.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": true,
+    "receiveSpriteAo": false,
+    "shadowShape": "cylinder",
+    "shadowDepth": 0.25,
+    "shadowCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "collisionCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "sprite": {
+      "frameW": 16,
+      "frameH": 16,
+      "idle": {
+        "row": 0,
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        }
+      },
+      "walk": {
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        },
+        "frames": 4,
+        "fps": 8
+      }
+    },
+    "behaviours": [
+      {
+        "type": "enemyChase",
+        "params": {
+          "aggroRadius": 110,
+          "loseRadius": 160,
+          "speed": 55,
+          "attackRange": 14,
+          "windup": 0.25,
+          "cooldown": 1,
+          "damage": 1,
+          "lunge": 190,
+          "touchDamage": "yes"
+        }
+      },
+      {
+        "type": "attack",
+        "params": {
+          "reach": 10,
+          "hitBoxHalf": 6,
+          "swingTime": 0.22,
+          "damage": 1,
+          "targets": "health"
+        }
+      },
+      {
+        "type": "health",
+        "params": {
+          "maxHp": 1,
+          "invulnTime": 0.35,
+          "knockback": 170,
+          "drop": "ngHeart",
+          "dropChance": 25,
+          "bossBar": "no"
+        }
+      },
+      {
+        "type": "onDie",
+        "params": {
+          "action": "setVariable",
+          "sequence": "",
+          "variable": "kills",
+          "op": "add",
+          "value": 1
+        }
+      },
+      {
+        "type": "locomotion",
+        "params": {
+          "maxSpeed": 80,
+          "acceleration": 1600,
+          "deceleration": 1600,
+          "feetHalfW": 4,
+          "feetHalfH": 3
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngSkeleton",
+    "name": "Esqueleto",
+    "category": "character",
+    "albedoUrl": "/library/ninja-actors/Character/Skeleton/SpriteSheet.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": true,
+    "receiveSpriteAo": false,
+    "shadowShape": "cylinder",
+    "shadowDepth": 0.25,
+    "shadowCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "collisionCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "sprite": {
+      "frameW": 16,
+      "frameH": 16,
+      "idle": {
+        "row": 0,
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        }
+      },
+      "walk": {
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        },
+        "frames": 4,
+        "fps": 8
+      },
+      "jumpRow": 5
+    },
+    "behaviours": [
+      {
+        "type": "enemyChase",
+        "params": {
+          "aggroRadius": 100,
+          "loseRadius": 160,
+          "speed": 32,
+          "attackRange": 16,
+          "windup": 0.5,
+          "cooldown": 1.2,
+          "damage": 1,
+          "lunge": 90,
+          "touchDamage": "yes"
+        }
+      },
+      {
+        "type": "attack",
+        "params": {
+          "reach": 10,
+          "hitBoxHalf": 6,
+          "swingTime": 0.22,
+          "damage": 1,
+          "targets": "health"
+        }
+      },
+      {
+        "type": "health",
+        "params": {
+          "maxHp": 3,
+          "invulnTime": 0.35,
+          "knockback": 170,
+          "drop": "ngHeart",
+          "dropChance": 25,
+          "bossBar": "no"
+        }
+      },
+      {
+        "type": "onDie",
+        "params": {
+          "action": "setVariable",
+          "sequence": "",
+          "variable": "kills",
+          "op": "add",
+          "value": 1
+        }
+      },
+      {
+        "type": "locomotion",
+        "params": {
+          "maxSpeed": 80,
+          "acceleration": 1600,
+          "deceleration": 1600,
+          "feetHalfW": 4,
+          "feetHalfH": 3
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngEspiritu",
+    "name": "Espíritu del Miedo",
+    "category": "character",
+    "albedoUrl": "/library/ninja-actors/Character/Spirit/SpriteSheet.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": true,
+    "receiveSpriteAo": false,
+    "shadowShape": "cylinder",
+    "shadowDepth": 0.25,
+    "shadowCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "collisionCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "sprite": {
+      "frameW": 16,
+      "frameH": 16,
+      "idle": {
+        "row": 0,
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        }
+      },
+      "walk": {
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        },
+        "frames": 4,
+        "fps": 8
+      },
+      "jumpRow": 5
+    },
+    "behaviours": [
+      {
+        "type": "enemyChase",
+        "params": {
+          "aggroRadius": 100,
+          "loseRadius": 400,
+          "speed": 40,
+          "attackRange": 16,
+          "windup": 0.45,
+          "cooldown": 0.9,
+          "damage": 1,
+          "lunge": 210,
+          "touchDamage": "yes"
+        }
+      },
+      {
+        "type": "attack",
+        "params": {
+          "reach": 10,
+          "hitBoxHalf": 6,
+          "swingTime": 0.22,
+          "damage": 1,
+          "targets": "health"
+        }
+      },
+      {
+        "type": "health",
+        "params": {
+          "maxHp": 8,
+          "invulnTime": 0.45,
+          "knockback": 110,
+          "drop": "",
+          "dropChance": 0,
+          "bossBar": "yes"
+        }
+      },
+      {
+        "type": "onDie",
+        "params": {
+          "action": "sequence",
+          "sequence": "ng_espiritu_fin",
+          "variable": "",
+          "op": "set",
+          "value": 1
+        }
+      },
+      {
+        "type": "locomotion",
+        "params": {
+          "maxSpeed": 80,
+          "acceleration": 1600,
+          "deceleration": 1600,
+          "feetHalfW": 4,
+          "feetHalfH": 3
+        }
+      },
+      {
+        "type": "gate",
+        "params": {
+          "variable": "spiritFreed",
+          "op": ">=",
+          "value": 1
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngSombra",
+    "name": "La Sombra",
+    "category": "character",
+    "albedoUrl": "/library/ninja-actors/Character/NinjaDark/SpriteSheet.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": true,
+    "receiveSpriteAo": false,
+    "shadowShape": "cylinder",
+    "shadowDepth": 0.25,
+    "shadowCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "collisionCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "sprite": {
+      "frameW": 16,
+      "frameH": 16,
+      "idle": {
+        "row": 0,
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        }
+      },
+      "walk": {
+        "cols": {
+          "down": 0,
+          "up": 1,
+          "left": 2,
+          "right": 3
+        },
+        "frames": 4,
+        "fps": 8
+      },
+      "jumpRow": 5
+    },
+    "behaviours": [
+      {
+        "type": "enemyChase",
+        "params": {
+          "aggroRadius": 100,
+          "loseRadius": 500,
+          "speed": 54,
+          "attackRange": 18,
+          "windup": 0.32,
+          "cooldown": 0.7,
+          "damage": 1,
+          "lunge": 260,
+          "touchDamage": "yes"
+        }
+      },
+      {
+        "type": "attack",
+        "params": {
+          "reach": 10,
+          "hitBoxHalf": 6,
+          "swingTime": 0.22,
+          "damage": 1,
+          "targets": "health"
+        }
+      },
+      {
+        "type": "health",
+        "params": {
+          "maxHp": 14,
+          "invulnTime": 0.4,
+          "knockback": 120,
+          "drop": "",
+          "dropChance": 0,
+          "bossBar": "yes"
+        }
+      },
+      {
+        "type": "onDie",
+        "params": {
+          "action": "sequence",
+          "sequence": "ng_sombra_fin",
+          "variable": "",
+          "op": "set",
+          "value": 1
+        }
+      },
+      {
+        "type": "locomotion",
+        "params": {
+          "maxSpeed": 90,
+          "acceleration": 1600,
+          "deceleration": 1600,
+          "feetHalfW": 4,
+          "feetHalfH": 3
+        }
+      },
+      {
+        "type": "gate",
+        "params": {
+          "variable": "shadowDefeated",
+          "op": ">=",
+          "value": 1
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngDummy",
+    "name": "Muñeco de paja",
+    "category": "prop",
+    "albedoUrl": "/assets/game/training-dummy.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 2,
+    "castShadow": true,
+    "receiveSpriteAo": true,
+    "shadowShape": "cylinder",
+    "shadowDepth": 0.3,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1
+    ],
+    "collisionCells": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1
+    ],
+    "behaviours": [
+      {
+        "type": "health",
+        "params": {
+          "maxHp": 2,
+          "invulnTime": 0.25,
+          "knockback": 0,
+          "drop": "",
+          "dropChance": 0,
+          "bossBar": "no"
+        }
+      },
+      {
+        "type": "onDie",
+        "params": {
+          "action": "setVariable",
+          "sequence": "",
+          "variable": "dummies",
+          "op": "add",
+          "value": 1
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngPot",
+    "name": "Vasija",
+    "category": "prop",
+    "albedoUrl": "/assets/game/clay-pot.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": true,
+    "receiveSpriteAo": true,
+    "shadowShape": "cylinder",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "collisionCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "behaviours": [
+      {
+        "type": "health",
+        "params": {
+          "maxHp": 1,
+          "invulnTime": 0,
+          "knockback": 0,
+          "drop": "ngHeart",
+          "dropChance": 40,
+          "bossBar": "no"
+        }
+      },
+      {
+        "type": "onDie",
+        "params": {
+          "action": "setVariable",
+          "sequence": "",
+          "variable": "pots",
+          "op": "add",
+          "value": 1
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngHeart",
+    "name": "Corazón",
+    "category": "prop",
+    "albedoUrl": "/library/ninja-adventure/hud/heart.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": true,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "behaviours": [
+      {
+        "type": "pickup",
+        "params": {
+          "action": "heal",
+          "amount": 1,
+          "variable": "",
+          "op": "set",
+          "value": 1,
+          "sequence": ""
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngKey",
+    "name": "Llave de Jade",
+    "category": "prop",
+    "albedoUrl": "/assets/game/jade-key.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": true,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "collisionCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "behaviours": [
+      {
+        "type": "pickup",
+        "params": {
+          "action": "setVariable",
+          "amount": 1,
+          "variable": "hasKey",
+          "op": "set",
+          "value": 1,
+          "sequence": "ng_llave"
+        }
+      },
+      {
+        "type": "gate",
+        "params": {
+          "variable": "hasKey",
+          "op": ">=",
+          "value": 1
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngScroll",
+    "name": "Pergamino del Destino",
+    "category": "prop",
+    "albedoUrl": "/assets/game/destiny-scroll.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": true,
+    "receiveSpriteAo": true,
+    "shadowShape": "cylinder",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "collisionCells": [
+      0,
+      0,
+      1,
+      1
+    ],
+    "lights": [
+      {
+        "x": 8,
+        "y": 6,
+        "height": 10,
+        "color": [
+          1,
+          0.85,
+          0.5
+        ],
+        "intensity": 0.9,
+        "radius": 50,
+        "castShadow": false,
+        "shadowColor": [
+          0.06,
+          0.08,
+          0.22
+        ],
+        "shadowIntensity": 1,
+        "flicker": 0.25,
+        "flickerSpeed": 1.4,
+        "glow": true,
+        "glowSize": 10
+      }
+    ],
+    "behaviours": [
+      {
+        "type": "triggerSequence",
+        "params": {
+          "sequence": "ng_pergamino"
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngSealDojo",
+    "name": "Sello del Dojo",
+    "category": "prop",
+    "albedoUrl": "/assets/game/rune-seal.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 2,
+    "h": 2,
+    "castShadow": true,
+    "receiveSpriteAo": true,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "lights": [
+      {
+        "x": 16,
+        "y": 16,
+        "height": 8,
+        "color": [
+          0.35,
+          0.75,
+          1
+        ],
+        "intensity": 0.9,
+        "radius": 56,
+        "castShadow": false,
+        "shadowColor": [
+          0.06,
+          0.08,
+          0.22
+        ],
+        "shadowIntensity": 1,
+        "flicker": 0.1,
+        "flickerSpeed": 1.4,
+        "glow": true,
+        "glowSize": 10
+      }
+    ],
+    "behaviours": [
+      {
+        "type": "gate",
+        "params": {
+          "variable": "dojoDone",
+          "op": ">=",
+          "value": 1
+        }
+      },
+      {
+        "type": "triggerSequence",
+        "params": {
+          "sequence": "ng_sello_dojo"
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngSealCave",
+    "name": "Sello de la Cueva",
+    "category": "prop",
+    "albedoUrl": "/assets/game/rune-seal.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 2,
+    "h": 2,
+    "castShadow": true,
+    "receiveSpriteAo": true,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "lights": [
+      {
+        "x": 16,
+        "y": 16,
+        "height": 8,
+        "color": [
+          0.35,
+          0.75,
+          1
+        ],
+        "intensity": 0.9,
+        "radius": 56,
+        "castShadow": false,
+        "shadowColor": [
+          0.06,
+          0.08,
+          0.22
+        ],
+        "shadowIntensity": 1,
+        "flicker": 0.1,
+        "flickerSpeed": 1.4,
+        "glow": true,
+        "glowSize": 10
+      }
+    ],
+    "behaviours": [
+      {
+        "type": "gate",
+        "params": {
+          "variable": "hasKey",
+          "op": ">=",
+          "value": 1
+        }
+      },
+      {
+        "type": "triggerSequence",
+        "params": {
+          "sequence": "ng_sello_cueva"
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngSealSummit",
+    "name": "Sello de la Cima",
+    "category": "prop",
+    "albedoUrl": "/assets/game/rune-seal.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 2,
+    "h": 2,
+    "castShadow": true,
+    "receiveSpriteAo": true,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "lights": [
+      {
+        "x": 16,
+        "y": 16,
+        "height": 8,
+        "color": [
+          0.35,
+          0.75,
+          1
+        ],
+        "intensity": 0.9,
+        "radius": 56,
+        "castShadow": false,
+        "shadowColor": [
+          0.06,
+          0.08,
+          0.22
+        ],
+        "shadowIntensity": 1,
+        "flicker": 0.1,
+        "flickerSpeed": 1.4,
+        "glow": true,
+        "glowSize": 10
+      }
+    ],
+    "behaviours": [
+      {
+        "type": "gate",
+        "params": {
+          "variable": "spiritFreed",
+          "op": ">=",
+          "value": 1
+        }
+      },
+      {
+        "type": "triggerSequence",
+        "params": {
+          "sequence": "ng_sello_cima"
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngTorii",
+    "name": "Torii",
+    "category": "prop",
+    "albedoUrl": "/assets/game/torii-gate.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 3,
+    "h": 3,
+    "castShadow": true,
+    "receiveSpriteAo": true,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      0,
+      0,
+      1,
+      1
+    ],
+    "collisionCells": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      0,
+      0,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngAltar",
+    "name": "Altar",
+    "category": "prop",
+    "albedoUrl": "/assets/game/shrine-altar.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 2,
+    "h": 2,
+    "castShadow": true,
+    "receiveSpriteAo": true,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ],
+    "collisionCells": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngLantern",
+    "name": "Farol de piedra",
+    "category": "prop",
+    "albedoUrl": "/assets/game/stone-lantern.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 2,
+    "castShadow": true,
+    "receiveSpriteAo": true,
+    "shadowShape": "cylinder",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1
+    ],
+    "collisionCells": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      1
+    ],
+    "lights": [
+      {
+        "x": 8,
+        "y": 9,
+        "height": 14,
+        "color": [
+          1,
+          0.72,
+          0.42
+        ],
+        "intensity": 1.1,
+        "radius": 78,
+        "castShadow": false,
+        "shadowColor": [
+          0.06,
+          0.08,
+          0.22
+        ],
+        "shadowIntensity": 1,
+        "flicker": 0.25,
+        "flickerSpeed": 1.4,
+        "glow": true,
+        "glowSize": 10
+      }
+    ]
+  },
+  {
+    "id": "ngExit1",
+    "name": "Salida 1x1",
+    "category": "trigger",
+    "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": true,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "behaviours": [
+      {
+        "type": "sceneExit",
+        "params": {
+          "scene": "",
+          "spawnId": 1
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngExit2",
+    "name": "Salida 2x1",
+    "category": "trigger",
+    "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 2,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": true,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0,
+      0
+    ],
+    "behaviours": [
+      {
+        "type": "sceneExit",
+        "params": {
+          "scene": "",
+          "spawnId": 1
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngSpawn",
+    "name": "Punto de aparición",
+    "category": "trigger",
+    "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": true,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "behaviours": [
+      {
+        "type": "spawnPoint",
+        "params": {
+          "spawnId": 1
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngCutscene",
+    "name": "Zona de escena",
+    "category": "trigger",
+    "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": true,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "behaviours": [
+      {
+        "type": "pickup",
+        "params": {
+          "action": "setVariable",
+          "amount": 1,
+          "variable": "",
+          "op": "set",
+          "value": 1,
+          "sequence": ""
+        }
+      },
+      {
+        "type": "gate",
+        "params": {
+          "variable": "",
+          "op": ">=",
+          "value": 1
+        }
+      }
+    ]
+  },
+  {
+    "id": "ngWallPTL",
+    "name": "Muro claro TL",
+    "category": "decal",
+    "albedoUrl": "/library/ninja-world/map/tileset_wall_simple.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngWallPT",
+    "name": "Muro claro T",
+    "category": "decal",
+    "albedoUrl": "/library/ninja-world/map/tileset_wall_simple.png",
+    "normalUrl": "",
+    "col": 3,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngWallPTR",
+    "name": "Muro claro TR",
+    "category": "decal",
+    "albedoUrl": "/library/ninja-world/map/tileset_wall_simple.png",
+    "normalUrl": "",
+    "col": 4,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngWallPL",
+    "name": "Muro claro L",
+    "category": "decal",
+    "albedoUrl": "/library/ninja-world/map/tileset_wall_simple.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 1,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngWallPR",
+    "name": "Muro claro R",
+    "category": "decal",
+    "albedoUrl": "/library/ninja-world/map/tileset_wall_simple.png",
+    "normalUrl": "",
+    "col": 4,
+    "row": 1,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngWallPBL",
+    "name": "Muro claro BL",
+    "category": "decal",
+    "albedoUrl": "/library/ninja-world/map/tileset_wall_simple.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 4,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngWallPB",
+    "name": "Muro claro B",
+    "category": "decal",
+    "albedoUrl": "/library/ninja-world/map/tileset_wall_simple.png",
+    "normalUrl": "",
+    "col": 3,
+    "row": 4,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngWallPBR",
+    "name": "Muro claro BR",
+    "category": "decal",
+    "albedoUrl": "/library/ninja-world/map/tileset_wall_simple.png",
+    "normalUrl": "",
+    "col": 4,
+    "row": 4,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngWallPBEndR",
+    "name": "Muro claro BEndR",
+    "category": "decal",
+    "albedoUrl": "/library/ninja-world/map/tileset_wall_simple.png",
+    "normalUrl": "",
+    "col": 1,
+    "row": 4,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngWallPBEndL",
+    "name": "Muro claro BEndL",
+    "category": "decal",
+    "albedoUrl": "/library/ninja-world/map/tileset_wall_simple.png",
+    "normalUrl": "",
+    "col": 2,
+    "row": 4,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngWallOTL",
+    "name": "Muro naranja TL",
+    "category": "decal",
+    "albedoUrl": "/library/ninja-world/map/tileset_wall_simple.png",
+    "normalUrl": "",
+    "col": 5,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngWallOT",
+    "name": "Muro naranja T",
+    "category": "decal",
+    "albedoUrl": "/library/ninja-world/map/tileset_wall_simple.png",
+    "normalUrl": "",
+    "col": 8,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngWallOTR",
+    "name": "Muro naranja TR",
+    "category": "decal",
+    "albedoUrl": "/library/ninja-world/map/tileset_wall_simple.png",
+    "normalUrl": "",
+    "col": 9,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngWallOL",
+    "name": "Muro naranja L",
+    "category": "decal",
+    "albedoUrl": "/library/ninja-world/map/tileset_wall_simple.png",
+    "normalUrl": "",
+    "col": 5,
+    "row": 1,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngWallOR",
+    "name": "Muro naranja R",
+    "category": "decal",
+    "albedoUrl": "/library/ninja-world/map/tileset_wall_simple.png",
+    "normalUrl": "",
+    "col": 9,
+    "row": 1,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngWallOBL",
+    "name": "Muro naranja BL",
+    "category": "decal",
+    "albedoUrl": "/library/ninja-world/map/tileset_wall_simple.png",
+    "normalUrl": "",
+    "col": 5,
+    "row": 4,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngWallOB",
+    "name": "Muro naranja B",
+    "category": "decal",
+    "albedoUrl": "/library/ninja-world/map/tileset_wall_simple.png",
+    "normalUrl": "",
+    "col": 8,
+    "row": 4,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngWallOBR",
+    "name": "Muro naranja BR",
+    "category": "decal",
+    "albedoUrl": "/library/ninja-world/map/tileset_wall_simple.png",
+    "normalUrl": "",
+    "col": 9,
+    "row": 4,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngWallOBEndR",
+    "name": "Muro naranja BEndR",
+    "category": "decal",
+    "albedoUrl": "/library/ninja-world/map/tileset_wall_simple.png",
+    "normalUrl": "",
+    "col": 6,
+    "row": 4,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1
+    ]
+  },
+  {
+    "id": "ngWallOBEndL",
+    "name": "Muro naranja BEndL",
+    "category": "decal",
+    "albedoUrl": "/library/ninja-world/map/tileset_wall_simple.png",
+    "normalUrl": "",
+    "col": 7,
+    "row": 4,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.5,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      1,
+      1,
+      1,
+      1
+    ]
   }
 ]

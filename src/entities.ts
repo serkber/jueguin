@@ -15,7 +15,8 @@ export const ENTITY_TILE = 16;
 export const ENTITY_SUBDIV = 2; // 2x2 sub-tiles (8x8px each) per 16x16px visual tile
 export const ENTITY_CELL_PX = ENTITY_TILE / ENTITY_SUBDIV;
 
-export type EntityCategory = 'building' | 'nature' | 'prop' | 'animal' | 'character' | 'decal';
+/** 'trigger': invisible game-logic markers (scene exits, spawn points, cutscene zones), drawn only in the editor. */
+export type EntityCategory = 'building' | 'nature' | 'prop' | 'animal' | 'character' | 'decal' | 'trigger';
 
 export type FacingDir = 'down' | 'left' | 'right' | 'up';
 

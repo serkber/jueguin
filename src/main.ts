@@ -18,6 +18,8 @@ import { loadSceneData, loadSceneIndex } from './scene';
 import { SceneSession } from './sceneSession';
 import { initLightingPresets, normalizeLightingSettings } from './lightingPresets';
 import { mountTopbar } from './topbar';
+import { GameFlow } from './gameFlow';
+import { setBehaviourSceneOptions } from './behaviourInspector';
 import batchShader from './batch.wgsl?raw';
 import fxGlowShader from './fx_glow.wgsl?raw';
 import fxSparkleShader from './fx_sparkle.wgsl?raw';
@@ -75,6 +77,7 @@ async function main() {
   if (disposed) return;
   const requestedScene = new URLSearchParams(location.search).get('scene');
   const startSceneId = sceneIndex.find((s) => s.id === requestedScene)?.id ?? sceneIndex[0].id;
+  if (__DEBUG__) setBehaviourSceneOptions(sceneIndex.map((s) => ({ id: s.id, name: s.name })));
 
   const camera = new Camera2D();
   camera.zoom = 3;
@@ -199,6 +202,17 @@ async function main() {
   // Dev: the page is the Scene editor (starts stopped, Play / Pause / Reset / Stop in the top bar).
   // Production: load the first scene and play right away.
   let session: SceneSession | null = null;
+  // Scene travel, respawn, hearts HUD and music while the game plays (src/gameFlow.ts)
+  const flow = new GameFlow(level, batcher, camera, {
+    isPlaying: () => !session || session.simulating,
+    onSceneEntered: () => {
+      sequencePlayer.close();
+      level.sequenceActive = false;
+      level.sequenceSpeakerProp = null;
+      focusGame();
+      showLocationTitle();
+    },
+  }, abortController.signal);
   let debugPanel: DebugPanel | null = null;
   // Build mode needs a playing scene, no active sequence, and a player entity with the Builder behaviour
   const build = new BuildController(
@@ -226,8 +240,10 @@ async function main() {
         level.sequenceSpeakerProp = null;
         focusGame();
         showLocationTitle();
+        flow.sceneStarted();
       },
       onPlayStopped: () => {
+        flow.stop();
         titleGeneration++;
         build.setActive(false);
         sequencePlayer.close();
@@ -253,6 +269,7 @@ async function main() {
     camera.snapImmediate(pl ? pl.x : level.worldWidth * 0.5, pl ? pl.y - 6 : level.worldHeight * 0.5);
     focusGame();
     showLocationTitle();
+    flow.sceneStarted();
   }
   if (disposed) return;
 
@@ -285,6 +302,8 @@ async function main() {
       elapsed += dt;
       level.update(dt);
     }
+    level.showTriggerMarkers = !!session && !session.simulating;
+    flow.update();
     const player = level.player;
     if (player) camera.update(player.x, player.y - 6, dt);
 

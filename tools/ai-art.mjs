@@ -11,7 +11,7 @@
 // Usage: npm.cmd run art -- "wooden treasure chest" [--name chest] [--count 4] [--seed 123]
 //          [--pixel 8] [--colors 16] [--size 1024x1024] [--steps 8] [--cfg 1.5] [--lora 1.2]
 //          [--negative "..."] [--bg "plain flat magenta background"] [--tolerance 48] [--keep-bg] [--keep-islands] [--pad 1]
-//          [--style "pixel art, ..."] [--process-only <file.png>]
+//          [--style "pixel art, ..."] [--fit 2x3 (tiles)] [--process-only <file.png> [--out <file.png>]]
 // ComfyUI must be running: E:\IA\start-comfyui.cmd (see AGENTS.md, "AI pixel art").
 
 import fs from 'node:fs';
@@ -60,6 +60,8 @@ const TOLERANCE = Number(opt('tolerance', 48));
 const KEEP_BG = !!opts['keep-bg'];
 const KEEP_ISLANDS = !!opts['keep-islands'];
 const PAD = Number(opt('pad', 1));
+// --fit 2x3: final sprite exactly 2 x 3 tiles (32 x 48 px), scaled down to fit and anchored bottom-center
+const FIT = opts.fit ? String(opts.fit).split('x').map(Number) : null;
 
 const ROOT = process.cwd();
 const RAW_DIR = path.join(ROOT, 'art_source', 'ai', NAME);
@@ -191,8 +193,17 @@ function removeBackground(img, tolerance) {
   for (const c of counts.values()) if (!bg || c.n > bg.n) bg = c;
   const br = bg.r / bg.n, bgG = bg.g / bg.n, bb = bg.b / bg.n;
   const tol2 = tolerance * tolerance;
+  // Cast shadows on the background: same hue as the background, only darker (chromaticity close, lower luminance)
+  const bgSum = br + bgG + bb || 1;
+  const isBgOrShadow = (i) => {
+    if (dist2(d, i, br, bgG, bb) <= tol2) return true;
+    const sum = d[i] + d[i + 1] + d[i + 2];
+    if (sum >= bgSum || sum < bgSum * 0.35) return false;
+    const cr = d[i] / sum - br / bgSum, cg = d[i + 1] / sum - bgG / bgSum, cb = d[i + 2] / sum - bb / bgSum;
+    return cr * cr + cg * cg + cb * cb < 0.0012;
+  };
   const seen = new Uint8Array(w * h);
-  const stack = border.filter((p) => dist2(d, p * 4, br, bgG, bb) <= tol2);
+  const stack = border.filter((p) => isBgOrShadow(p * 4));
   for (const p of stack) seen[p] = 1;
   let removed = 0;
   while (stack.length) {
@@ -204,8 +215,13 @@ function removeBackground(img, tolerance) {
     for (const n of next) {
       if (n < 0 || seen[n]) continue;
       seen[n] = 1;
-      if (dist2(d, n * 4, br, bgG, bb) <= tol2) stack.push(n);
+      if (isBgOrShadow(n * 4)) stack.push(n);
     }
+  }
+  // Background seen through holes (inside a gate, between legs): only colors very close to it, anywhere
+  const hole2 = tol2 * 0.4;
+  for (let p = 0; p < w * h; p++) {
+    if (d[p * 4 + 3] !== 0 && dist2(d, p * 4, br, bgG, bb) <= hole2) { d[p * 4 + 3] = 0; removed++; }
   }
   return { removed, color: [br, bgG, bb].map(Math.round) };
 }
@@ -300,6 +316,25 @@ function trim(img, pad) {
   return out;
 }
 
+// Fits `img` inside a (tw x th) canvas: nearest-neighbour downscale (only if needed, keeping aspect),
+// anchored bottom-center like an entity sprite (its feet on the bottom edge).
+function fitTo(img, tw, th) {
+  const k = Math.min(1, tw / img.width, th / img.height);
+  const w = Math.max(1, Math.round(img.width * k));
+  const h = Math.max(1, Math.round(img.height * k));
+  const out = new PNG({ width: tw, height: th });
+  const ox = Math.floor((tw - w) / 2);
+  const oy = th - h;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const sx = Math.min(img.width - 1, Math.floor((x + 0.5) / k));
+    const sy = Math.min(img.height - 1, Math.floor((y + 0.5) / k));
+    const si = (sy * img.width + sx) * 4;
+    const di = ((oy + y) * tw + ox + x) * 4;
+    for (let c = 0; c < 4; c++) out.data[di + c] = img.data[si + c];
+  }
+  return out;
+}
+
 function processRender(buf) {
   const src = PNG.sync.read(buf);
   let img = downscaleToGrid(src, PIXEL);
@@ -308,8 +343,9 @@ function processRender(buf) {
     bgInfo = removeBackground(img, TOLERANCE);
     if (!KEEP_ISLANDS) keepLargestIsland(img);
   }
+  if (!KEEP_BG) img = trim(img, FIT ? 0 : PAD);
+  if (FIT) img = fitTo(img, FIT[0] * 16, FIT[1] * 16);
   const colors = reducePalette(img, COLORS);
-  if (!KEEP_BG) img = trim(img, PAD);
   return { img, bgInfo, colors };
 }
 
@@ -318,7 +354,8 @@ fs.mkdirSync(OUT_DIR, { recursive: true });
 
 if (PROCESS_ONLY) {
   const { img, colors } = processRender(fs.readFileSync(PROCESS_ONLY));
-  const out = path.join(OUT_DIR, `${NAME}.png`);
+  const out = opts.out ? path.resolve(String(opts.out)) : path.join(OUT_DIR, `${NAME}.png`);
+  fs.mkdirSync(path.dirname(out), { recursive: true });
   fs.writeFileSync(out, PNG.sync.write(img));
   console.log(`Processed ${PROCESS_ONLY} -> ${path.relative(ROOT, out)} (${img.width}x${img.height}, ${colors} colors)`);
   process.exit(0);

@@ -2464,6 +2464,7 @@ function renderNodeInspector(dlg: SequenceDef, node: SequenceNodeDef): void {
     else if (node.type === 'jump') renderJumpInspector(dlg, node, headSec);
     else if (node.type === 'sound') renderSoundInspector(node, headSec);
     else if (node.type === 'setVariable' || node.type === 'ifVariable') renderVariableInspector(node, headSec);
+    else if (node.type === 'changeScene') renderChangeSceneInspector(node, headSec);
     else renderWaitInspector(node, headSec);
     const flowSec = makeSection(node.type === 'ifVariable' ? 'Outputs' : 'Output');
     if (node.type === 'ifVariable') {
@@ -3206,6 +3207,47 @@ function fillWaitCardBody(body: HTMLElement, node: SequenceNodeDef): void {
   body.append(r);
 }
 
+// ---------- Change scene Node ----------
+
+function changeSceneOf(node: SequenceNodeDef): { scene: string; spawnId: number } {
+  return (node.changeScene ??= { scene: '', spawnId: 1 });
+}
+
+function refreshActionCard(node: SequenceNodeDef): void {
+  const body = nodesEl.querySelector<HTMLElement>(`.dlg-node[data-node-id="${node.id}"] .node-body`);
+  if (!body) return;
+  const sock = body.querySelector('.node-socket.out');
+  body.replaceChildren();
+  ACTION_CARDS[node.type]?.fill(body, node);
+  if (sock) body.append(sock);
+}
+
+function renderChangeSceneInspector(node: SequenceNodeDef, sec: HTMLElement): void {
+  const c = changeSceneOf(node);
+  const sceneSel = document.createElement('select');
+  sceneSel.append(new Option('(pick a scene)', ''));
+  for (const sc of sceneIndex) sceneSel.append(new Option(`${sc.name} (${sc.id})`, sc.id));
+  if (c.scene && !sceneIndex.some((sc) => sc.id === c.scene)) sceneSel.append(new Option(`${c.scene} (missing)`, c.scene));
+  sceneSel.value = c.scene;
+  sceneSel.addEventListener('change', () => {
+    c.scene = sceneSel.value;
+    refreshActionCard(node);
+    edited();
+  });
+  makeRow(sec, 'Scene').append(sceneSel);
+  numberRow(sec, 'Spawn id', c.spawnId, { min: 1, max: 50, step: 1, unit: '', integer: true }, (v) => {
+    c.spawnId = Math.max(1, Math.round(v));
+    refreshActionCard(node);
+    edited();
+  });
+  sec.append(el('div', 'note', 'Fades out and moves the player to the Spawn Point with this id in the scene (the sequence goes on meanwhile; end it here).'));
+}
+
+function fillChangeSceneCardBody(body: HTMLElement, node: SequenceNodeDef): void {
+  const c = changeSceneOf(node);
+  body.append(cardRow('Scene', c.scene || 'Pick a scene', !c.scene), cardRow('Spawn', String(c.spawnId)));
+}
+
 /** Text rows of a Move node card. */
 // ---------- Action node cards ----------
 
@@ -3218,6 +3260,7 @@ const ACTION_CARDS: Partial<Record<SequenceNodeType, { icon: string; cls: string
   wait: { icon: '⏱', cls: 'wait', fill: (b, n) => fillWaitCardBody(b, n) },
   setVariable: { icon: 'x=', cls: 'var', fill: (b, n) => fillVariableCardBody(b, n) },
   ifVariable: { icon: 'x?', cls: 'var', fill: (b, n) => fillVariableCardBody(b, n) },
+  changeScene: { icon: '⇥', cls: 'scene', fill: (b, n) => fillChangeSceneCardBody(b, n) },
 };
 
 // ---------- Variable Nodes (Set variable / If variable) ----------

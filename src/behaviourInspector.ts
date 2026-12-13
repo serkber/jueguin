@@ -11,6 +11,7 @@ import {
   isChoiceParam,
   isStringRefParam,
   isVariableParam,
+  isSceneParam,
   type BehaviourParamDef,
   type BehaviourParamValue,
   type BehaviourType,
@@ -77,6 +78,13 @@ export function variableOptions(level: { sceneVariables: GameVariables; variable
   ];
 }
 
+/** Scenes offered in scene-reference parameters (Scene Exit); set once from the scene index by the page. */
+let sceneOptions: EntityOption[] = [];
+
+export function setBehaviourSceneOptions(list: readonly EntityOption[]): void {
+  sceneOptions = [...list];
+}
+
 /** Row attributes of a parameter shown only for one value of a choice (hidden now when it doesn't match). */
 function showIfAttrs(type: string, p: BehaviourParamDef, params: Record<string, BehaviourParamValue>): string {
   if (!p.showIf) return '';
@@ -107,8 +115,8 @@ export function behavioursHtml(
           <select data-bh="${b.type}" data-bk="${p.key}" data-choice>${opts}</select>
         </div>`;
       }
-      if (isEntityParam(p) || isSequenceParam(p) || isVariableParam(p)) {
-        const pool = isSequenceParam(p) ? sequences : isVariableParam(p) ? variables : entities;
+      if (isEntityParam(p) || isSequenceParam(p) || isVariableParam(p) || isSceneParam(p)) {
+        const pool = isSequenceParam(p) ? sequences : isVariableParam(p) ? variables : isSceneParam(p) ? sceneOptions : entities;
         const cur = String(b.params[p.key] ?? p.default);
         const known = cur === '' || pool.some((e) => e.id === cur);
         const label = (e: EntityOption) => (isVariableParam(p) || e.name === e.id ? esc(e.name) : `${esc(e.name)} (${esc(e.id)})`);

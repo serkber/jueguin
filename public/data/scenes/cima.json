@@ -1,0 +1,971 @@
+{
+  "version": 1,
+  "id": "cima",
+  "name": "Cima",
+  "title": "Cima del Monte Kaze",
+  "size": { "cols": 26, "rows": 20 },
+  "lighting": {
+    "preset": "default",
+    "settings": {
+      "enabled": true,
+      "ambientEnabled": true,
+      "directEnabled": true,
+      "ambientColor": [0.75, 0.8, 1],
+      "ambientIntensity": 0.75,
+      "contactBoost": 1.35,
+      "spriteAoStrength": 0.8,
+      "spriteAoHeight": 23,
+      "normalStrength": 1.8,
+      "flipNormalY": false,
+      "showNormals": false,
+      "mode": "directional",
+      "lightColor": [1, 0.86, 0.7],
+      "lightIntensity": 1,
+      "shadowColor": [0.27450980392156865, 0.403921568627451, 0.7647058823529411],
+      "shadowIntensity": 1,
+      "sunAngleDeg": 200,
+      "sunLength": 0.65,
+      "pointLightX": 0,
+      "pointLightY": 0,
+      "pointLightHeight": 95,
+      "blurRadius": 2.25,
+      "contactHardening": 0.85,
+      "volumeDepthScale": 1,
+      "pixelQuantize": false,
+      "showRawMask": false
+    }
+  },
+  "ground": {
+    "tileset": "/library/ninja-world/map/tileset_floor.png",
+    "tilesetColumns": 22,
+    "tiles": [
+      [421, 418, 65956, 65954, 65955, 422, 422, 418, 419, 65957, 419, 422, 419, 65958, 65956, 419, 65957, 422, 420, 420, 422, 418, 421, 65955, 65957, 65954],
+      [422, 418, 65956, 420, 65958, 419, 65955, 65955, 422, 65956, 422, 422, 420, 65954, 65958, 422, 65958, 65957, 418, 422, 65958, 421, 422, 418, 65954, 65956],
+      [419, 420, 421, 421, 418, 422, 65956, 65954, 65957, 65955, 65956, 422, 422, 65958, 420, 422, 65954, 65957, 419, 65956, 65956, 420, 422, 65954, 421, 65955],
+      [419, 421, 65954, 420, 65954, 65958, 65958, 422, 419, 420, 422, 65958, 308, 316, 309, 315, 420, 65954, 418, 420, 419, 65954, 422, 65955, 419, 65954],
+      [65954, 65958, 65958, 65958, 418, 65958, 422, 65956, 422, 418, 65958, 65955, 334, 65867, 65867, 359, 65956, 65955, 65957, 65955, 65957, 65954, 65955, 418, 65955, 420],
+      [65958, 422, 65956, 65957, 65954, 418, 422, 65957, 65957, 65958, 422, 65958, 330, 65867, 399, 337, 65958, 422, 65956, 65954, 418, 420, 422, 65954, 65955, 418],
+      [65955, 418, 418, 65956, 420, 65955, 422, 65957, 422, 65958, 65958, 418, 400, 65867, 399, 332, 418, 422, 65956, 65958, 419, 419, 422, 419, 65955, 65955],
+      [418, 65956, 419, 422, 420, 419, 420, 65957, 65957, 418, 65957, 65958, 330, 65935, 399, 359, 65954, 422, 65956, 65955, 419, 65957, 65955, 65955, 418, 421],
+      [65955, 65956, 419, 421, 65957, 65956, 419, 422, 422, 65955, 65957, 418, 334, 399, 399, 403, 65957, 422, 65956, 65956, 65956, 65956, 65958, 65956, 421, 65955],
+      [65956, 420, 420, 65954, 65955, 65954, 420, 420, 422, 65956, 65956, 65954, 400, 331, 65935, 359, 65955, 421, 420, 418, 420, 65957, 65954, 418, 65957, 420],
+      [418, 65955, 422, 65955, 65955, 421, 421, 420, 418, 65954, 65958, 65957, 330, 65867, 65935, 337, 418, 422, 418, 420, 419, 65954, 65958, 65956, 419, 65954],
+      [65955, 418, 65958, 65957, 65955, 421, 422, 65957, 65955, 65957, 421, 65958, 400, 65935, 65867, 337, 421, 65956, 421, 420, 422, 418, 65955, 418, 422, 418],
+      [65958, 65955, 418, 418, 419, 420, 65956, 65958, 65958, 65954, 65958, 420, 356, 331, 65935, 403, 65954, 65955, 65958, 65955, 65957, 65955, 418, 65956, 65957, 65956],
+      [418, 65957, 65954, 65957, 418, 418, 65954, 65958, 65956, 419, 419, 418, 334, 331, 399, 332, 65954, 65954, 421, 65955, 65956, 65958, 419, 419, 421, 65954],
+      [65955, 65954, 65954, 65957, 419, 65958, 65954, 65955, 418, 65956, 65956, 65954, 356, 399, 65867, 403, 418, 65955, 422, 65954, 421, 421, 422, 418, 65954, 65955],
+      [65956, 419, 65958, 65954, 420, 418, 420, 65958, 65954, 418, 422, 65957, 334, 331, 331, 332, 418, 65954, 421, 65958, 421, 421, 418, 421, 419, 65958],
+      [65955, 419, 65955, 65955, 420, 421, 65956, 418, 65954, 65957, 65954, 420, 330, 65867, 65935, 332, 65957, 65956, 422, 65958, 65956, 65958, 420, 65957, 419, 419],
+      [65957, 421, 421, 419, 418, 65956, 420, 422, 422, 418, 65957, 419, 356, 65867, 65867, 403, 65954, 65958, 65954, 65957, 65955, 422, 65955, 65958, 65954, 65956],
+      [418, 421, 422, 421, 65957, 65956, 65956, 422, 65954, 422, 65957, 65954, 334, 65867, 65935, 359, 419, 418, 65954, 65957, 65956, 65955, 422, 65954, 422, 65958],
+      [65958, 65955, 65958, 65955, 420, 65957, 418, 422, 420, 65958, 421, 65954, 356, 65935, 331, 332, 65956, 65957, 65956, 65954, 421, 65958, 65954, 65958, 65956, 421]
+    ],
+    "collision": ["1111111111111111111111111111111111111111111111111111", "1111111111111111111111111111111111111111111111111111", "1111111111111111111111111111111111111111111111111111", "1111111111111111111111111111111111111111111111111111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111000000000000000000000000000000000000000000001111", "1111111111111111111111110000001111111111111111111111", "1111111111111111111111110000001111111111111111111111"]
+  },
+  "decos": [],
+  "entities": [
+    { "entity": "treeSingleMoss", "uid": "treeSingleMoss-1", "x": 16, "y": 32 },
+    { "entity": "treeSingleMoss", "uid": "treeSingleMoss-2", "x": 48, "y": 32 },
+    { "entity": "treeSingleMoss", "uid": "treeSingleMoss-3", "x": 80, "y": 32 },
+    { "entity": "treeSingleMoss", "uid": "treeSingleMoss-4", "x": 112, "y": 32 },
+    { "entity": "boulder", "uid": "boulder-1", "x": 144, "y": 32 },
+    { "entity": "boulder", "uid": "boulder-2", "x": 176, "y": 32 },
+    { "entity": "treeSingleMoss", "uid": "treeSingleMoss-5", "x": 208, "y": 32 },
+    { "entity": "boulder", "uid": "boulder-3", "x": 240, "y": 32 },
+    { "entity": "boulder", "uid": "boulder-4", "x": 272, "y": 32 },
+    { "entity": "boulder", "uid": "boulder-5", "x": 304, "y": 32 },
+    { "entity": "treeSingleMoss", "uid": "treeSingleMoss-6", "x": 336, "y": 32 },
+    { "entity": "boulder", "uid": "boulder-6", "x": 368, "y": 32 },
+    { "entity": "boulder", "uid": "boulder-7", "x": 400, "y": 32 },
+    { "entity": "boulder", "uid": "boulder-8", "x": 16, "y": 64 },
+    { "entity": "boulder", "uid": "boulder-9", "x": 400, "y": 64 },
+    { "entity": "boulder", "uid": "boulder-10", "x": 16, "y": 96 },
+    { "entity": "boulder", "uid": "boulder-11", "x": 400, "y": 96 },
+    { "entity": "boulder", "uid": "boulder-12", "x": 16, "y": 128 },
+    { "entity": "boulder", "uid": "boulder-13", "x": 400, "y": 128 },
+    { "entity": "treeSingleMoss", "uid": "treeSingleMoss-7", "x": 16, "y": 160 },
+    { "entity": "treeSingleMoss", "uid": "treeSingleMoss-8", "x": 400, "y": 160 },
+    { "entity": "boulder", "uid": "boulder-14", "x": 16, "y": 192 },
+    { "entity": "boulder", "uid": "boulder-15", "x": 400, "y": 192 },
+    { "entity": "boulder", "uid": "boulder-16", "x": 16, "y": 224 },
+    { "entity": "treeSingleMoss", "uid": "treeSingleMoss-9", "x": 400, "y": 224 },
+    { "entity": "boulder", "uid": "boulder-17", "x": 16, "y": 256 },
+    { "entity": "treeSingleMoss", "uid": "treeSingleMoss-10", "x": 400, "y": 256 },
+    { "entity": "boulder", "uid": "boulder-18", "x": 16, "y": 288 },
+    { "entity": "boulder", "uid": "boulder-19", "x": 400, "y": 288 },
+    { "entity": "boulder", "uid": "boulder-20", "x": 16, "y": 320 },
+    { "entity": "treeSingleMoss", "uid": "treeSingleMoss-11", "x": 400, "y": 320 },
+    { "entity": "ngTorii", "uid": "ngTorii-1", "x": 216, "y": 144 },
+    { "entity": "ngAltar", "uid": "ngAltar-1", "x": 208, "y": 64 },
+    { "entity": "ngScroll", "uid": "ngScroll-1", "x": 208, "y": 70 },
+    { "entity": "ngLantern", "uid": "ngLantern-1", "x": 168, "y": 144 },
+    { "entity": "ngLantern", "uid": "ngLantern-2", "x": 264, "y": 144 },
+    { "entity": "ngSombra", "uid": "ngSombra-1", "x": 216, "y": 176 },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-1",
+      "x": 40,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-2",
+      "x": 56,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-3",
+      "x": 72,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-4",
+      "x": 88,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-5",
+      "x": 104,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-6",
+      "x": 120,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-7",
+      "x": 136,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-8",
+      "x": 152,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-9",
+      "x": 168,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-10",
+      "x": 184,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-11",
+      "x": 200,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-12",
+      "x": 216,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-13",
+      "x": 232,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-14",
+      "x": 248,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-15",
+      "x": 264,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-16",
+      "x": 280,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-17",
+      "x": 296,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-18",
+      "x": 312,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-19",
+      "x": 328,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-20",
+      "x": 344,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-21",
+      "x": 360,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    {
+      "entity": "ngCutscene",
+      "uid": "ngCutscene-22",
+      "x": 376,
+      "y": 256,
+      "def": {
+        "id": "ngCutscene",
+        "name": "Zona de escena",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [
+          {
+            "type": "pickup",
+            "params": {
+              "action": "setVariable",
+              "amount": 1,
+              "variable": "bossIntro",
+              "op": "set",
+              "value": 1,
+              "sequence": "ng_sombra"
+            }
+          },
+          { "type": "gate", "params": { "variable": "bossIntro", "op": ">=", "value": 1 } }
+        ]
+      }
+    },
+    { "entity": "ngPot", "uid": "ngPot-1", "x": 72, "y": 256 },
+    { "entity": "ngPot", "uid": "ngPot-2", "x": 344, "y": 256 },
+    {
+      "entity": "ngExit2",
+      "uid": "ngExit2-1",
+      "x": 208,
+      "y": 320,
+      "def": {
+        "id": "ngExit2",
+        "name": "Salida 2x1",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 2,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0, 0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0, 0, 0, 0, 0],
+        "behaviours": [{ "type": "sceneExit", "params": { "scene": "bosque", "spawnId": 4 } }]
+      }
+    },
+    {
+      "entity": "ngSpawn",
+      "uid": "ngSpawn-1",
+      "x": 216,
+      "y": 286,
+      "def": {
+        "id": "ngSpawn",
+        "name": "Punto de aparición",
+        "category": "trigger",
+        "albedoUrl": "/library/ninja-adventure/hud/arrow.png",
+        "normalUrl": "",
+        "col": 0,
+        "row": 0,
+        "w": 1,
+        "h": 1,
+        "castShadow": false,
+        "receiveSpriteAo": true,
+        "shadowShape": "box",
+        "shadowDepth": 0.5,
+        "shadowCells": [0, 0, 0, 0],
+        "collisionCells": [0, 0, 0, 0],
+        "behaviours": [{ "type": "spawnPoint", "params": { "spawnId": 1 } }]
+      }
+    },
+    { "entity": "kai", "uid": "kai-1", "x": 216, "y": 286 }
+  ],
+  "music": "/library/ninja-adventure/musics/theme-1.ogg"
+}

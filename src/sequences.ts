@@ -29,7 +29,7 @@ export interface SequenceParticipantDef {
  * An output left unconnected ends its branch (the sequence closes once no branch is running): there is no separate
  * 'exit' node type. Older files' 'exit' nodes are dropped on load and links to them disappear.
  */
-export type SequenceNodeType = 'line' | 'choice' | 'move' | 'moveTo' | 'jump' | 'sound' | 'wait' | 'setVariable' | 'ifVariable';
+export type SequenceNodeType = 'line' | 'choice' | 'move' | 'moveTo' | 'jump' | 'sound' | 'wait' | 'setVariable' | 'ifVariable' | 'changeScene';
 
 export interface SequenceNodeTypeSpec {
   type: SequenceNodeType;
@@ -48,7 +48,19 @@ export const SEQUENCE_NODE_SPECS: readonly SequenceNodeTypeSpec[] = [
   { type: 'wait', label: 'Wait', description: 'Pauses this branch for some seconds', badge: 'WAIT' },
   { type: 'setVariable', label: 'Set variable', description: 'Sets a game variable, or adds to it', badge: 'SET VAR' },
   { type: 'ifVariable', label: 'If variable', description: 'Goes on by True or False depending on a game variable', badge: 'IF' },
+  { type: 'changeScene', label: 'Change scene', description: 'Takes the player to a spawn point of another scene (fade)', badge: 'SCENE' },
 ];
+
+/** Parameters of a 'changeScene' node: the player travels to Spawn Point `spawnId` of scene `scene`. */
+export interface SequenceChangeSceneParams {
+  scene: string;
+  spawnId: number;
+}
+
+function normalizeChangeSceneParams(raw: unknown): SequenceChangeSceneParams {
+  const r = asObj(raw);
+  return { scene: str(r.scene, ''), spawnId: Math.max(1, Math.round(num(r.spawnId, 1))) };
+}
 
 /** Action nodes run something in the scene instead of showing text (single `next` output). */
 export function isActionNode(node: SequenceNodeDef): boolean {
@@ -222,6 +234,8 @@ export interface SequenceNodeDef {
   setVariable?: SequenceSetVariableParams;
   /** 'ifVariable' nodes only. */
   ifVariable?: SequenceIfVariableParams;
+  /** 'changeScene' nodes only. */
+  changeScene?: SequenceChangeSceneParams;
 }
 
 /**
@@ -282,6 +296,7 @@ export function createSequenceNode(type: SequenceNodeType, id: string, x: number
     ...(type === 'wait' ? { wait: { duration: DEFAULT_WAIT_DURATION } } : {}),
     ...(type === 'setVariable' ? { setVariable: defaultSetVariableParams() } : {}),
     ...(type === 'ifVariable' ? { ifVariable: defaultIfVariableParams(), elseNext: [] } : {}),
+    ...(type === 'changeScene' ? { changeScene: { scene: '', spawnId: 1 } } : {}),
   };
 }
 
@@ -385,6 +400,7 @@ export function normalizeSequenceNode(raw: unknown, fallbackId: string): Sequenc
     ...(type === 'wait' ? { wait: { duration: Math.max(0, num(asObj(r.wait).duration, DEFAULT_WAIT_DURATION)) } } : {}),
     ...(type === 'setVariable' ? { setVariable: normalizeSetVariableParams(r.setVariable) } : {}),
     ...(type === 'ifVariable' ? { ifVariable: normalizeIfVariableParams(r.ifVariable) } : {}),
+    ...(type === 'changeScene' ? { changeScene: normalizeChangeSceneParams(r.changeScene) } : {}),
   };
 }
 
@@ -596,6 +612,7 @@ export function nodeChannels(node: SequenceNodeDef): string[] {
   if (node.type === 'move' && node.move?.entity) return [`entity:${node.move.entity}`];
   if (node.type === 'moveTo' && node.moveTo?.entity) return [`entity:${node.moveTo.entity}`];
   if (node.type === 'jump' && node.jump?.entity) return [`entity:${node.jump.entity}`];
+  if (node.type === 'changeScene') return ['scene'];
   return [];
 }
 
@@ -675,6 +692,8 @@ export function validateSequence(dlg: SequenceDef, declaredVariables?: DeclaredV
     if (n.type === 'jump') {
       if (!n.jump?.entity) issues.push({ nodeIds: [n.id], message: 'Jump: pick the entity that jumps.' });
       if (!dlg.scene) issues.push({ nodeIds: [n.id], message: 'Jump needs the sequence to have a scene (select the sequence → Scene).' });
+    } else if (n.type === 'changeScene') {
+      if (!n.changeScene?.scene) issues.push({ nodeIds: [n.id], message: 'Change scene: pick the scene the player goes to.' });
     } else if (n.type === 'sound') {
       if (!/[a-zA-Z0-9\u00C0-\u024F]/.test(n.sound?.text ?? '')) issues.push({ nodeIds: [n.id], message: 'Sound: write the text to say.' });
     } else if (n.type === 'setVariable' || n.type === 'ifVariable') {

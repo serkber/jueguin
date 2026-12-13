@@ -59,6 +59,16 @@ export interface VariableParamDef {
   showIf?: ParamShowIf;
 }
 
+/** Reference to a scene by id ('' = none), picked from public/data/scenes/index.json. */
+export interface SceneParamDef {
+  kind: 'scene';
+  key: string;
+  label: string;
+  hint?: string;
+  default: string;
+  showIf?: ParamShowIf;
+}
+
 /** One of a fixed list of values (a dropdown); other parameters can show only for some of them (showIf). */
 export interface ChoiceParamDef {
   kind: 'choice';
@@ -70,7 +80,7 @@ export interface ChoiceParamDef {
   showIf?: ParamShowIf;
 }
 
-export type BehaviourParamDef = NumberParamDef | EntityParamDef | SequenceParamDef | VariableParamDef | ChoiceParamDef;
+export type BehaviourParamDef = NumberParamDef | EntityParamDef | SequenceParamDef | VariableParamDef | SceneParamDef | ChoiceParamDef;
 
 export function isEntityParam(p: BehaviourParamDef): p is EntityParamDef {
   return p.kind === 'entity';
@@ -88,10 +98,28 @@ export function isChoiceParam(p: BehaviourParamDef): p is ChoiceParamDef {
   return p.kind === 'choice';
 }
 
-/** Parameters holding a string (references and choices); the rest are numbers. */
-export function isStringRefParam(p: BehaviourParamDef): p is EntityParamDef | SequenceParamDef | VariableParamDef | ChoiceParamDef {
-  return p.kind === 'entity' || p.kind === 'sequence' || p.kind === 'variable' || p.kind === 'choice';
+export function isSceneParam(p: BehaviourParamDef): p is SceneParamDef {
+  return p.kind === 'scene';
 }
+
+/** Parameters holding a string (references and choices); the rest are numbers. */
+export function isStringRefParam(
+  p: BehaviourParamDef,
+): p is EntityParamDef | SequenceParamDef | VariableParamDef | SceneParamDef | ChoiceParamDef {
+  return p.kind === 'entity' || p.kind === 'sequence' || p.kind === 'variable' || p.kind === 'scene' || p.kind === 'choice';
+}
+
+/** Comparison operators of variable conditions (Gate); evaluated with compareVariable() (src/variables.ts). */
+export const COMPARE_OPTIONS = [
+  { value: '>=', label: '≥' },
+  { value: '==', label: '=' },
+  { value: '!=', label: '≠' },
+  { value: '>', label: '>' },
+  { value: '<', label: '<' },
+  { value: '<=', label: '≤' },
+] as const;
+
+const YES_NO = [{ value: 'no', label: 'No' }, { value: 'yes', label: 'Yes' }] as const;
 
 export interface BehaviourTypeDef {
   label: string;
@@ -118,11 +146,98 @@ export const BEHAVIOUR_TYPES = {
   },
   attack: {
     label: 'Attack',
-    description: 'Melee swing in the facing direction: knocks out the prop or creature in the hit box.',
+    description:
+      'Melee swing in the facing direction: damages what has Health in the hit box (knocks out anything else, ' +
+      'unless Targets is "Health / Breakable only").',
     params: [
       { key: 'reach', label: 'Reach', unit: 'px', min: 0, max: 48, step: 1, default: 10, hint: 'Hit box center distance in front of the feet' },
       { key: 'hitBoxHalf', label: 'Hit box half', unit: 'px', min: 1, max: 24, step: 0.5, default: 6 },
       { key: 'swingTime', label: 'Swing time', unit: 's', min: 0.05, max: 1, step: 0.01, default: 0.22, hint: 'How long the swing pose lasts' },
+      { key: 'damage', label: 'Damage', unit: 'hp', min: 0, max: 10, step: 1, default: 1, hint: 'Hearts taken from a target with Health' },
+      {
+        kind: 'choice', key: 'targets', label: 'Targets', default: 'any', hint: 'What a swing can knock out',
+        options: [{ value: 'any', label: 'Anything' }, { value: 'health', label: 'Health / Breakable only' }],
+      },
+    ],
+  },
+  health: {
+    label: 'Health',
+    description:
+      'Hearts: hits take them away (with knockback, a blink and a moment of invulnerability); at zero it dies ' +
+      '(the player respawns at the last entrance instead). Optionally drops an entity when it dies.',
+    params: [
+      { key: 'maxHp', label: 'Max HP', unit: 'hp', min: 1, max: 40, step: 1, default: 3 },
+      { key: 'invulnTime', label: 'Invulnerable', unit: 's', min: 0, max: 3, step: 0.05, default: 0.8, hint: 'No damage for this long after a hit' },
+      { key: 'knockback', label: 'Knockback', unit: 'px/s', min: 0, max: 400, step: 5, default: 150, hint: 'Push speed away from the attacker' },
+      { kind: 'entity', key: 'drop', label: 'Drop', default: '', hint: 'Entity left where it dies (e.g. a heart)' },
+      { key: 'dropChance', label: 'Drop chance', unit: '%', min: 0, max: 100, step: 1, default: 0 },
+      { kind: 'choice', key: 'bossBar', label: 'Boss bar', default: 'no', hint: 'Show its hearts as a bar at the top of the screen', options: YES_NO },
+    ],
+  },
+  enemyChase: {
+    label: 'Enemy Chase',
+    description:
+      'Chases the player once they come close, telegraphs (wind-up) and strikes in front of itself; touching it can ' +
+      'hurt too. Goes back home when the player gets away. Moves with Locomotion if it has it.',
+    params: [
+      { key: 'aggroRadius', label: 'Aggro radius', unit: 'px', min: 8, max: 320, step: 1, default: 80, hint: 'Starts chasing within this distance' },
+      { key: 'loseRadius', label: 'Lose radius', unit: 'px', min: 8, max: 480, step: 1, default: 150, hint: 'Gives up beyond this distance' },
+      { key: 'speed', label: 'Speed', unit: 'px/s', min: 5, max: 200, step: 1, default: 36 },
+      { key: 'attackRange', label: 'Attack range', unit: 'px', min: 4, max: 64, step: 1, default: 14, hint: 'Starts the wind-up within this distance' },
+      { key: 'windup', label: 'Wind-up', unit: 's', min: 0, max: 2, step: 0.05, default: 0.4, hint: 'Telegraph (red blink) before striking' },
+      { key: 'cooldown', label: 'Cooldown', unit: 's', min: 0.1, max: 5, step: 0.05, default: 1, hint: 'Rest after a strike' },
+      { key: 'damage', label: 'Damage', unit: 'hp', min: 0, max: 10, step: 1, default: 1 },
+      { key: 'lunge', label: 'Lunge', unit: 'px/s', min: 0, max: 400, step: 5, default: 0, hint: 'Dash toward the player while striking' },
+      { kind: 'choice', key: 'touchDamage', label: 'Touch hurts', default: 'yes', hint: 'Touching it hurts the player', options: YES_NO },
+    ],
+  },
+  pickup: {
+    label: 'Pickup',
+    description: 'Collected when the player walks over it: heals, or sets a game variable; can start a sequence. Then it disappears.',
+    params: [
+      {
+        kind: 'choice', key: 'action', label: 'Action', default: 'heal',
+        options: [{ value: 'heal', label: 'Heal' }, { value: 'setVariable', label: 'Set variable' }],
+      },
+      { key: 'amount', label: 'Heal', unit: 'hp', min: 1, max: 20, step: 1, default: 1, showIf: { key: 'action', value: 'heal' } },
+      { kind: 'variable', key: 'variable', label: 'Variable', default: '', showIf: { key: 'action', value: 'setVariable' } },
+      {
+        kind: 'choice', key: 'op', label: 'Do', default: 'set', showIf: { key: 'action', value: 'setVariable' },
+        options: [{ value: 'set', label: 'Set to' }, { value: 'add', label: 'Add' }],
+      },
+      { key: 'value', label: 'Value', min: -100, max: 100, step: 1, default: 1, showIf: { key: 'action', value: 'setVariable' } },
+      { kind: 'sequence', key: 'sequence', label: 'Sequence', default: '', hint: 'Started when collected (optional)' },
+    ],
+  },
+  gate: {
+    label: 'Gate',
+    description: 'Blocks the way until a game variable meets the condition, then vanishes (also when the scene loads with it already met).',
+    params: [
+      { kind: 'variable', key: 'variable', label: 'Variable', default: '' },
+      { kind: 'choice', key: 'op', label: 'Opens when', default: '>=', options: COMPARE_OPTIONS },
+      { key: 'value', label: 'Value', min: -100, max: 100, step: 1, default: 1 },
+    ],
+  },
+  breakable: {
+    label: 'Breakable',
+    description: 'Can be knocked out by an Attack whose Targets is "Health / Breakable only" (pots, bushes).',
+    params: [],
+  },
+  sceneExit: {
+    label: 'Scene Exit',
+    description:
+      'When the player walks into its box (w × h tiles above its bottom-center), the game fades out and moves the ' +
+      'player to the Spawn Point with Spawn id in the chosen scene. Invisible in game.',
+    params: [
+      { kind: 'scene', key: 'scene', label: 'Scene', default: '', hint: 'Scene the player goes to' },
+      { key: 'spawnId', label: 'Spawn id', min: 1, max: 50, step: 1, default: 1, hint: 'Spawn Point the player appears at' },
+    ],
+  },
+  spawnPoint: {
+    label: 'Spawn Point',
+    description: 'Where the player appears when coming in through a Scene Exit (or Change scene node) with this Spawn id. Invisible in game.',
+    params: [
+      { key: 'spawnId', label: 'Spawn id', min: 1, max: 50, step: 1, default: 1 },
     ],
   },
   carryThrow: {
@@ -223,7 +338,7 @@ type ParamDefsOf<T extends BehaviourType> = (typeof BEHAVIOUR_TYPES)[T]['params'
 
 /** Parameter values of a behaviour type, keyed by its schema keys (entity / sequence references are ids). */
 export type BehaviourParams<T extends BehaviourType> = {
-  [P in ParamDefsOf<T> as P['key']]: P extends { kind: 'entity' | 'sequence' | 'variable' | 'choice' } ? string : number;
+  [P in ParamDefsOf<T> as P['key']]: P extends { kind: 'entity' | 'sequence' | 'variable' | 'scene' | 'choice' } ? string : number;
 };
 
 export type BehaviourParamValue = number | string;

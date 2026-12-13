@@ -1,4 +1,61 @@
 {
   "version": 1,
-  "variables": []
+  "variables": [
+    {
+      "name": "talkedMaster",
+      "value": 0
+    },
+    {
+      "name": "dummies",
+      "value": 0
+    },
+    {
+      "name": "dojoDone",
+      "value": 0
+    },
+    {
+      "name": "slimes",
+      "value": 0
+    },
+    {
+      "name": "helpedGoro",
+      "value": 0
+    },
+    {
+      "name": "hasKey",
+      "value": 0
+    },
+    {
+      "name": "kills",
+      "value": 0
+    },
+    {
+      "name": "pots",
+      "value": 0
+    },
+    {
+      "name": "spiritIntro",
+      "value": 0
+    },
+    {
+      "name": "spiritFreed",
+      "value": 0
+    },
+    {
+      "name": "bossIntro",
+      "value": 0
+    },
+    {
+      "name": "shadowDefeated",
+      "value": 0
+    },
+    {
+      "name": "deaths",
+      "value": 0
+    },
+    {
+      "name": "gameFinished",
+      "value": 0
+    }
+  ]
 }

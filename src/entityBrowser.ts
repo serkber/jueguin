@@ -18,6 +18,7 @@ const CATEGORIES: { id: EntityCategory | 'all'; label: string }[] = [
   { id: 'animal', label: 'Animals' },
   { id: 'character', label: 'Characters' },
   { id: 'decal', label: 'Decals' },
+  { id: 'trigger', label: 'Triggers' },
 ];
 
 /** DataTransfer type carrying the dragged base entity id. */

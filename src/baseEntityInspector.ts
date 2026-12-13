@@ -100,6 +100,7 @@ const CATEGORIES: { id: EntityCategory; label: string }[] = [
   { id: 'animal', label: 'Animal' },
   { id: 'character', label: 'Character' },
   { id: 'decal', label: 'Ground decal' },
+  { id: 'trigger', label: 'Trigger (editor only)' },
 ];
 
 const DIR_LABEL: Record<FacingDir, string> = { down: 'Down', left: 'Left', right: 'Right', up: 'Up' };

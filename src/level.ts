@@ -10,8 +10,8 @@
 import { loadTextureInfo, type TextureInfo } from './gpu';
 import { loadDecoSet, type DecoSet } from './decoSets';
 import type { SpriteBatcher } from './spriteBatcher';
-import { Actor, Attack, Builder, CarryThrow, Firefly, Locomotion, needsActor, PlayerInput, SeekPlayer, Wander, type ActorWorld, type WorldBox } from './actor';
-import { getBehaviourParams, isPlayerEntity } from './behaviours';
+import { Actor, EnemyChase, Health, Attack, Builder, CarryThrow, Firefly, Locomotion, needsActor, PlayerInput, SeekPlayer, Wander, type ActorWorld, type WorldBox } from './actor';
+import { getBehaviourParams, hasBehaviour, isPlayerEntity } from './behaviours';
 import { COLLISION_BUILD, COLLISION_SOLID, TileCollisionGrid, type TileCell } from './collision';
 import { clearCollisionReport, renderCollisionDebug } from './collisionDebug';
 import { FireflySystem } from './fireflies';
@@ -169,6 +169,8 @@ export class VillageLevel implements ActorWorld {
   sceneId = '';
   sceneName = '';
   sceneTitle = '';
+  /** Music of the scene (SceneData.music), played by the game flow (src/gameFlow.ts). */
+  sceneMusic = '';
   private groundTileset = FLOOR_URL;
   private groundTilesetColumns = 22;
   private groundTileIds: number[][] = [];
@@ -243,7 +245,67 @@ export class VillageLevel implements ActorWorld {
   }
 
   get playerLocked(): boolean {
-    return this.sequenceActive && this.sequenceLocksPlayer;
+    return (this.sequenceActive && this.sequenceLocksPlayer) || this.flowFrozen;
+  }
+
+  /** Set by the game flow while fading between scenes / respawning: freezes the player and enemies' attacks. */
+  flowFrozen = false;
+  /** Editor (stopped): draw Scene Exit / Spawn Point markers, which are invisible while playing. */
+  showTriggerMarkers = false;
+  /** Hook installed by the game flow (src/gameFlow.ts): a Scene Exit or Change scene node fired. */
+  onTravelRequest: ((sceneId: string, spawnId: number) => void) | null = null;
+  /** Hook installed by the game flow: the player ran out of hearts. */
+  onPlayerDefeatedHook: (() => void) | null = null;
+
+  requestTravel(sceneId: string, spawnId: number): void {
+    this.onTravelRequest?.(sceneId, spawnId);
+  }
+
+  onPlayerDefeated(): void {
+    this.onPlayerDefeatedHook?.();
+  }
+
+  /** Spawn Point instance with `spawnId` (the first one when several share it), or null. */
+  findSpawnPoint(spawnId: number): PlacedProp | null {
+    for (const p of this.props) {
+      const sp = getBehaviourParams(p.stamp, 'spawnPoint');
+      if (sp && sp.spawnId === spawnId) return p;
+    }
+    return null;
+  }
+
+  /** Puts the player (an instance of `def`, added when the scene has none) at (x, y), idle, facing `dir`. */
+  placePlayer(def: EntityDef, x: number, y: number, dir: FacingDir = 'down'): Actor | null {
+    let pl = this.player;
+    if (!pl) {
+      if (!this.entityDefs.has(def.id)) this.entityDefs.set(def.id, def);
+      const prop = this.makeProp(def, x, y, def.id);
+      this.props.push(prop);
+      pl = prop.actor ?? null;
+    }
+    if (!pl) return null;
+    pl.x = x;
+    pl.y = y;
+    pl.dir = dir;
+    return pl;
+  }
+
+  spawnEntity(entityId: string, x: number, y: number): PlacedProp | null {
+    const def = this.entityDefs.get(entityId);
+    if (!def) return null;
+    const prop = this.makeProp(def, x, y, entityId);
+    this.props.push(prop);
+    const cells = this.getPropCells(prop);
+    if (cells.length > 0) this.collisionGrid.stampProp(prop.id, cells);
+    return prop;
+  }
+
+  consumeProp(prop: PlacedProp, puff: boolean): void {
+    const idx = this.props.indexOf(prop);
+    if (idx < 0) return;
+    this.props.splice(idx, 1);
+    this.collisionGrid.clearProp(prop.id, this.getPropCells(prop));
+    if (puff) this.spawnSmokeCloud(prop);
   }
 
   /** Starts `sequenceId` now, or right after the sequence playing now ends. */
@@ -365,6 +427,7 @@ export class VillageLevel implements ActorWorld {
     this.sceneId = scene.id;
     this.sceneName = scene.name;
     this.sceneTitle = scene.title ?? scene.name;
+    this.sceneMusic = scene.music ?? '';
     this.sceneVariables.setDefs(scene.variables ?? []);
     this.mapCols = Math.max(1, Math.floor(scene.size.cols));
     this.mapRows = Math.max(1, Math.floor(scene.size.rows));
@@ -449,6 +512,7 @@ export class VillageLevel implements ActorWorld {
       id: this.sceneId,
       name: this.sceneName,
       title: this.sceneTitle,
+      ...(this.sceneMusic ? { music: this.sceneMusic } : {}),
       size: { cols: this.mapCols, rows: this.mapRows },
       ground: {
         tileset: this.groundTileset,
@@ -948,6 +1012,11 @@ export class VillageLevel implements ActorWorld {
    * Returns the arrival check (null: nothing to wait for, or `wait` off).
    */
   runSequenceAction(node: SequenceNodeDef): (() => boolean) | null {
+    if (node.type === 'changeScene') {
+      const c = node.changeScene;
+      if (c?.scene) this.requestTravel(c.scene, c.spawnId);
+      return null;
+    }
     if (node.type === 'jump') {
       const j = node.jump;
       if (!j?.entity) return null;
@@ -1333,7 +1402,9 @@ export class VillageLevel implements ActorWorld {
       if (!this.isCreature(p.stamp) || p.actor?.get(PlayerInput)) continue;
       // Creature "body" box around its feet (bottom-center anchor)
       if (hitsArea(p.x - 7, p.y - 10, p.x + 7, p.y)) {
-        this.destroyProp(p);
+        const health = p.actor?.get(Health);
+        if (health) health.damage(2, t.x, t.y - 1);
+        else this.destroyProp(p);
       }
     }
 
@@ -1564,7 +1635,9 @@ export class VillageLevel implements ActorWorld {
     const carry = pl.get(CarryThrow);
     const builder = pl.get(Builder);
     let heroCol = walkCols[pl.dir];
-    let heroRow = (pl.get(Attack)?.swingTimer ?? 0) > 0 || (carry?.throwPoseTimer ?? 0) > 0
+    // Sheets without an attack row (4-row monster sheets) keep walking while they swing
+    const hasSwingRow = ptex.height >= (PLAYER_SWING_ROW + 1) * fh;
+    let heroRow = hasSwingRow && ((pl.get(Attack)?.swingTimer ?? 0) > 0 || (carry?.throwPoseTimer ?? 0) > 0)
       ? PLAYER_SWING_ROW
       : pl.moving
         ? Math.floor(pl.animTime * (ps?.walk?.fps ?? 9)) % (ps?.walk?.frames ?? 4)
@@ -1599,6 +1672,7 @@ export class VillageLevel implements ActorWorld {
       height: fh,
       pivotX: 0.5,
       pivotY: 1.0,
+      tint: combatTint(pl),
       uv: frameUv(ptex, heroCol, heroRow, fw, fh),
     });
 
@@ -1696,6 +1770,7 @@ export class VillageLevel implements ActorWorld {
       height: s.frameH,
       pivotX: 0.5,
       pivotY: 1.0,
+      tint: a ? combatTint(a) : undefined,
       uv: this.mirrorUvIf(frameUv(tex, col, row, s.frameW, s.frameH), mirrored),
     });
   }
@@ -1749,6 +1824,9 @@ export class VillageLevel implements ActorWorld {
 
     for (const p of hideEntities ? [] : this.props) {
       if (p.actor?.get(Firefly)) continue; // drawn by the firefly system (Layer 4)
+      // Scene exits / spawn points: invisible markers, shown only while editing
+      if (isTriggerEntity(p.stamp) && !(__DEBUG__ && this.showTriggerMarkers)) continue;
+      if (p.actor?.get(Health)?.blinkHidden) continue;
       if (p.actor?.get(Locomotion)) {
         this.submitCharacter(batcher, p.actor, useYSort);
         continue;
@@ -1778,6 +1856,7 @@ export class VillageLevel implements ActorWorld {
         height: p.stamp.h * TILE,
         pivotX: 0.5,
         pivotY: 1.0,
+        tint: isTriggerEntity(p.stamp) ? TRIGGER_TINT : p.actor ? combatTint(p.actor) : undefined,
         uv: uvFromTiles(this.getEntityTexture(p.stamp), p.stamp.col, p.stamp.row, p.stamp.w, p.stamp.h),
       });
     }
@@ -1902,6 +1981,22 @@ export class VillageLevel implements ActorWorld {
       clearCollisionReport();
     }
   }
+}
+
+/** Scene Exit / Spawn Point entities and the 'trigger' category (cutscene zones): drawn only as editor markers. */
+function isTriggerEntity(def: EntityDef): boolean {
+  return def.category === 'trigger' || hasBehaviour(def, 'sceneExit') || hasBehaviour(def, 'spawnPoint');
+}
+
+const TRIGGER_TINT: [number, number, number, number] = [0.6, 0.9, 1, 0.55];
+const HURT_TINT: [number, number, number, number] = [1, 0.35, 0.35, 1];
+const WINDUP_TINT: [number, number, number, number] = [1, 0.55, 0.45, 1];
+
+/** Red flash right after a hit, blinking red during an enemy's wind-up; undefined = no tint. */
+function combatTint(a: Actor): [number, number, number, number] | undefined {
+  if ((a.get(Health)?.flash ?? 0) > 0) return HURT_TINT;
+  if (a.get(EnemyChase)?.telegraphing && Math.floor(performance.now() / 70) % 2 === 0) return WINDUP_TINT;
+  return undefined;
 }
 
 function round2(n: number): number {

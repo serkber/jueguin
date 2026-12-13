@@ -44,4 +44,7 @@ when project-wide facts change, and use this file only for Claude-specific notes
 | `process-spritesheet` | Turning a raw AI-generated spritesheet (magenta background) into an engine atlas. |
 | `editor-dock-layout` | Creating a new in-browser editor/tool page or refactoring an existing tool UI (reuses Scene/Text floating docks). |
 | `visual-check-handoff` | After any change that affects what's drawn. **Don't check visually; tell the user what to look at.** |
+| `add-behaviour` | Adding or changing an entity behaviour (combat, AI, pickups, triggers, doors). |
+| `add-sequence-node` | Adding a node type to the sequence graph (editor + in-game player). |
+| `scene-authoring` | Creating scenes as data or with a script, interiors, scene exits / spawn points, game flow. |
 | `git-commit-push` | Any commit / push. **Always commit and push straight to `main`; never create branches or PRs.** |

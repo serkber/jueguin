@@ -12,7 +12,8 @@ import type { EntityDef, FacingDir } from './entities';
 import type { FireflySystem } from './fireflies';
 import { isDown } from './input';
 import type { PlacedProp } from './level';
-import { playVowelO } from './sfx';
+import { playSfx, playVowelO } from './sfx';
+import { applyVariable, compareVariable, getVariable, type VariableCompareOp, type VariableStores } from './variables';
 
 const TILE = 16;
 
@@ -57,6 +58,18 @@ export interface ActorWorld {
   readonly fireflies: FireflySystem;
   /** Launches a thrown object from ground position (x, y) at height z. */
   launchThrown(stamp: EntityDef, x: number, y: number, z: number, vx: number, vy: number, vz: number, gravity: number): void;
+  /** Global + scene game variables (Pickup, Gate). */
+  readonly variableStores: VariableStores;
+  /** Starts `sequenceId` now, or right after the one playing ends. */
+  queueSequence(sequenceId: string): void;
+  /** New instance of entity `entityId` with its bottom-center at (x, y) (e.g. a dropped heart). */
+  spawnEntity(entityId: string, x: number, y: number): PlacedProp | null;
+  /** Removes a prop without killing it (collected pickup, opened gate); `puff` = smoke cloud. */
+  consumeProp(prop: PlacedProp, puff: boolean): void;
+  /** The player ran out of hearts (the game flow respawns them). */
+  onPlayerDefeated(): void;
+  /** Moves the player to spawn point `spawnId` of scene `sceneId` (fade out / in). */
+  requestTravel(sceneId: string, spawnId: number): void;
 }
 
 export abstract class Behaviour<T extends BehaviourType = BehaviourType> {
@@ -252,11 +265,28 @@ export class Attack extends Behaviour<'attack'> {
     this.swingTimer = this.params.swingTime;
   }
 
-  /** One hit: knocks out the closest prop in the hit box. */
+  /**
+   * One hit on the closest prop in the hit box: damages it if it has Health, otherwise knocks it out (only
+   * Breakable ones when Targets is "Health / Breakable only").
+   */
   strike(): void {
     const a = this.actor;
-    const target = a.world.findPropInBox(this.hitBox, a.x, a.feetCenterY, (p) => p !== a.prop);
-    if (target) a.world.destroyProp(target);
+    const p = this.params;
+    const onlyHealth = p.targets === 'health';
+    playSfx('swing');
+    const target = a.world.findPropInBox(this.hitBox, a.x, a.feetCenterY, (q) => {
+      if (q === a.prop) return false;
+      const h = q.actor?.get(Health);
+      if (h) return !h.dead;
+      return !onlyHealth || hasBehaviour(q.stamp, 'breakable');
+    });
+    if (!target) return;
+    const health = target.actor?.get(Health);
+    if (health) health.damage(p.damage, a.x, a.y);
+    else {
+      playSfx('hit');
+      a.world.destroyProp(target);
+    }
   }
 
   update(dt: number): void {
@@ -383,7 +413,7 @@ export class Wander extends Behaviour<'wander'> {
   update(dt: number): void {
     const a = this.actor;
     const prop = a.prop;
-    if (!prop || a.get(SeekPlayer)?.busy) return;
+    if (!prop || a.get(SeekPlayer)?.busy || a.get(EnemyChase)?.busy) return;
     if (a.world.sequenceActive && a.world.sequenceSpeakerProp === prop) {
       this.walking = false;
       a.moving = false;
@@ -548,6 +578,382 @@ export class Firefly extends Behaviour<'firefly'> {
   }
 }
 
+// ---------------------------------------------------------------------------
+// Combat, pickups, gates and scene exits
+// ---------------------------------------------------------------------------
+
+/** Seconds a hit pushes the actor back. */
+const KNOCK_TIME = 0.16;
+/** Seconds of the red flash after a hit. */
+const HURT_FLASH_TIME = 0.14;
+
+/** Hearts, knockback, invulnerability blink; death (or the player's defeat) at zero. */
+export class Health extends Behaviour<'health'> {
+  readonly type = 'health';
+  hp = 1;
+  dead = false;
+  /** Seconds of invulnerability left (blinking meanwhile). */
+  invuln = 0;
+  /** Seconds of the hurt flash left. */
+  flash = 0;
+  private knockVx = 0;
+  private knockVy = 0;
+  private knockT = 0;
+
+  reset(): void {
+    this.hp = this.params.maxHp;
+    this.dead = false;
+    this.invuln = 0;
+    this.flash = 0;
+    this.knockT = 0;
+  }
+
+  get maxHp(): number {
+    return this.params.maxHp;
+  }
+
+  /** True while being pushed back by a hit (AI pauses meanwhile). */
+  get knocked(): boolean {
+    return this.knockT > 0;
+  }
+
+  /** Blink phase while invulnerable: true = skip drawing this frame. */
+  get blinkHidden(): boolean {
+    return this.invuln > 0 && !this.dead && Math.floor(this.invuln * 18) % 2 === 0;
+  }
+
+  heal(amount: number): void {
+    if (this.dead) return;
+    this.hp = Math.min(this.params.maxHp, this.hp + amount);
+  }
+
+  /** Sets the hearts directly (carried across scenes for the player). */
+  setHp(hp: number): void {
+    this.hp = Math.max(1, Math.min(this.params.maxHp, Math.round(hp)));
+    this.dead = false;
+  }
+
+  /** Takes `amount` hearts from a hit coming from (fromX, fromY). Returns false if it was ignored (invulnerable). */
+  damage(amount: number, fromX: number, fromY: number): boolean {
+    if (this.dead || this.invuln > 0 || amount <= 0) return false;
+    const a = this.actor;
+    const p = this.params;
+    const isPlayer = !!a.get(PlayerInput);
+    this.hp -= amount;
+    this.invuln = p.invulnTime;
+    this.flash = HURT_FLASH_TIME;
+    const dx = a.x - fromX;
+    const dy = a.y - fromY;
+    const d = Math.hypot(dx, dy) || 1;
+    this.knockVx = (dx / d) * p.knockback;
+    this.knockVy = (dy / d) * p.knockback;
+    this.knockT = p.knockback > 0 ? KNOCK_TIME : 0;
+    playSfx(isPlayer ? 'hurt' : 'hit');
+    if (this.hp > 0) return true;
+
+    this.hp = 0;
+    this.dead = true;
+    playSfx('die');
+    if (isPlayer) {
+      a.world.onPlayerDefeated();
+      return true;
+    }
+    if (p.drop && Math.random() * 100 < p.dropChance) a.world.spawnEntity(p.drop, a.x, a.y);
+    a.world.destroyProp(a.prop);
+    return true;
+  }
+
+  update(dt: number): void {
+    if (this.invuln > 0) this.invuln = Math.max(0, this.invuln - dt);
+    if (this.flash > 0) this.flash = Math.max(0, this.flash - dt);
+    if (this.knockT <= 0) return;
+    this.knockT -= dt;
+    const a = this.actor;
+    const w = a.world;
+    const dx = this.knockVx * dt;
+    const dy = this.knockVy * dt;
+    if (a.get(Locomotion)) {
+      if (!w.collisionsEnabled) {
+        a.x += dx;
+        a.y += dy;
+        return;
+      }
+      const res = w.collisionGrid.moveAabb({ x: a.x, y: a.y - a.halfH, halfW: a.halfW, halfH: a.halfH }, dx, dy);
+      a.x = res.x;
+      a.y = res.y + a.halfH;
+    } else {
+      w.tryMoveProp(a.prop, a.x + dx, a.y + dy);
+    }
+  }
+}
+
+type ChaseState = 'idle' | 'chase' | 'windup' | 'strike' | 'cooldown' | 'return';
+
+/** Seconds the strike (lunge + hit window) lasts. */
+const STRIKE_TIME = 0.22;
+/** Feet distance at which touching an enemy hurts. */
+const TOUCH_DIST = 9;
+
+/** Melee enemy AI: idle patrol around home -> chase -> wind-up -> strike -> cooldown; back home when it loses the player. */
+export class EnemyChase extends Behaviour<'enemyChase'> {
+  readonly type = 'enemyChase';
+  state: ChaseState = 'idle';
+  private timer = 0;
+  private homeX = 0;
+  private homeY = 0;
+  private patrolX = 0;
+  private patrolY = 0;
+  private lungeX = 0;
+  private lungeY = 0;
+  private struck = false;
+
+  reset(): void {
+    const a = this.actor;
+    this.homeX = this.patrolX = a.x;
+    this.homeY = this.patrolY = a.y;
+    this.state = 'idle';
+    this.timer = 0.5 + Math.random() * 1.5;
+    this.struck = false;
+  }
+
+  /** Anything but idle patrolling (Wander waits). */
+  get busy(): boolean {
+    return this.state !== 'idle';
+  }
+
+  /** True during the wind-up (drawn blinking red). */
+  get telegraphing(): boolean {
+    return this.state === 'windup';
+  }
+
+  /** Steers toward (tx, ty) at `speed`; returns false when it couldn't move at all. */
+  private steer(tx: number, ty: number, speed: number, dt: number): boolean {
+    const a = this.actor;
+    const dx = tx - a.x;
+    const dy = ty - a.y;
+    const dist = Math.hypot(dx, dy);
+    const loco = a.get(Locomotion);
+    if (dist < 1) {
+      loco?.setInput(0, 0);
+      if (!loco) a.moving = false;
+      return false;
+    }
+    if (loco) {
+      loco.speedScale = speed / Math.max(1, loco.params.maxSpeed);
+      loco.setInput(dx, dy);
+      return true;
+    }
+    const step = Math.min(dist, speed * dt);
+    const ux = dx / dist;
+    const uy = dy / dist;
+    const w = a.world;
+    const moved = w.tryMoveProp(a.prop, a.x + ux * step, a.y + uy * step)
+      || (Math.abs(ux) > 0.01 && w.tryMoveProp(a.prop, a.x + Math.sign(ux) * step, a.y))
+      || (Math.abs(uy) > 0.01 && w.tryMoveProp(a.prop, a.x, a.y + Math.sign(uy) * step));
+    a.moving = moved;
+    if (moved) a.face(dx, dy);
+    return moved;
+  }
+
+  private stop(): void {
+    const a = this.actor;
+    a.get(Locomotion)?.setInput(0, 0);
+    if (!a.get(Locomotion)) a.moving = false;
+  }
+
+  update(dt: number): void {
+    const a = this.actor;
+    const w = a.world;
+    const p = this.params;
+    if (a.get(Health)?.knocked) {
+      this.stop();
+      if (this.state === 'windup' || this.state === 'strike') {
+        this.state = 'cooldown';
+        this.timer = p.cooldown * 0.5;
+      }
+      return;
+    }
+    const pl = w.player;
+    const plHealth = pl?.get(Health);
+    const canFight = !!pl && !w.playerLocked && !(plHealth?.dead ?? false);
+    const dx = canFight ? pl!.x - a.x : 0;
+    const dy = canFight ? pl!.y - a.y : 0;
+    const dist = canFight ? Math.hypot(dx, dy) : Infinity;
+    this.timer -= dt;
+
+    if (canFight && p.touchDamage === 'yes' && dist < TOUCH_DIST) plHealth?.damage(p.damage, a.x, a.y);
+
+    switch (this.state) {
+      case 'idle': {
+        if (dist < p.aggroRadius) {
+          this.state = 'chase';
+          break;
+        }
+        // Short patrol legs around home
+        if (this.timer <= 0) {
+          const ang = Math.random() * Math.PI * 2;
+          const r = 8 + Math.random() * 24;
+          this.patrolX = this.homeX + Math.cos(ang) * r;
+          this.patrolY = this.homeY + Math.sin(ang) * r;
+          this.timer = 1.5 + Math.random() * 2.5;
+        }
+        if (Math.hypot(this.patrolX - a.x, this.patrolY - a.y) > 2 && this.timer > 0.8) this.steer(this.patrolX, this.patrolY, p.speed * 0.4, dt);
+        else this.stop();
+        break;
+      }
+      case 'chase':
+        if (dist > p.loseRadius) {
+          this.state = 'return';
+        } else if (dist <= p.attackRange) {
+          this.stop();
+          a.face(dx, dy);
+          this.state = 'windup';
+          this.timer = p.windup;
+          if (p.windup > 0) playSfx('windup');
+        } else {
+          this.steer(pl!.x, pl!.y, p.speed, dt);
+        }
+        break;
+      case 'windup':
+        this.stop();
+        if (canFight) a.face(dx, dy);
+        if (this.timer <= 0) {
+          this.state = 'strike';
+          this.timer = STRIKE_TIME;
+          this.struck = false;
+          const d = dist === Infinity || dist < 0.01 ? 1 : dist;
+          this.lungeX = canFight ? (dx / d) * p.lunge : 0;
+          this.lungeY = canFight ? (dy / d) * p.lunge : 0;
+          const attack = a.get(Attack);
+          if (attack) attack.swingTimer = STRIKE_TIME;
+          playSfx('swing');
+        }
+        break;
+      case 'strike': {
+        this.stop();
+        if (p.lunge > 0) {
+          const ldx = this.lungeX * dt;
+          const ldy = this.lungeY * dt;
+          if (a.get(Locomotion) && w.collisionsEnabled) {
+            const res = w.collisionGrid.moveAabb({ x: a.x, y: a.y - a.halfH, halfW: a.halfW, halfH: a.halfH }, ldx, ldy);
+            a.x = res.x;
+            a.y = res.y + a.halfH;
+          } else if (!a.get(Locomotion)) {
+            w.tryMoveProp(a.prop, a.x + ldx, a.y + ldy);
+          }
+        }
+        // Hit window: the player within reach (a bit more than the wind-up range) gets hit once
+        if (!this.struck && canFight && dist <= p.attackRange + 6) {
+          this.struck = true;
+          plHealth?.damage(p.damage, a.x, a.y);
+        }
+        if (this.timer <= 0) {
+          this.state = 'cooldown';
+          this.timer = p.cooldown;
+        }
+        break;
+      }
+      case 'cooldown':
+        this.stop();
+        if (this.timer <= 0) this.state = dist < p.loseRadius ? 'chase' : 'return';
+        break;
+      case 'return':
+        if (dist < p.aggroRadius) {
+          this.state = 'chase';
+        } else if (Math.hypot(this.homeX - a.x, this.homeY - a.y) < 4 || this.timer < -6) {
+          this.stop();
+          this.state = 'idle';
+          this.timer = 1;
+        } else {
+          this.steer(this.homeX, this.homeY, p.speed * 0.7, dt);
+        }
+        break;
+    }
+  }
+}
+
+/** Feet distance at which the player collects a pickup. */
+const PICKUP_DIST = 10;
+
+/** Collected when the player walks over it (heal / set variable, optional sequence), then removed. */
+export class Pickup extends Behaviour<'pickup'> {
+  readonly type = 'pickup';
+  /** Collected (the prop is gone): a Gate on the same entity then stays quiet. */
+  collected = false;
+
+  reset(): void {
+    this.collected = false;
+  }
+
+  update(): void {
+    const a = this.actor;
+    const w = a.world;
+    const pl = w.player;
+    if (!pl || w.playerLocked || Math.hypot(pl.x - a.x, pl.y - a.y) > PICKUP_DIST) return;
+    const p = this.params;
+    if (p.action === 'heal') {
+      const h = pl.get(Health);
+      if (h && h.hp >= h.maxHp && !p.sequence) return; // full: leave it for later
+      h?.heal(p.amount);
+      playSfx('heal');
+    } else {
+      if (p.variable) applyVariable(w.variableStores, p.variable, p.op === 'add' ? 'add' : 'set', p.value);
+      playSfx('pickup');
+    }
+    this.collected = true;
+    w.consumeProp(a.prop, false);
+    if (p.sequence) w.queueSequence(p.sequence);
+  }
+}
+
+/** Blocks the way until a variable condition holds, then vanishes (silently if it already held when the scene loaded). */
+export class Gate extends Behaviour<'gate'> {
+  readonly type = 'gate';
+  private firstFrame = true;
+
+  reset(): void {
+    this.firstFrame = true;
+  }
+
+  update(): void {
+    const p = this.params;
+    const first = this.firstFrame;
+    this.firstFrame = false;
+    if (!p.variable || this.actor.get(Pickup)?.collected) return;
+    const v = getVariable(this.actor.world.variableStores, p.variable);
+    if (!compareVariable(v, p.op as VariableCompareOp, p.value)) return;
+    if (!first) playSfx('door');
+    this.actor.world.consumeProp(this.actor.prop, !first);
+  }
+}
+
+/** Sends the player to another scene when their feet walk into its box (armed once they've been outside it). */
+export class SceneExit extends Behaviour<'sceneExit'> {
+  readonly type = 'sceneExit';
+  private armed = false;
+
+  reset(): void {
+    this.armed = false;
+  }
+
+  update(): void {
+    const a = this.actor;
+    const w = a.world;
+    const pl = w.player;
+    const p = this.params;
+    if (!pl || !p.scene) return;
+    const halfW = (a.def.w * TILE) / 2;
+    const inside = pl.x >= a.x - halfW && pl.x <= a.x + halfW && pl.y >= a.y - a.def.h * TILE && pl.y <= a.y + 2;
+    if (!inside) {
+      this.armed = true;
+      return;
+    }
+    if (!this.armed || w.playerLocked) return;
+    this.armed = false;
+    w.requestTravel(p.scene, p.spawnId);
+  }
+}
+
 /** "O!" voiced at the start of each hop, slightly higher every hop. */
 function sayHop(hop: number): void {
   playVowelO(110 * (1 + hop * 0.06));
@@ -560,12 +966,17 @@ type BehaviourClass = new (actor: Actor) => AnyBehaviour;
 /** Runtime class per behaviour type, in update order (controllers first, movement last). */
 const BEHAVIOUR_CLASSES: readonly [BehaviourType, BehaviourClass][] = [
   ['playerInput', PlayerInput],
+  ['enemyChase', EnemyChase],
   ['builder', Builder],
   ['attack', Attack],
   ['carryThrow', CarryThrow],
   ['seekPlayer', SeekPlayer],
   ['wander', Wander],
   ['firefly', Firefly],
+  ['pickup', Pickup],
+  ['gate', Gate],
+  ['sceneExit', SceneExit],
+  ['health', Health],
   ['locomotion', Locomotion],
 ];
 

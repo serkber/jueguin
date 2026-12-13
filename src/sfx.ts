@@ -130,3 +130,59 @@ export function sayText(text: string, o: VoiceOptions): number {
 export function stopSpeech(): void {
   if (typeof speechSynthesis !== 'undefined') speechSynthesis.cancel();
 }
+
+// ---------------------------------------------------------------------------
+// Game feedback blips (combat, pickups, doors): short synth envelopes, no asset files
+// ---------------------------------------------------------------------------
+
+/** One oscillator sweeping from `f0` to `f1` Hz over `duration` s. */
+function blip(type: OscillatorType, f0: number, f1: number, duration: number, volume: number, delay = 0): void {
+  if (!ctx || ctx.state !== 'running') return;
+  const t0 = ctx.currentTime + delay;
+  const osc = ctx.createOscillator();
+  osc.type = type;
+  osc.frequency.setValueAtTime(f0, t0);
+  osc.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t0 + duration);
+  const g = ctx.createGain();
+  g.gain.setValueAtTime(Math.max(0.0002, volume), t0);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+  osc.connect(g).connect(ctx.destination);
+  osc.start(t0);
+  osc.stop(t0 + duration + 0.02);
+}
+
+/** Short noise burst through a band-pass (whooshes and impacts). */
+function noiseBurst(freq: number, duration: number, volume: number, delay = 0): void {
+  if (!ctx || ctx.state !== 'running') return;
+  const t0 = ctx.currentTime + delay;
+  const len = Math.max(1, Math.floor(ctx.sampleRate * duration));
+  const buf = ctx.createBuffer(1, len, ctx.sampleRate);
+  const data = buf.getChannelData(0);
+  for (let i = 0; i < len; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / len);
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  const bp = ctx.createBiquadFilter();
+  bp.type = 'bandpass';
+  bp.frequency.value = freq;
+  bp.Q.value = 0.8;
+  const g = ctx.createGain();
+  g.gain.value = volume;
+  src.connect(bp).connect(g).connect(ctx.destination);
+  src.start(t0);
+}
+
+export type GameSfx = 'swing' | 'hit' | 'hurt' | 'die' | 'pickup' | 'heal' | 'door' | 'windup';
+
+/** Plays one of the game's feedback sounds. */
+export function playSfx(kind: GameSfx): void {
+  switch (kind) {
+    case 'swing': noiseBurst(2200, 0.09, 0.25); break;
+    case 'hit': blip('square', 320, 90, 0.09, 0.18); noiseBurst(900, 0.06, 0.3); break;
+    case 'hurt': blip('sawtooth', 260, 70, 0.22, 0.2); break;
+    case 'die': blip('square', 220, 40, 0.35, 0.18); noiseBurst(500, 0.25, 0.3, 0.05); break;
+    case 'pickup': blip('triangle', 660, 990, 0.08, 0.22); blip('triangle', 990, 1320, 0.1, 0.22, 0.08); break;
+    case 'heal': blip('sine', 520, 780, 0.12, 0.25); blip('sine', 780, 1040, 0.16, 0.25, 0.1); break;
+    case 'door': blip('triangle', 140, 70, 0.4, 0.3); noiseBurst(300, 0.35, 0.25); break;
+    case 'windup': blip('sine', 180, 360, 0.18, 0.12); break;
+  }
+}
