@@ -2,14 +2,15 @@
 // and turns each image into clean, engine-ready pixel art:
 //   1. Queues the prompt on ComfyUI (http://127.0.0.1:8188 by default, env COMFY_URL) and downloads the result.
 //   2. Downscales the 1024px render to its real pixel grid (one output pixel per --pixel block, majority color).
-//   3. Removes the background: flood fill from the image border over colors close to the border's main color.
+//   3. Removes the background: flood fill from the image border over colors close to the border's main color,
+//      then keeps only the largest group of pixels (--keep-islands keeps stray extra objects too).
 //   4. Reduces the palette to --colors colors (k-means on the opaque pixels).
 //   5. Trims empty borders (keeps --pad px).
 // Raw renders go to art_source/ai/<name>/, processed PNGs to public/assets/ai/<name>_<n>.png.
 //
 // Usage: npm.cmd run art -- "wooden treasure chest" [--name chest] [--count 4] [--seed 123]
 //          [--pixel 8] [--colors 16] [--size 1024x1024] [--steps 8] [--cfg 1.5] [--lora 1.2]
-//          [--negative "..."] [--bg "plain flat magenta background"] [--tolerance 48] [--keep-bg] [--pad 1]
+//          [--negative "..."] [--bg "plain flat magenta background"] [--tolerance 48] [--keep-bg] [--keep-islands] [--pad 1]
 //          [--style "pixel art, ..."] [--process-only <file.png>]
 // ComfyUI must be running: E:\IA\start-comfyui.cmd (see AGENTS.md, "AI pixel art").
 
@@ -19,7 +20,7 @@ import { PNG } from 'pngjs';
 
 // ---------- CLI arguments ----------
 const args = process.argv.slice(2);
-const flags = new Set(['keep-bg']);
+const flags = new Set(['keep-bg', 'keep-islands']);
 const positional = [];
 const opts = {};
 for (let i = 0; i < args.length; i++) {
@@ -51,12 +52,13 @@ const STEPS = Number(opt('steps', 8));
 const CFG = Number(opt('cfg', 1.5));
 const LORA = Number(opt('lora', 1.2));
 const STYLE = opt('style', 'pixel art, 16-bit top-down RPG game sprite, single object, centered, full view, crisp pixels');
-const BG = opt('bg', 'plain flat solid magenta background');
+const BG = opt('bg', 'isolated on a plain flat solid magenta background, no shadow');
 const NEGATIVE = opt('negative',
   'blurry, smooth shading, gradient, photo, realistic, 3d render, text, watermark, signature, frame, border, ' +
   'multiple objects, cropped, shadow on background, noise, jpeg artifacts');
 const TOLERANCE = Number(opt('tolerance', 48));
 const KEEP_BG = !!opts['keep-bg'];
+const KEEP_ISLANDS = !!opts['keep-islands'];
 const PAD = Number(opt('pad', 1));
 
 const ROOT = process.cwd();
@@ -119,7 +121,10 @@ async function generate(seed) {
     const hist = await (await comfyFetch(`/history/${id}`)).json();
     const entry = hist[id];
     if (entry?.status?.status_str === 'error') {
-      throw new Error(`ComfyUI failed: ${JSON.stringify(entry.status.messages?.slice(-1) ?? entry.status)}`);
+      const err = entry.status.messages?.find((m) => m[0] === 'execution_error')?.[1];
+      throw new Error(err
+        ? `ComfyUI failed in node "${err.node_id}" (${err.node_type}): ${err.exception_type}: ${String(err.exception_message).trim()} (see the ComfyUI console for the full log)`
+        : `ComfyUI failed: ${JSON.stringify(entry.status)}`);
     }
     const images = entry?.outputs?.save?.images;
     if (images?.length) {
@@ -205,6 +210,37 @@ function removeBackground(img, tolerance) {
   return { removed, color: [br, bgG, bb].map(Math.round) };
 }
 
+// Keeps only the largest 8-connected group of opaque pixels (drops stray objects SDXL adds around the subject).
+function keepLargestIsland(img) {
+  const { width: w, height: h, data: d } = img;
+  const label = new Int32Array(w * h).fill(-1);
+  const sizes = [];
+  for (let start = 0; start < w * h; start++) {
+    if (label[start] >= 0 || d[start * 4 + 3] === 0) continue;
+    const id = sizes.length;
+    let size = 0;
+    const stack = [start];
+    label[start] = id;
+    while (stack.length) {
+      const p = stack.pop();
+      size++;
+      const x = p % w, y = (p - x) / w;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
+        const n = ny * w + nx;
+        if (label[n] < 0 && d[n * 4 + 3] > 0) { label[n] = id; stack.push(n); }
+      }
+    }
+    sizes.push(size);
+  }
+  if (sizes.length <= 1) return 0;
+  const main = sizes.indexOf(Math.max(...sizes));
+  let dropped = 0;
+  for (let p = 0; p < w * h; p++) if (label[p] >= 0 && label[p] !== main) { d[p * 4 + 3] = 0; dropped++; }
+  return dropped;
+}
+
 function mulberry32(a) {
   return () => {
     a |= 0; a = (a + 0x6d2b79f5) | 0;
@@ -268,7 +304,10 @@ function processRender(buf) {
   const src = PNG.sync.read(buf);
   let img = downscaleToGrid(src, PIXEL);
   let bgInfo = null;
-  if (!KEEP_BG) bgInfo = removeBackground(img, TOLERANCE);
+  if (!KEEP_BG) {
+    bgInfo = removeBackground(img, TOLERANCE);
+    if (!KEEP_ISLANDS) keepLargestIsland(img);
+  }
   const colors = reducePalette(img, COLORS);
   if (!KEEP_BG) img = trim(img, PAD);
   return { img, bgInfo, colors };
