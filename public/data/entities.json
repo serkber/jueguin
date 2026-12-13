@@ -2150,7 +2150,7 @@
     "id": "pig",
     "name": "Pig",
     "category": "animal",
-    "albedoUrl": "/library/ninja-world/character/pig/pig.png",
+    "albedoUrl": "/library/ninja-actors/Animal/Pig/SpriteSheetRed.png",
     "normalUrl": "",
     "col": 0,
     "row": 0,
@@ -2173,7 +2173,7 @@
       1
     ],
     "sprite": {
-      "frameW": 23,
+      "frameW": 16,
       "frameH": 16,
       "footOffset": 1,
       "idle": {
@@ -2343,8 +2343,8 @@
           "hops": 4,
           "hopTime": 0.3,
           "hopHeight": 5,
-          "dialogue": "",
-          "dialogueRepeat": ""
+          "sequence": "",
+          "sequenceRepeat": ""
         }
       }
     ]
@@ -2499,7 +2499,38 @@
           "pauseMin": 1.5,
           "pauseMax": 4.5
         }
+      },
+      {
+        "type": "throwable",
+        "params": {}
       }
+    ]
+  },
+  {
+    "id": "new_entity",
+    "name": "Young Lady",
+    "category": "character",
+    "albedoUrl": "/library/ninja-actors/Character/Samurai/SpriteSheet.png",
+    "normalUrl": "",
+    "col": 0,
+    "row": 0,
+    "w": 1,
+    "h": 1,
+    "castShadow": false,
+    "receiveSpriteAo": false,
+    "shadowShape": "box",
+    "shadowDepth": 0.42,
+    "shadowCells": [
+      0,
+      0,
+      0,
+      0
+    ],
+    "collisionCells": [
+      0,
+      0,
+      0,
+      0
     ]
   }
 ]

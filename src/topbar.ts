@@ -6,7 +6,7 @@
 
 import { createStorageBadge, STORAGE_BADGE_CSS } from './projectStorage';
 
-export type TopbarPage = 'scene' | 'catalog' | 'text' | 'dialogues';
+export type TopbarPage = 'scene' | 'catalog' | 'text' | 'sequences';
 
 // Relative to the site's base path ('/' in dev, '/<repo>/' on GitHub Pages)
 const BASE = import.meta.env.BASE_URL;
@@ -14,7 +14,7 @@ const NAV: { page: TopbarPage; label: string; href: string }[] = [
   { page: 'scene', label: 'Scene', href: BASE },
   { page: 'catalog', label: 'Catalog', href: `${BASE}catalog.html` },
   { page: 'text', label: 'Text', href: `${BASE}texts.html` },
-  { page: 'dialogues', label: 'Dialogues', href: `${BASE}dialogues.html` },
+  { page: 'sequences', label: 'Sequences', href: `${BASE}sequences.html` },
 ];
 
 export const TOPBAR_HEIGHT = 40;

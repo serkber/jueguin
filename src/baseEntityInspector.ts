@@ -15,7 +15,7 @@
 
 import { isTilesetUrl, loadAssetCatalog } from './assetCatalog';
 import { pickEntityTexture } from './assetPicker';
-import { behavioursHtml, wireBehaviours, type EntityOption } from './behaviourInspector';
+import { behavioursHtml, variableOptions, wireBehaviours, type EntityOption } from './behaviourInspector';
 import { addBehaviour, removeBehaviour } from './behaviours';
 import {
   autoGenerateMaskFromImage,
@@ -127,7 +127,7 @@ export class BaseEntityInspector {
     sceneBatcher: SpriteBatcher,
     private readonly hooks: BaseInspectorHooks,
     signal?: AbortSignal,
-    private readonly getDialogueOptions: () => readonly EntityOption[] = () => [],
+    private readonly getSequenceOptions: () => readonly EntityOption[] = () => [],
   ) {
     ensureStyles();
     this.view = new EntityPreviewViewport(sceneBatcher, level, () => this.previewState(), {
@@ -277,7 +277,7 @@ export class BaseEntityInspector {
 
       <div class="dbg-sec" id="be-behaviours">
         <div class="sec-title"><span>Behaviours</span><span class="mono">${def.behaviours?.length ?? 0}</span></div>
-        ${behavioursHtml(def, this.level.getEntityDefs().map((e) => ({ id: e.id, name: e.name })), this.getDialogueOptions())}
+        ${behavioursHtml(def, this.level.getEntityDefs().map((e) => ({ id: e.id, name: e.name })), this.getSequenceOptions(), variableOptions(this.level))}
       </div>`;
 
     // The preview panel is kept across renders (its canvas holds the GPU context)

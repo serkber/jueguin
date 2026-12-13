@@ -14,6 +14,7 @@ import {
   type LightingPreset,
 } from './lightingPresets';
 import { BackgroundInspector } from './backgroundInspector';
+import { VariablesInspector } from './variablesInspector';
 import { installDockResizers } from './dockResize';
 import { EntityBrowser } from './entityBrowser';
 import { SceneEntityInspector } from './sceneEntityInspector';
@@ -55,7 +56,10 @@ const SHADER_PRESETS: Record<string, { label: string; transform: (base: string) 
   },
 };
 
-type PanelTab = 'lighting' | 'entities' | 'background' | 'debug' | 'inspector' | 'shader';
+type PanelTab = 'lighting' | 'entities' | 'variables' | 'background' | 'debug' | 'inspector' | 'shader';
+
+/** Open sub-tab of the Variables tab (Scene / Global), kept between reloads. */
+const VARIABLES_SUBTAB_KEY = 'jueguin.scene.variablesSubtab.v1';
 
 function rgbToHex(rgb: [number, number, number]): string {
   const c = (v: number) => Math.max(0, Math.min(255, Math.round(v * 255))).toString(16).padStart(2, '0');
@@ -85,6 +89,16 @@ export class DebugPanel {
   orbitSun = false;
   readonly entities: SceneEntityInspector;
   readonly background: BackgroundInspector;
+  readonly sceneVariables: VariablesInspector;
+  readonly globalVariables: VariablesInspector;
+  /** Both variable sub-tabs at once (the scene session refreshes / checks them together). */
+  readonly variables = {
+    refresh: (): void => {
+      this.sceneVariables.refresh();
+      this.globalVariables.refresh();
+    },
+    problem: (): string => this.sceneVariables.problem() || this.globalVariables.problem(),
+  };
   /** Preset the scene lighting was last picked from (saved as SceneLighting.preset). */
   presetId = 'default';
 
@@ -152,6 +166,20 @@ export class DebugPanel {
       batcher,
       signal,
     );
+    const varHooks = { onEdited: () => this.hooks.onSceneEdited(), isEditing: () => this.hooks.isEditing() };
+    this.sceneVariables = new VariablesInspector(this.root.querySelector<HTMLElement>('#vars-scene')!, level, 'scene', varHooks, signal);
+    this.globalVariables = new VariablesInspector(this.root.querySelector<HTMLElement>('#vars-global')!, level, 'global', varHooks, signal);
+    // Variables tab: Scene / Global sub-tabs
+    const subBtns = [...this.root.querySelectorAll<HTMLButtonElement>('[data-vars-sub]')];
+    const showVarsSub = (sub: string) => {
+      const which = sub === 'global' ? 'global' : 'scene';
+      for (const b of subBtns) b.classList.toggle('active', b.dataset.varsSub === which);
+      this.root.querySelector('#vars-scene')!.classList.toggle('hidden', which !== 'scene');
+      this.root.querySelector('#vars-global')!.classList.toggle('hidden', which !== 'global');
+      localStorage.setItem(VARIABLES_SUBTAB_KEY, which);
+    };
+    for (const b of subBtns) b.addEventListener('click', () => showVarsSub(b.dataset.varsSub ?? 'scene'), { signal });
+    showVarsSub(localStorage.getItem(VARIABLES_SUBTAB_KEY) ?? 'scene');
     this.background = new BackgroundInspector(
       this.root.querySelector<HTMLElement>('#tab-background')!,
       level,
@@ -257,7 +285,7 @@ export class DebugPanel {
     this.root.querySelectorAll<HTMLButtonElement>('.dbg-tab').forEach((b) => {
       b.classList.toggle('active', b.dataset.tab === tab);
     });
-    for (const t of ['lighting', 'entities', 'background', 'debug', 'inspector', 'shader'] as const) {
+    for (const t of ['lighting', 'entities', 'variables', 'background', 'debug', 'inspector', 'shader'] as const) {
       this.root.querySelector(`#tab-${t}`)!.classList.toggle('hidden', tab !== t);
     }
     this.syncBackgroundActive();
@@ -288,6 +316,7 @@ export class DebugPanel {
       <div class="dbg-body">
         <div class="dbg-tabs">
           <button data-tab="entities" class="dbg-tab active">Entities</button>
+          <button data-tab="variables" class="dbg-tab" title="Scene and global variables: defaults, and live values while playing">Variables</button>
           <button data-tab="background" class="dbg-tab">Background</button>
           <button data-tab="lighting" class="dbg-tab">Lighting</button>
           <button data-tab="debug" class="dbg-tab">Debug</button>
@@ -382,6 +411,16 @@ export class DebugPanel {
 
         <!-- TAB: SCENE ENTITY INSTANCES (src/sceneEntityInspector.ts) -->
         <section id="tab-entities" class="dbg-pane"></section>
+
+        <!-- TAB: VARIABLES, sub-tabs Scene / Global (defaults / live values, src/variablesInspector.ts) -->
+        <section id="tab-variables" class="dbg-pane hidden">
+          <div class="var-subtabs">
+            <button data-vars-sub="scene" class="dbg-btn mini" title="Variables of this scene (scene:name), saved in its scene file">Scene</button>
+            <button data-vars-sub="global" class="dbg-btn mini" title="Variables of the whole game, saved in variables.json">Global</button>
+          </div>
+          <div id="vars-scene"></div>
+          <div id="vars-global" class="hidden"></div>
+        </section>
 
         <!-- TAB: DEBUG (camera, collisions, buffer views, batcher benchmark) -->
         <section id="tab-debug" class="dbg-pane hidden">
@@ -868,7 +907,7 @@ export class DebugPanel {
       // Background tab open: the left / right buttons paint the ground instead of selecting entities
       if (this.background.active && this.hooks.isEditing() && (e.button === 0 || e.button === 2)) {
         e.preventDefault();
-        this.background.beginStroke(clientToWorld(e.clientX, e.clientY), e.button, { x: e.clientX, y: e.clientY });
+        this.background.beginStroke(clientToWorld(e.clientX, e.clientY), e.button, { x: e.clientX, y: e.clientY }, e.shiftKey);
         return;
       }
       if (e.button !== 0) return;
@@ -904,10 +943,10 @@ export class DebugPanel {
 
     window.addEventListener('mousemove', (e) => {
       this.mouseWorld = e.target === gameCanvas ? clientToWorld(e.clientX, e.clientY) : null;
-      this.background.setHover(this.mouseWorld);
+      this.background.setHover(this.mouseWorld, e.shiftKey);
       if (this.background.stroking) {
         if ((e.buttons & 3) === 0) this.background.endStroke();
-        else this.background.strokeTo(clientToWorld(e.clientX, e.clientY));
+        else this.background.strokeTo(clientToWorld(e.clientX, e.clientY), e.shiftKey);
         return;
       }
       if (lt.mode === 'point' && e.target === gameCanvas) {

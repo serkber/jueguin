@@ -2,12 +2,16 @@
 // instance and base entity views. One card per behaviour (× removes it), one slider + number field per
 // parameter, and an "+ Add behaviour" picker with the types the entity doesn't have yet.
 
+import { variableRef, type GameVariables } from './variables';
 import {
   BEHAVIOUR_TYPES,
   behaviourSchema,
-  isDialogueParam,
+  isSequenceParam,
   isEntityParam,
+  isChoiceParam,
   isStringRefParam,
+  isVariableParam,
+  type BehaviourParamDef,
   type BehaviourParamValue,
   type BehaviourType,
 } from './behaviours';
@@ -35,6 +39,7 @@ const CSS = `
 .bh-row.bh-row-sel { grid-template-columns: 84px 1fr; }
 .bh-row select { width: 100%; min-width: 0; background: #111114; color: #e4e4e7; border: 1px solid rgba(255,255,255,0.1); border-radius: 3px; font-size: 11px; }
 .bh-row .bh-unit { color: #71717a; font: 10px ui-monospace, SFMono-Regular, Consolas, monospace; }
+.bh-row.bh-hidden { display: none; }
 `;
 
 function ensureStyles(): void {
@@ -61,28 +66,59 @@ export interface EntityOption {
   name: string;
 }
 
+/**
+ * Variables a behaviour can point at: the open scene's (`scene:name`, listed first) and the global ones (`name`).
+ * The option's name is shown alone, so the scene ones get a "(scene)" tag.
+ */
+export function variableOptions(level: { sceneVariables: GameVariables; variables: GameVariables }): EntityOption[] {
+  return [
+    ...level.sceneVariables.defs.map((v) => ({ id: variableRef('scene', v.name), name: `${v.name} (scene)` })),
+    ...level.variables.defs.map((v) => ({ id: v.name, name: `${v.name} (global)` })),
+  ];
+}
+
+/** Row attributes of a parameter shown only for one value of a choice (hidden now when it doesn't match). */
+function showIfAttrs(type: string, p: BehaviourParamDef, params: Record<string, BehaviourParamValue>): string {
+  if (!p.showIf) return '';
+  const on = String(params[p.showIf.key] ?? '') === p.showIf.value;
+  return ` data-show-bh="${type}" data-show-key="${esc(p.showIf.key)}" data-show-val="${esc(p.showIf.value)}"${on ? '' : ' data-hidden'}`;
+}
+
 /** Cards for every behaviour of `def`, plus the "+ Add behaviour" picker. */
 export function behavioursHtml(
   def: EntityDef,
   entities: readonly EntityOption[] = [],
-  dialogues: readonly EntityOption[] = [],
+  sequences: readonly EntityOption[] = [],
+  variables: readonly EntityOption[] = [],
 ): string {
   const list = def.behaviours ?? [];
   ensureStyles();
   const cards = list.map((b) => {
     const schema = behaviourSchema(b.type);
     const rows = schema.params.map((p) => {
-      if (isEntityParam(p) || isDialogueParam(p)) {
-        const pool = isDialogueParam(p) ? dialogues : entities;
+      const show = showIfAttrs(b.type, p, b.params);
+      const hidden = show.includes('data-hidden') ? ' bh-hidden' : '';
+      if (isChoiceParam(p)) {
+        const cur = String(b.params[p.key] ?? p.default);
+        const opts = p.options.map((o) => `<option value="${esc(o.value)}"${o.value === cur ? ' selected' : ''}>${esc(o.label)}</option>`).join('');
+        return `
+        <div class="bh-row bh-row-sel${hidden}" title="${esc(p.hint ?? p.label)}"${show}>
+          <span class="bh-lbl">${esc(p.label)}</span>
+          <select data-bh="${b.type}" data-bk="${p.key}" data-choice>${opts}</select>
+        </div>`;
+      }
+      if (isEntityParam(p) || isSequenceParam(p) || isVariableParam(p)) {
+        const pool = isSequenceParam(p) ? sequences : isVariableParam(p) ? variables : entities;
         const cur = String(b.params[p.key] ?? p.default);
         const known = cur === '' || pool.some((e) => e.id === cur);
+        const label = (e: EntityOption) => (isVariableParam(p) || e.name === e.id ? esc(e.name) : `${esc(e.name)} (${esc(e.id)})`);
         const opts = [
           `<option value=""${cur === '' ? ' selected' : ''}>(none)</option>`,
-          ...pool.map((e) => `<option value="${esc(e.id)}"${e.id === cur ? ' selected' : ''}>${esc(e.name)} (${esc(e.id)})</option>`),
+          ...pool.map((e) => `<option value="${esc(e.id)}"${e.id === cur ? ' selected' : ''}>${label(e)}</option>`),
           ...(known ? [] : [`<option value="${esc(cur)}" selected>${esc(cur)} (missing)</option>`]),
         ].join('');
         return `
-        <div class="bh-row bh-row-sel" title="${esc(p.hint ?? p.label)}">
+        <div class="bh-row bh-row-sel${hidden}" title="${esc(p.hint ?? p.label)}"${show}>
           <span class="bh-lbl">${esc(p.label)}</span>
           <select data-bh="${b.type}" data-bk="${p.key}">${opts}</select>
         </div>`;
@@ -92,7 +128,7 @@ export function behavioursHtml(
       const digits = stepDigits(p.step);
       const attrs = `data-bh="${b.type}" data-bk="${p.key}" min="${p.min}" max="${p.max}" step="${p.step}"`;
       return `
-        <div class="bh-row" title="${esc(p.hint ?? p.label)} (default ${p.default}${p.unit ? ` ${p.unit}` : ''})">
+        <div class="bh-row${hidden}" title="${esc(p.hint ?? p.label)} (default ${p.default}${p.unit ? ` ${p.unit}` : ''})"${show}>
           <span class="bh-lbl">${esc(p.label)}</span>
           <input type="range" ${attrs} value="${v}" />
           <input type="number" ${attrs} value="${v.toFixed(digits)}" />
@@ -138,7 +174,15 @@ export function wireBehaviours(root: HTMLElement, handlers: BehaviourEditHandler
     if (add.value) handlers.onAdd(add.value as BehaviourType);
   });
   for (const el of root.querySelectorAll<HTMLSelectElement>('select[data-bh]')) {
-    el.addEventListener('change', () => onChange(el.dataset.bh as BehaviourType, el.dataset.bk!, el.value));
+    el.addEventListener('change', () => {
+      // A choice shows / hides the rows that depend on it right away (the caller may not re-render)
+      if (el.dataset.choice !== undefined) {
+        root.querySelectorAll<HTMLElement>(`[data-show-bh="${el.dataset.bh}"][data-show-key="${el.dataset.bk}"]`).forEach((row) => {
+          row.classList.toggle('bh-hidden', row.dataset.showVal !== el.value);
+        });
+      }
+      onChange(el.dataset.bh as BehaviourType, el.dataset.bk!, el.value);
+    });
   }
   const inputs = [...root.querySelectorAll<HTMLInputElement>('input[data-bh]')];
   for (const el of inputs) {

@@ -29,26 +29,10 @@
         color: var(--text);
       }
       /* --topbar-h is set by src/topbar.ts (dev Scene editor only; production has no top bar) */
-      /* The game canvas fills the space the open docks leave free, so screen-space UI (dialogue box,
-         location title) is never drawn behind a dock. A collapsed dock (header only) or a missing one
-         (production) frees its side. Insets track the dock resize vars live. */
+      /* The game canvas fills the space the open docks leave free (class dock-viewport, src/dockViewport.ts),
+         so screen-space UI (dialogue box, location title) is never drawn behind a dock. */
       canvas#game {
-        display: block; position: fixed;
-        --game-left: 0px; --game-right: 0px; --game-bottom: 0px;
-        left: var(--game-left); right: var(--game-right);
-        top: var(--topbar-h, 0px); bottom: var(--game-bottom);
-        width: calc(100vw - var(--game-left) - var(--game-right));
-        height: calc(100vh - var(--topbar-h, 0px) - var(--game-bottom));
         outline: none; /* focusable (tabindex) so the game gets the keyboard on Play, no focus ring */
-      }
-      body:has(#outliner-root:not(:empty):not(.collapsed)) canvas#game {
-        --game-left: calc(var(--outliner-w) + 2 * var(--dock-gap));
-      }
-      body:has(#debug-root:not(:empty):not(.collapsed)) canvas#game {
-        --game-right: calc(var(--inspector-w) + 2 * var(--dock-gap));
-      }
-      body:has(#browser-root:not(:empty):not(.collapsed)) canvas#game {
-        --game-bottom: calc(var(--browser-h) + 2 * var(--dock-gap));
       }
 
       /* Collision debug readout (F2) only */
@@ -339,7 +323,7 @@
     </style>
   </head>
   <body>
-    <canvas id="game" tabindex="-1"></canvas>
+    <canvas id="game" class="dock-viewport" tabindex="-1"></canvas>
     <div id="hud"></div>
     <section id="error-panel" class="hidden">
       <div class="err-header">

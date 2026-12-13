@@ -121,6 +121,11 @@
                 { "time": 0, "value": 0, "interp": "easeOut" },
                 { "time": 0.005, "value": 1, "interp": "linear" }
               ]
+            },
+            {
+              "property": "yPos",
+              "enabled": true,
+              "keys": [{ "time": 0.05, "value": 0, "interp": "linear" }]
             }
           ]
         },
@@ -133,9 +138,9 @@
               "property": "yPos",
               "enabled": true,
               "keys": [
-                { "time": 0.75, "value": 0, "interp": "smooth" },
-                { "time": 1.084, "value": -4, "interp": "smooth" },
-                { "time": 1.422, "value": 0, "interp": "easeOut" }
+                { "time": 0, "value": 0, "interp": "smooth" },
+                { "time": 0.5, "value": -4, "interp": "smooth" },
+                { "time": 1, "value": 0, "interp": "easeOut" }
               ]
             }
           ]

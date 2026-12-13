@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Jueguin — Dialogues</title>
+    <title>Jueguin — Sequences</title>
     <style>
       :root {
-        /* Dialogue editor docks: Dialogues (left, F3), Participants (bottom-center, F4), Inspector (right, F1) */
+        /* Sequence editor docks: Sequences (left, F3), Participants (bottom-center, F4), Inspector (right, F1) */
         --dock-gap: 8px;
         --outliner-w: 240px;
         --inspector-w: 360px;
@@ -42,6 +42,69 @@
         user-select: none;
       }
       #graph-stage.panning { cursor: grabbing; }
+      /* LMB drag on the graph background: selection box */
+      #select-box {
+        position: absolute; z-index: 6; pointer-events: none;
+        border: 1px solid rgba(122, 180, 255, 0.9); background: rgba(122, 180, 255, 0.1);
+      }
+      #select-box.hidden { display: none; }
+
+      /* Scene backdrop (the sequence's scene behind the graph, src/sceneBackdrop.ts) */
+      /* The scene fills the space the open docks leave free (class dock-viewport, src/dockViewport.ts) */
+      #scene-backdrop {
+        opacity: var(--backdrop-opacity, 0.55); pointer-events: none;
+      }
+      #scene-backdrop.hidden { display: none; }
+      /* Picking a map target for an action node: the graph steps aside, the scene comes forward */
+      body.picking #graph-world { opacity: 0.12; pointer-events: none; }
+      body.picking #scene-backdrop { opacity: 1; }
+      body.picking #graph-stage { cursor: crosshair; }
+      #pick-banner {
+        position: fixed; left: 50%; top: calc(var(--topbar-h, 0px) + 56px); transform: translateX(-50%); z-index: 30;
+        display: flex; align-items: center; gap: 8px; padding: 6px 12px; border-radius: 4px;
+        background: rgba(18, 26, 22, 0.94); border: 1px solid rgba(76, 217, 100, 0.55);
+        color: #e4e4ea; font-size: 11.5px; pointer-events: none; white-space: nowrap;
+      }
+      #pick-banner.hidden { display: none; }
+      #pick-banner b { color: #b8f5c4; }
+      #pick-banner kbd {
+        padding: 1px 5px; border-radius: 3px; border: 1px solid rgba(255, 255, 255, 0.2);
+        font: 600 10px/1.3 ui-monospace, Consolas, monospace; color: #d4d4d8;
+      }
+      /* Sequence simulation (Simulate): the scene at full brightness, node states, locked editing */
+      .sim-btn { color: #b8f5c4; border-color: rgba(76, 217, 100, 0.45); }
+      .sim-btn.active { color: #ffb4b4; border-color: rgba(239, 107, 107, 0.6); background: rgba(239, 107, 107, 0.12); }
+      .sim-status { font: 10.5px ui-monospace, Consolas, monospace; color: #b8f5c4; white-space: nowrap; }
+      .sim-status:empty { display: none; }
+      body.simulating #scene-backdrop { opacity: 1; }
+      body.simulating #graph-stage { cursor: pointer; }
+      body.simulating .dlg-node { cursor: pointer; }
+      body.simulating .node-socket { cursor: default; pointer-events: none; }
+      body.simulating #debug-root :is(input, select, textarea, button),
+      body.simulating #browser-root :is(input, select, textarea, button),
+      body.simulating #outliner-root :is(input, button),
+      body.simulating #btn-add-node { pointer-events: none; opacity: 0.4; }
+      .dlg-node.sim-running {
+        border-color: #4cd964;
+        animation: sim-pulse 1.1s ease-in-out infinite;
+      }
+      @keyframes sim-pulse {
+        0%, 100% { box-shadow: 0 0 0 2px rgba(76, 217, 100, 0.55), 0 6px 18px rgba(0, 0, 0, 0.42); }
+        50% { box-shadow: 0 0 0 5px rgba(76, 217, 100, 0.25), 0 6px 18px rgba(0, 0, 0, 0.42); }
+      }
+      .dlg-node.sim-waiting { border: 1px dashed #e0a458; box-shadow: 0 0 0 2px rgba(224, 164, 88, 0.3), 0 6px 18px rgba(0, 0, 0, 0.42); }
+      .dlg-node.sim-done { opacity: 0.8; }
+      .dlg-node.sim-done::after {
+        content: '✓'; position: absolute; right: 6px; bottom: 4px;
+        font: 600 11px/1 ui-monospace, Consolas, monospace; color: #6be3a0; pointer-events: none;
+      }
+      .sim-progress { height: 3px; background: rgba(255, 255, 255, 0.08); border-radius: 0 0 4px 4px; overflow: hidden; }
+      .sim-progress-fill { height: 100%; width: 0; background: #4cd964; }
+      .wire-group.sim-hot .wire-path { stroke: #4cd964; stroke-width: 3.5px; }
+      .bd-tools { display: flex; align-items: center; gap: 4px; padding-left: 8px; margin-left: 4px; border-left: 1px solid var(--line); }
+      .bd-tools.hidden { display: none; }
+      .bd-tools .bd-lbl { font-size: 10.5px; color: var(--muted); }
+      .bd-tools input[type="range"] { width: 70px; accent-color: #a1a1aa; }
       #graph-world {
         position: absolute; left: 0; top: 0; width: 0; height: 0;
         transform-origin: 0 0;
@@ -51,7 +114,7 @@
         overflow: visible; pointer-events: none;
       }
       .wire-path {
-        fill: none; stroke: #6e7280; stroke-width: 2px; pointer-events: none;
+        fill: none; stroke: rgba(255, 255, 255, 0.92); stroke-width: 2px; pointer-events: none;
         transition: stroke 0.1s;
       }
       .wire-group:hover .wire-path { stroke: #ef6b6b; stroke-width: 2.5px; }
@@ -65,7 +128,7 @@
       }
       #graph-nodes { position: absolute; left: 0; top: 0; }
 
-      /* Auxiliary Top Bar: Participants active in the selected dialogue + stage actions */
+      /* Auxiliary Top Bar: Participants active in the selected sequence + stage actions */
       #stage-cast-bar {
         position: fixed; z-index: 9;
         top: calc(var(--topbar-h, 0px) + var(--dock-gap));
@@ -118,6 +181,13 @@
         border-color: #7ab4ff;
         box-shadow: 0 0 0 1px rgba(122, 180, 255, 0.55), 0 8px 22px rgba(0, 0, 0, 0.5);
       }
+      /* Several nodes selected: the one the Inspector shows gets a stronger ring */
+      .dlg-node.selected.primary { box-shadow: 0 0 0 3px rgba(122, 180, 255, 0.7), 0 8px 22px rgba(0, 0, 0, 0.5); }
+      /* Node with a problem (validateSequence): the game won't start the sequence */
+      .dlg-node.invalid { border-color: #ef6b6b; box-shadow: 0 0 0 2px rgba(239, 107, 107, 0.55), 0 6px 18px rgba(0, 0, 0, 0.42); }
+      .dlg-node.invalid.selected { box-shadow: 0 0 0 2px rgba(239, 107, 107, 0.75), 0 0 0 4px rgba(122, 180, 255, 0.45), 0 8px 22px rgba(0, 0, 0, 0.5); }
+      /* Node with a warning only (e.g. never runs): the sequence still plays */
+      .dlg-node.warned { border-color: #e0a458; border-style: dashed; }
       .dlg-node.drop-hover {
         border-color: #6be3a0;
         box-shadow: 0 0 0 2px rgba(107, 227, 160, 0.45);
@@ -133,6 +203,33 @@
         background: rgba(255, 255, 255, 0.02); border-radius: 4px 4px 0 0;
       }
       .dlg-node.type-choice .node-head { background: rgba(224, 164, 88, 0.08); }
+      .dlg-node:is(.type-move, .type-moveTo) .node-head { background: rgba(76, 200, 210, 0.09); }
+      .node-badge.move { background: rgba(76, 200, 210, 0.2); color: #8fe3ea; }
+      /* Action node icons (ACTION_CARDS in src/sequenceEditor.ts): colour per kind */
+      .node-action-icon { font-size: 15px; }
+      .node-action-icon.move { color: #8fe3ea; }
+      .dlg-node.type-wait .node-head { background: rgba(168, 140, 230, 0.1); }
+      .node-badge.wait { background: rgba(168, 140, 230, 0.22); color: #cdbbff; }
+      .node-action-icon.wait { font-size: 14px; color: #cdbbff; }
+      .dlg-node.type-jump .node-head { background: rgba(230, 190, 90, 0.1); }
+      .node-badge.jump { background: rgba(230, 190, 90, 0.22); color: #f2d38a; }
+      .node-action-icon.jump { color: #f2d38a; }
+      .dlg-node.type-sound .node-head { background: rgba(235, 120, 170, 0.1); }
+      .node-badge.sound { background: rgba(235, 120, 170, 0.22); color: #f5a9cb; }
+      .node-action-icon.sound { color: #f5a9cb; }
+      .node-move-row { display: flex; gap: 6px; white-space: nowrap; }
+      .node-move-row .k { color: var(--muted); width: 44px; flex-shrink: 0; }
+      .node-move-row .v { overflow: hidden; text-overflow: ellipsis; }
+      .node-move-row .v.missing { color: #e0a458; font-style: italic; }
+      /* Inspector: map picker rows */
+      .pick-row { display: flex; align-items: center; gap: 6px; }
+      .pick-row .pick-val {
+        flex: 1; min-width: 0; padding: 3px 6px; border-radius: 3px; border: 1px solid var(--line-input);
+        background: var(--bg-input); font: 11px ui-monospace, Consolas, monospace; color: var(--text);
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      }
+      .pick-row .pick-val.missing { color: #e0a458; }
+      .pick-row .pick-btn.active { border-color: #4cd964; color: #b8f5c4; background: rgba(76, 217, 100, 0.14); }
       .node-portrait {
         width: 26px; height: 26px; border-radius: 3px; background: #111114;
         border: 1px solid rgba(255, 255, 255, 0.09);
@@ -190,7 +287,7 @@
       .node-socket:hover { transform: scale(1.28); border-color: #ffffff; background: #7ab4ff; }
       .node-socket.in { left: -7px; top: 18px; margin-top: -6.5px; }
       .node-socket.out { right: -7px; top: 50%; margin-top: -6.5px; }
-      /* An unconnected output ends the dialogue: faint END tag outside the socket */
+      /* An unconnected output ends its branch (the sequence closes when no branch runs): faint END tag */
       .node-socket.out.end::after {
         content: 'END'; position: absolute; left: 16px; top: 50%; transform: translateY(-50%);
         font: 600 9px/1 ui-monospace, Consolas, monospace; letter-spacing: 0.06em;
@@ -220,6 +317,46 @@
       .spawn-item-title { font-size: 11.5px; font-weight: 600; color: #f4f4f5; }
       .spawn-item-desc { font-size: 10px; color: var(--muted); }
       .spawn-item.danger .spawn-item-title { color: var(--err); }
+      .spawn-item:disabled { cursor: default; opacity: 0.45; }
+      .spawn-item:disabled:hover { background: transparent; }
+      .spawn-sep { height: 1px; margin: 2px 4px; background: var(--line); }
+
+      /* Subgraph path (top left of the stage bar while a subgraph is open): ⬑ Up + clickable crumbs */
+      .graph-crumbs {
+        display: flex; align-items: center; gap: 4px; flex-shrink: 0; max-width: 45%; overflow: hidden;
+        padding-right: 8px; margin-right: 2px; border-right: 1px solid var(--line);
+      }
+      .graph-crumbs.hidden { display: none; }
+      .crumb-up { color: #cfe2ff; border-color: rgba(122, 180, 255, 0.5); }
+      .crumb {
+        background: transparent; border: none; padding: 2px 3px; border-radius: 3px; cursor: pointer;
+        font-family: inherit; font-size: 11px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 160px;
+      }
+      .crumb:hover { color: #fff; background: var(--bg-hover); }
+      .crumb.current { color: #f4f4f5; font-weight: 600; }
+      .crumb-sep { color: var(--dim); font-size: 11px; }
+
+      /* Subgraph card (a named box of nodes, visual only): entries on the left, exits on the right */
+      .dlg-node.type-group { border-color: rgba(122, 180, 255, 0.35); background: #1a1d24; }
+      .dlg-node.type-group .node-head { background: rgba(122, 180, 255, 0.1); }
+      .node-badge.group { background: rgba(122, 180, 255, 0.2); color: #b9d6ff; }
+      .node-action-icon.group { color: #9cc4ff; }
+      .group-ports { display: flex; flex-direction: column; padding: 2px 0; }
+      .group-port-row {
+        position: relative; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        min-height: 22px; padding: 2px 14px 2px 12px; font-size: 10.5px; color: #d4d4d8;
+      }
+      .group-port { display: flex; align-items: center; min-width: 0; }
+      .group-port.out { margin-left: auto; text-align: right; }
+      .group-port-lbl { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .group-port-row .node-socket.in { top: 50%; }
+      .group-hint { padding: 3px 10px 6px; font-size: 10px; color: var(--dim); font-style: italic; }
+      /* Variable nodes (Set variable / If variable) */
+      .dlg-node:is(.type-setVariable, .type-ifVariable) .node-head { background: rgba(120, 205, 120, 0.1); }
+      .node-badge.var { background: rgba(120, 205, 120, 0.22); color: #b6ecb0; }
+      .node-action-icon.var { font: 600 11px ui-monospace, Consolas, monospace; color: #b6ecb0; }
+      .node-choice-row.branch-next .node-choice-txt { color: #9bf0be; }
+      .node-choice-row.branch-else .node-choice-txt { color: #f2a0a0; }
 
       /* Selectable Error Console */
       #error-panel {
@@ -277,7 +414,7 @@
       .dock.collapsed .dock-body { display: none; }
       .dock.collapsed .dock-header { border-bottom: none; }
 
-      /* Left dock: Dialogues (F3) */
+      /* Left dock: Sequences (F3) */
       #outliner-root {
         top: calc(var(--topbar-h, 0px) + var(--dock-gap));
         left: var(--dock-gap);
@@ -296,6 +433,9 @@
       .ol-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
       .ol-meta { font-family: ui-monospace, Consolas, monospace; font-size: 10px; color: var(--muted); white-space: nowrap; }
       .ol-row.invalid .ol-meta { color: var(--err); }
+      .ol-issues { font: 600 10px ui-monospace, Consolas, monospace; color: #ef6b6b; white-space: nowrap; }
+      .ol-issues:empty { display: none; }
+      .ol-issues.warn-only { color: #e0a458; }
       .empty { padding: 10px 8px; color: var(--muted); font-size: 11.5px; }
 
       /* Bottom-center dock: Participants Explorer (F4, matching Scene Entity Browser) */
@@ -354,6 +494,20 @@
       .row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; }
       .lbl { min-width: 76px; color: var(--muted); font-size: 11.5px; }
       .row input[type="text"], .row select { flex: 1; min-width: 0; }
+      .row input[type="range"] { accent-color: #a1a1aa; min-width: 0; }
+      .helpbox {
+        padding: 6px 8px; border-radius: 3px; font-size: 11px; line-height: 1.4;
+        border: 1px solid var(--line-input); background: var(--bg-input); color: var(--text);
+      }
+      .helpbox.error { border-color: rgba(239, 107, 107, 0.5); border-left: 3px solid #ef6b6b; background: rgba(239, 107, 107, 0.09); }
+      .helpbox.error b { color: #ef6b6b; }
+      .helpbox.warning { border-color: rgba(224, 164, 88, 0.5); border-left: 3px solid #e0a458; background: rgba(224, 164, 88, 0.08); }
+      .helpbox.warning b { color: #e0a458; }
+      .link-list { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
+      .link-item { display: flex; gap: 4px; }
+      .link-item .dbg-btn:first-child { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .chk-row { display: flex; align-items: center; gap: 6px; font-size: 11.5px; color: var(--text); cursor: pointer; }
+      .chk-row input[type="checkbox"] { accent-color: #a1a1aa; margin: 0; }
       .btn-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 
       .portrait-hero {
@@ -428,23 +582,33 @@
     <header id="app-topbar"></header>
 
     <div id="graph-stage">
+      <canvas id="scene-backdrop" class="dock-viewport hidden"></canvas>
       <div id="graph-world">
         <svg id="graph-wires"></svg>
         <div id="graph-nodes"></div>
       </div>
     </div>
 
-    <div id="stage-cast-bar" title="Drop participants here to pin them to this dialogue, or drag them from here onto any node">
-      <span class="cast-lbl">In dialogue</span>
+    <div id="stage-cast-bar" title="Drop participants here to pin them to this sequence, or drag them from here onto any node">
+      <div id="graph-crumbs" class="graph-crumbs hidden"></div>
+      <span class="cast-lbl">In sequence</span>
       <div id="cast-list" class="cast-list"></div>
       <div class="cast-stage-tools">
-        <button id="btn-add-node" class="dbg-btn mini" title="Add a standalone node to this dialogue">+ Node</button>
+        <span id="sim-status" class="sim-status"></span>
+        <button id="btn-simulate" class="dbg-btn mini sim-btn">▶ Simulate</button>
+        <button id="btn-add-node" class="dbg-btn mini" title="Add a standalone node to this sequence">+ Node</button>
         <button id="btn-fit" class="dbg-btn mini" title="Frame all nodes in view (F)">Fit</button>
         <span id="zoom-readout" class="zoom-pill">100%</span>
+        <span id="backdrop-tools" class="bd-tools hidden" title="The sequence's scene behind the graph. Middle-drag off the nodes (or Alt + drag) pans it, Alt + wheel zooms it.">
+          <span class="bd-lbl">Scene</span>
+          <input id="bd-opacity" type="range" min="0" max="100" step="1" title="Backdrop brightness" />
+          <button id="bd-fit" class="dbg-btn mini" title="Frame the whole scene (Alt+F)">Frame</button>
+        </span>
       </div>
     </div>
 
     <div id="spawn-menu" class="hidden"></div>
+    <div id="pick-banner" class="hidden"></div>
 
     <section id="error-panel" class="hidden">
       <div class="err-header">
@@ -460,7 +624,7 @@
     <aside id="outliner-root" class="dock">
       <div class="dock-header">
         <div class="dock-title">
-          <span>Dialogues</span>
+          <span>Sequences</span>
           <span id="dlg-count" class="dock-hint"></span>
           <span class="dock-hint">F3</span>
         </div>
@@ -469,9 +633,9 @@
       <div class="dock-body">
         <div class="dock-tools">
           <input id="dlg-filter" class="dbg-input" type="text" placeholder="Filter..." />
-          <button id="btn-dlg-add" class="dbg-btn mini" title="Create a new dialogue">+ Add</button>
-          <button id="btn-dlg-dup" class="dbg-btn mini" title="Duplicate selected dialogue">Dup</button>
-          <button id="btn-dlg-del" class="dbg-btn mini" title="Delete selected dialogue">&times;</button>
+          <button id="btn-dlg-add" class="dbg-btn mini" title="Create a new sequence">+ Add</button>
+          <button id="btn-dlg-dup" class="dbg-btn mini" title="Duplicate selected sequence">Dup</button>
+          <button id="btn-dlg-del" class="dbg-btn mini" title="Delete selected sequence">&times;</button>
         </div>
         <div id="dlg-list" class="ol-list"></div>
       </div>
@@ -510,6 +674,6 @@
       </div>
     </aside>
 
-    <script type="module" src="/src/dialogueEditor.ts"></script>
+    <script type="module" src="/src/sequenceEditor.ts"></script>
   </body>
 </html>

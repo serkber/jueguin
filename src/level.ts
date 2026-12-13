@@ -8,13 +8,16 @@
 //   - public/library/ninja-adventure/fx/18.png (smoke puff strip used when a prop is destroyed)
 
 import { loadTextureInfo, type TextureInfo } from './gpu';
+import { loadDecoSet, type DecoSet } from './decoSets';
 import type { SpriteBatcher } from './spriteBatcher';
-import { Actor, Attack, Builder, CarryThrow, Firefly, Locomotion, needsActor, PlayerInput, SeekPlayer, type ActorWorld, type WorldBox } from './actor';
-import { isPlayerEntity } from './behaviours';
+import { Actor, Attack, Builder, CarryThrow, Firefly, Locomotion, needsActor, PlayerInput, SeekPlayer, Wander, type ActorWorld, type WorldBox } from './actor';
+import { getBehaviourParams, isPlayerEntity } from './behaviours';
 import { COLLISION_BUILD, COLLISION_SOLID, TileCollisionGrid, type TileCell } from './collision';
 import { clearCollisionReport, renderCollisionDebug } from './collisionDebug';
 import { FireflySystem } from './fireflies';
-import { GROUND_FLIP_H, GROUND_FLIP_V, GROUND_ROT_SHIFT, GROUND_TILE_MASK, type SceneData } from './scene';
+import { GROUND_FLIP_H, GROUND_FLIP_V, GROUND_ROT_SHIFT, GROUND_TILE_MASK, type SceneData, type SceneDeco } from './scene';
+import type { SequenceNodeDef } from './sequences';
+import { applyVariable, GameVariables, type VariableStores } from './variables';
 import {
   cloneEntity,
   ENTITY_CELL_PX,
@@ -47,6 +50,8 @@ export function footOffsetOf(stamp: EntityDef): number {
 
 export interface PlacedProp {
   id: number;
+  /** Stable instance id saved in the scene file (SceneEntity.uid); sequences point at instances by it. */
+  uid: string;
   /** Id of the base entity in entities.json. */
   baseId: string;
   /** Definition used to draw / collide: the shared base entity, or this instance's own copy when `local`. */
@@ -96,7 +101,7 @@ const PLAYER_CHEER_ROW = 6;
 const PLAYER_CHEER_COL = 1;
 
 interface GroundTile {
-  col: number; // tile column / row in the ground (or decal) tileset
+  col: number; // tile column / row in the ground tileset
   row: number;
   /** Ground only: drawn mirrored left-right / top-bottom (GROUND_FLIP_H / GROUND_FLIP_V), then turned `rot` quarter turns clockwise. */
   flipH?: boolean;
@@ -204,19 +209,56 @@ export class VillageLevel implements ActorWorld {
 
   /** When false (e.g. in build mode), Space neither swings nor destroys props. */
   attackEnabled = true;
-  /** True while a dialogue HUD is open (locks player movement / actions). */
-  dialogueActive = false;
+  /** True while a sequence plays (locks player movement / actions). */
+  sequenceActive = false;
   /** Prop currently speaking with the player, if any. */
-  dialogueSpeakerProp: PlacedProp | null = null;
-  /** Hook installed by main.ts to open a dialogue HUD by id. */
-  onStartDialogue: ((dialogueId: string, sourceProp: PlacedProp) => boolean) | null = null;
+  sequenceSpeakerProp: PlacedProp | null = null;
+  /** The playing sequence locks the player (its lockPlayer; set by whoever starts it). */
+  sequenceLocksPlayer = true;
+  /**
+   * Instances the playing sequence involves (its nodes' entities and the one that started it): while it plays their
+   * behaviours pause and they stand still, except while a node moves or hops them. The player only follows
+   * lockPlayer. Set by whoever starts the sequence; ignored once it ends.
+   */
+  heldUids = new Set<string>();
+  /** Hook installed by main.ts to start a sequence by id. */
+  onStartSequence: ((sequenceId: string, sourceProp: PlacedProp | null) => boolean) | null = null;
+  /** Sequences waiting for the one playing to end (On Die: several deaths in a row play one after the other). */
+  private readonly queuedSequences: string[] = [];
+  /** Global game variables (src/variables.ts, public/data/variables.json), shared with the sequence player. */
+  variables = new GameVariables();
+  /** This scene's variables (declared in the scene file); back to their defaults whenever a scene loads. */
+  readonly sceneVariables = new GameVariables('scene');
 
-  startDialogue(dialogueId: string, sourceProp: PlacedProp): boolean {
-    if (!this.onStartDialogue) return false;
-    const opened = this.onStartDialogue(dialogueId, sourceProp);
+  /** Both variable stores, to resolve a variable reference (`name` / `scene:name`). */
+  get variableStores(): VariableStores {
+    return { global: this.variables, scene: this.sceneVariables };
+  }
+  /** Instances that died (punched / crushed) since the scene was loaded: sequences involving them don't start. */
+  private readonly deadUids = new Set<string>();
+
+  /** True when instance `uid` died since the scene was loaded. */
+  isDead(uid: string): boolean {
+    return this.deadUids.has(uid);
+  }
+
+  get playerLocked(): boolean {
+    return this.sequenceActive && this.sequenceLocksPlayer;
+  }
+
+  /** Starts `sequenceId` now, or right after the sequence playing now ends. */
+  queueSequence(sequenceId: string): void {
+    if (!this.sequenceActive && this.startSequence(sequenceId, null)) return;
+    this.queuedSequences.push(sequenceId);
+  }
+
+  startSequence(sequenceId: string, sourceProp: PlacedProp | null): boolean {
+    if (!this.onStartSequence) return false;
+    const opened = this.onStartSequence(sequenceId, sourceProp);
+    if (opened && sourceProp) this.heldUids.add(sourceProp.uid);
     if (opened) {
-      this.dialogueActive = true;
-      this.dialogueSpeakerProp = sourceProp;
+      this.sequenceActive = true;
+      this.sequenceSpeakerProp = sourceProp;
     }
     return opened;
   }
@@ -226,13 +268,63 @@ export class VillageLevel implements ActorWorld {
   showColliders = false;
   collisionGrid = new TileCollisionGrid(34 * COLLISION_SUBDIV, 24 * COLLISION_SUBDIV, COLLISION_CELL);
   private nextPropId = 1;
+  /** Instance uids handed out since the scene was loaded (never reused, so a deleted instance's uid stays dead). */
+  private usedUids = new Set<string>();
+  /** Entities moved by a sequence (Move entity node): their behaviours pause until they arrive. */
+  private readonly scriptedMoves = new Map<PlacedProp, {
+    fromX: number; fromY: number; toX: number; toY: number; duration: number; t: number;
+    /** Point the entity turns to on arrival (Move to entity: the entity it walked up to). */
+    face?: { x: number; y: number };
+    /** Move to entity: walks at `speed` px/s to the tile beside `target` (uid), re-aimed every frame while it moves. */
+    follow?: { target: string; speed: number };
+  }>();
+  /** Entities hopping for a sequence (Jump node): behaviours paused like scripted moves, drawn raised off the ground. */
+  private readonly scriptedJumps = new Map<PlacedProp, { hops: number; height: number; hopTime: number; t: number }>();
+
+  /** True while the playing sequence holds `p` (see heldUids); never the player, who follows lockPlayer. */
+  private isHeld(p: PlacedProp): boolean {
+    return this.sequenceActive && this.heldUids.has(p.uid) && p.actor !== this.player;
+  }
+
+  /** True while a sequence moves or hops `p` (its behaviours wait). */
+  private isScripted(p: PlacedProp): boolean {
+    return this.scriptedMoves.has(p) || this.scriptedJumps.has(p);
+  }
+
+  /** Makes `uid` hop in place `hops` times; returns the "done" check, or null when it isn't in the scene. */
+  jumpEntity(uid: string, hops: number, height: number, hopTime: number): (() => boolean) | null {
+    const p = this.findPropByUid(uid);
+    if (!p) return null;
+    this.scriptedMoves.delete(p);
+    if (p.actor) p.actor.moving = false;
+    this.scriptedJumps.set(p, { hops: Math.max(1, hops), height, hopTime: Math.max(0.05, hopTime), t: 0 });
+    return () => !this.scriptedJumps.has(p);
+  }
+
+  private updateScriptedJumps(dt: number): void {
+    for (const [p, j] of this.scriptedJumps) {
+      j.t += dt;
+      if (!this.props.includes(p) || j.t >= j.hops * j.hopTime) this.scriptedJumps.delete(p);
+    }
+  }
+
+  /** Px the sprite of `p` is raised by a Jump node right now (0 when it isn't hopping). */
+  private scriptedLift(p: PlacedProp): number {
+    const j = this.scriptedJumps.get(p);
+    if (!j) return 0;
+    return Math.round(Math.sin(((j.t % j.hopTime) / j.hopTime) * Math.PI) * j.height);
+  }
   private entityDefs: Map<string, EntityDef>;
   private stressWalkers: StressWalker[] = [];
 
   private groundTiles: GroundTile[] = [];
-  private groundDecals: GroundTile[] = [];
-  /** Decals as saved in the scene file (entity id + top-left px), kept for serialization. */
-  private decalEntries: { entity: string; x: number; y: number }[] = [];
+  /** Deco layer: flat decorations over the ground (scene file `decos`), drawn in order. */
+  private decos: SceneDeco[] = [];
+  /** Loaded deco sets by id (loaded on demand when a scene or the editor uses one). */
+  private readonly decoSets = new Map<string, DecoSet>();
+  private readonly decoSetsPending = new Set<string>();
+  /** __DEBUG__ Background tab: deco drawn translucent under the cursor (not part of the scene). */
+  decoGhost: SceneDeco | null = null;
   private props: PlacedProp[] = [];
   private smokePuffs: SmokePuff[] = [];
   private thrown: ThrownObject[] = [];
@@ -266,13 +358,14 @@ export class VillageLevel implements ActorWorld {
     this.entityTextures.set(FLOOR_URL, texFloor);
   }
 
-  /** Replaces the world with `scene` (ground, decals, entities) and resets the runtime state. */
+  /** Replaces the world with `scene` (ground, decos, entities) and resets the runtime state. */
   loadScene(scene: SceneData): void {
-    this.dialogueActive = false;
-    this.dialogueSpeakerProp = null;
+    this.sequenceActive = false;
+    this.sequenceSpeakerProp = null;
     this.sceneId = scene.id;
     this.sceneName = scene.name;
     this.sceneTitle = scene.title ?? scene.name;
+    this.sceneVariables.setDefs(scene.variables ?? []);
     this.mapCols = Math.max(1, Math.floor(scene.size.cols));
     this.mapRows = Math.max(1, Math.floor(scene.size.rows));
     this.worldWidth = this.mapCols * TILE;
@@ -306,18 +399,22 @@ export class VillageLevel implements ActorWorld {
       }
     }
 
-    // Decals (flat 1x1 tiles of decal entities)
-    this.decalEntries = scene.decals.map((d) => ({ ...d }));
-    this.groundDecals.length = 0;
-    for (const d of this.decalEntries) {
-      const def = this.entityDefs.get(d.entity);
-      if (def) this.groundDecals.push({ col: def.col, row: def.row, x: d.x, y: d.y });
-    }
+    // Deco layer
+    this.decos = (scene.decos ?? []).map((d) => ({ ...d }));
+    this.decoGhost = null;
+    for (const d of this.decos) this.requestDecoSet(d.set);
 
     // Entities
     this.props.length = 0;
     this.smokePuffs.length = 0;
+    this.scriptedMoves.clear();
+    this.scriptedJumps.clear();
+    this.queuedSequences.length = 0;
+    this.deadUids.clear();
     this.nextPropId = 1;
+    // Uids saved in the file first, so the ones made for instances without any never collide with them
+    this.usedUids = new Set(scene.entities.map((e) => e.uid).filter((u): u is string => typeof u === 'string' && u !== ''));
+    const taken = new Set<string>();
     for (const e of scene.entities) {
       const base = this.entityDefs.get(e.entity);
       if (!base && !e.def) {
@@ -325,7 +422,10 @@ export class VillageLevel implements ActorWorld {
         continue;
       }
       const stamp = e.def ? upgradeEntityDef(cloneEntity(e.def)) : base!;
-      const prop = this.makeProp(stamp, e.x, e.y, e.entity);
+      // A duplicated uid (hand-edited file) gets a new one
+      const uid = e.uid && !taken.has(e.uid) ? e.uid : undefined;
+      const prop = this.makeProp(stamp, e.x, e.y, e.entity, uid);
+      taken.add(prop.uid);
       if (e.def) {
         prop.local = true;
         void this.ensureEntityTexture(stamp);
@@ -357,9 +457,11 @@ export class VillageLevel implements ActorWorld {
         ...(this.groundTerrain ? { terrain: { ids: [...this.groundTerrain.ids], corners: [...this.groundTerrain.corners] } } : {}),
         ...this.groundCollisionRows(),
       },
-      decals: this.decalEntries.map((d) => ({ ...d })),
+      decos: this.decos.map((d) => ({ ...d })),
+      ...(this.sceneVariables.defs.length > 0 ? { variables: this.sceneVariables.defs.map((v) => ({ ...v })) } : {}),
       entities: this.props.map((p) => ({
         entity: p.baseId,
+        uid: p.uid,
         x: round2(p.x),
         y: round2(p.y),
         ...(p.local ? { def: cloneEntity(p.stamp) } : {}),
@@ -452,6 +554,88 @@ export class VillageLevel implements ActorWorld {
     if (!g.inBounds(col, row) || g.isGroundBlocked(col, row) === blocked) return false;
     g.setGroundFlags(col, row, blocked ? COLLISION_SOLID | COLLISION_BUILD : 0);
     return true;
+  }
+
+  // --- Deco layer ---
+
+  /** Loads deco set `id` (and its texture) once; decos of a set still loading aren't drawn yet. */
+  requestDecoSet(id: string): Promise<DecoSet | null> {
+    const have = this.decoSets.get(id);
+    if (have) return Promise.resolve(have);
+    this.decoSetsPending.add(id);
+    return loadDecoSet(id).then(async (set) => {
+      this.decoSetsPending.delete(id);
+      if (!set) {
+        console.warn(`Deco set '${id}' not found (public/data/decosets/${id}.json)`);
+        return null;
+      }
+      this.decoSets.set(id, set);
+      await this.ensureTexture(set.image, set.normal);
+      return set;
+    });
+  }
+
+  getDecoSet(id: string): DecoSet | undefined {
+    return this.decoSets.get(id);
+  }
+
+  getDecos(): readonly SceneDeco[] {
+    return this.decos;
+  }
+
+  /** Size (px) of a placed deco, or null while its set is loading / if the deco is unknown. */
+  decoSize(d: { set: string; id: string }): { w: number; h: number } | null {
+    const def = this.decoSets.get(d.set)?.byId.get(d.id);
+    return def ? { w: def.w, h: def.h } : null;
+  }
+
+  addDeco(d: SceneDeco): void {
+    this.decos.push({ ...d });
+    this.requestDecoSet(d.set);
+  }
+
+  /** Index of the topmost deco whose rect contains (x, y), or -1. */
+  decoAt(x: number, y: number): number {
+    for (let i = this.decos.length - 1; i >= 0; i--) {
+      const d = this.decos[i];
+      const s = this.decoSize(d) ?? { w: TILE, h: TILE };
+      if (x >= d.x && y >= d.y && x < d.x + s.w && y < d.y + s.h) return i;
+    }
+    return -1;
+  }
+
+  removeDeco(index: number): boolean {
+    if (index < 0 || index >= this.decos.length) return false;
+    this.decos.splice(index, 1);
+    return true;
+  }
+
+  clearDecos(): boolean {
+    if (this.decos.length === 0) return false;
+    this.decos.length = 0;
+    return true;
+  }
+
+  private submitDeco(batcher: SpriteBatcher, d: SceneDeco, tint?: [number, number, number, number]): void {
+    const set = this.decoSets.get(d.set);
+    const def = set?.byId.get(d.id);
+    const tex = set ? this.entityTextures.get(set.image) : undefined;
+    if (!def || !tex) return;
+    const epsX = 0.02 / tex.width;
+    const epsY = 0.02 / tex.height;
+    batcher.submit({
+      texture: tex,
+      layer: 1,
+      layerName: '1 · Deco layer',
+      x: d.x,
+      y: d.y,
+      width: def.w,
+      height: def.h,
+      pivotX: 0,
+      pivotY: 0,
+      ...(tint ? { tint } : {}),
+      uv: [def.x / tex.width + epsX, def.y / tex.height + epsY, (def.x + def.w) / tex.width - epsX, (def.y + def.h) / tex.height - epsY],
+    });
   }
 
   /** Loads the shared textures and entity definitions; call loadScene() before rendering. */
@@ -652,9 +836,231 @@ export class VillageLevel implements ActorWorld {
     return { tex, uv: uvFromTiles(tex, def.col, def.row, def.w, def.h), width: def.w * TILE, height: def.h * TILE, offsetY: 0 };
   }
 
+  /** A new instance uid `<baseId>-<n>` (smallest unused n). */
+  private newUid(baseId: string): string {
+    let uid = '';
+    for (let n = 1; this.usedUids.has((uid = `${baseId}-${n}`)); n++);
+    this.usedUids.add(uid);
+    return uid;
+  }
+
+  /** The instance with uid `uid`, if it's in the scene. */
+  findPropByUid(uid: string): PlacedProp | null {
+    return this.props.find((p) => p.uid === uid) ?? null;
+  }
+
+  /** Every instance (read only), e.g. to list or pick them in editors. */
+  get placedProps(): readonly PlacedProp[] {
+    return this.props;
+  }
+
+  /**
+   * Sequence Move entity: walks instance `uid` to (x, y) (bottom-center px) in `duration` seconds, ignoring
+   * collisions (its collision cells follow it). Its behaviours pause meanwhile; an Actor faces the way it goes and
+   * plays its walk animation. Returns a check for "arrived", or null when the instance isn't in the scene.
+   */
+  moveEntityTo(uid: string, x: number, y: number, duration: number, face?: { x: number; y: number }): (() => boolean) | null {
+    const p = this.findPropByUid(uid);
+    if (!p) return null;
+    if (duration <= 0 || (x === p.x && y === p.y)) {
+      this.scriptedMoves.delete(p);
+      this.setPropPosition(p, x, y);
+      if (p.actor) {
+        p.actor.moving = false;
+        if (face) p.actor.face(face.x - x, face.y - y);
+      }
+      return () => true;
+    }
+    this.scriptedMoves.set(p, { fromX: p.x, fromY: p.y, toX: x, toY: y, duration, t: 0, face });
+    if (p.actor) p.actor.face(x - p.x, y - p.y);
+    return () => !this.scriptedMoves.has(p);
+  }
+
+  /**
+   * Where `uid` stands to be next to `targetUid` (Move to entity): feet point (tile bottom centre) of a tile touching
+   * the target's footprint (the tiles its collision covers, or its feet tile without collision), the one nearest to
+   * the entity, preferring tiles that share a side over diagonal ones and tiles its collision fits on (ground and
+   * other props; the walker itself doesn't count). Its own position when it already stands on a side tile; null when
+   * either entity is missing.
+   */
+  approachPoint(uid: string, targetUid: string): { x: number; y: number } | null {
+    const p = this.findPropByUid(uid);
+    const t = this.findPropByUid(targetUid);
+    if (!p || !t || p === t) return null;
+    const tileOf = (x: number, y: number) => ({ c: Math.floor(x / TILE), r: Math.ceil(y / TILE) - 1 });
+    // Target footprint in tiles
+    const tCells = this.getPropCells(t);
+    let c0: number, c1: number, r0: number, r1: number;
+    if (tCells.length > 0) {
+      c0 = r0 = Infinity;
+      c1 = r1 = -Infinity;
+      for (const cell of tCells) {
+        const c = Math.floor((cell.col * COLLISION_CELL) / TILE);
+        const r = Math.floor((cell.row * COLLISION_CELL) / TILE);
+        c0 = Math.min(c0, c); c1 = Math.max(c1, c);
+        r0 = Math.min(r0, r); r1 = Math.max(r1, r);
+      }
+    } else {
+      const ft = tileOf(t.x, t.y);
+      c0 = c1 = ft.c;
+      r0 = r1 = ft.r;
+    }
+    const isSide = (c: number, r: number) =>
+      ((c === c0 - 1 || c === c1 + 1) && r >= r0 && r <= r1) || ((r === r0 - 1 || r === r1 + 1) && c >= c0 && c <= c1);
+    const pt = tileOf(p.x, p.y);
+    if (isSide(pt.c, pt.r)) return { x: p.x, y: p.y };
+
+    const grid = this.collisionGrid;
+    const fits = (x: number, y: number): boolean => {
+      let cells = this.getPropCells({ ...p, x, y });
+      if (cells.length === 0) {
+        // No collision mask: the tile's own 8 px cells must be walkable
+        const cc = Math.floor((x - TILE / 2) / COLLISION_CELL);
+        const rr = Math.floor((y - TILE) / COLLISION_CELL);
+        cells = [];
+        for (let r = 0; r < TILE / COLLISION_CELL; r++) {
+          for (let c = 0; c < TILE / COLLISION_CELL; c++) cells.push({ col: cc + c, row: rr + r });
+        }
+      }
+      for (const cell of cells) {
+        if (!grid.inBounds(cell.col, cell.row) || grid.isGroundBlocked(cell.col, cell.row)) return false;
+        if (grid.getOccupantAt(cell.col, cell.row) !== p.id && grid.isBlocked(cell.col, cell.row)) return false;
+      }
+      return true;
+    };
+    let best: { x: number; y: number; score: number } | null = null;
+    for (let r = r0 - 1; r <= r1 + 1; r++) {
+      for (let c = c0 - 1; c <= c1 + 1; c++) {
+        if (c >= c0 && c <= c1 && r >= r0 && r <= r1) continue; // inside the footprint
+        const x = c * TILE + TILE / 2;
+        const y = (r + 1) * TILE;
+        // Blocked tiles only as a last resort, then diagonals after sides, then the nearest
+        const score = (fits(x, y) ? 0 : 1e9) + (isSide(c, r) ? 0 : 1e6) + Math.hypot(x - p.x, y - p.y);
+        if (!best || score < best.score) best = { x, y, score };
+      }
+    }
+    return best ? { x: best.x, y: best.y } : null;
+  }
+
+  /**
+   * Runs a sequence's Move entity / Move to entity / Jump node on this scene (game and Sequence editor simulation
+   * share it).
+   * Returns the arrival check (null: nothing to wait for, or `wait` off).
+   */
+  runSequenceAction(node: SequenceNodeDef): (() => boolean) | null {
+    if (node.type === 'jump') {
+      const j = node.jump;
+      if (!j?.entity) return null;
+      const done = this.jumpEntity(j.entity, j.hops, j.height, j.hopTime);
+      if (!done) console.warn(`[Sequence] #${node.id}: entity '${j.entity}' is not in scene '${this.sceneId}'`);
+      return j.wait ? done : null;
+    }
+    if (node.type === 'move') {
+      const m = node.move;
+      if (!m?.entity || !m.target) return null;
+      const arrived = this.moveEntityTo(m.entity, m.target.x, m.target.y, m.duration);
+      if (!arrived) console.warn(`[Sequence] #${node.id}: entity '${m.entity}' is not in scene '${this.sceneId}'`);
+      return m.wait ? arrived : null;
+    }
+    if (node.type === 'moveTo') {
+      const m = node.moveTo;
+      if (!m?.entity || !m.target) return null;
+      const dest = this.approachPoint(m.entity, m.target);
+      const p = this.findPropByUid(m.entity);
+      const t = this.findPropByUid(m.target);
+      if (!dest || !p || !t) {
+        console.warn(`[Sequence] #${node.id}: entity '${m.entity}' or '${m.target}' is not in scene '${this.sceneId}'`);
+        return null;
+      }
+      if (m.speed <= 0 || (dest.x === p.x && dest.y === p.y)) {
+        // Jump there (or already beside it)
+        const arrived = this.moveEntityTo(m.entity, dest.x, dest.y, 0, { x: t.x, y: t.y });
+        return m.wait ? arrived : null;
+      }
+      // Walk there, following the target if it moves meanwhile
+      this.scriptedJumps.delete(p);
+      this.scriptedMoves.set(p, { fromX: p.x, fromY: p.y, toX: dest.x, toY: dest.y, duration: 1, t: 0, follow: { target: m.target, speed: m.speed * TILE } });
+      if (p.actor) p.actor.animTime = 0;
+      const arrived = () => !this.scriptedMoves.has(p);
+      return m.wait ? arrived : null;
+    }
+    return null;
+  }
+
+  /** Puts a prop at (x, y) carrying its collision cells along, without any check. */
+  private setPropPosition(p: PlacedProp, x: number, y: number): void {
+    const oldCells = this.getPropCells(p);
+    p.x = x;
+    p.y = y;
+    const newCells = this.getPropCells(p);
+    if (oldCells.length > 0 && (oldCells[0].col !== newCells[0]?.col || oldCells[0].row !== newCells[0]?.row)) {
+      this.collisionGrid.clearProp(p.id, oldCells);
+      this.collisionGrid.stampProp(p.id, newCells);
+    }
+  }
+
+  private updateScriptedMoves(dt: number): void {
+    for (const [p, m] of this.scriptedMoves) {
+      if (!this.props.includes(p)) {
+        this.scriptedMoves.delete(p);
+        continue;
+      }
+      if (m.follow) {
+        this.updateFollowMove(p, m.follow, dt);
+        continue;
+      }
+      m.t += dt;
+      const k = Math.min(1, m.t / m.duration);
+      this.setPropPosition(p, m.fromX + (m.toX - m.fromX) * k, m.fromY + (m.toY - m.fromY) * k);
+      const a = p.actor;
+      if (a) {
+        a.moving = k < 1;
+        a.animTime += dt;
+      }
+      if (k >= 1) {
+        this.scriptedMoves.delete(p);
+        if (a && m.face) a.face(m.face.x - p.x, m.face.y - p.y);
+        // A wandering entity stays around where the sequence left it
+        a?.get(Wander)?.setHome(p.x, p.y);
+      }
+    }
+  }
+
+  /** One frame of a Move to entity walk: step toward the tile beside the target (it may have moved), arrive there. */
+  private updateFollowMove(p: PlacedProp, f: { target: string; speed: number }, dt: number): void {
+    const t = this.findPropByUid(f.target);
+    const dest = t ? this.approachPoint(p.uid, f.target) : null;
+    const a = p.actor;
+    if (!t || !dest) {
+      this.scriptedMoves.delete(p); // the target is gone: stop where it is
+      if (a) a.moving = false;
+      return;
+    }
+    const dx = dest.x - p.x;
+    const dy = dest.y - p.y;
+    const dist = Math.hypot(dx, dy);
+    const step = f.speed * dt;
+    if (dist <= step || dist < 0.01) {
+      this.setPropPosition(p, dest.x, dest.y);
+      this.scriptedMoves.delete(p);
+      if (a) {
+        a.moving = false;
+        a.face(t.x - p.x, t.y - p.y);
+        a.get(Wander)?.setHome(p.x, p.y);
+      }
+      return;
+    }
+    this.setPropPosition(p, p.x + (dx / dist) * step, p.y + (dy / dist) * step);
+    if (a) {
+      a.moving = true;
+      a.animTime += dt;
+      a.face(dx, dy);
+    }
+  }
+
   /** Creates a placed prop, with an Actor when its entity has runtime behaviours. */
-  private makeProp(stamp: EntityDef, x: number, y: number, baseId = stamp.id): PlacedProp {
-    const prop: PlacedProp = { id: this.nextPropId++, baseId, stamp, x, y };
+  private makeProp(stamp: EntityDef, x: number, y: number, baseId = stamp.id, uid?: string): PlacedProp {
+    const prop: PlacedProp = { id: this.nextPropId++, uid: uid ?? this.newUid(baseId), baseId, stamp, x, y };
     if (needsActor(stamp)) {
       prop.actor = new Actor(this, prop);
       prop.actor.reset();
@@ -728,7 +1134,7 @@ export class VillageLevel implements ActorWorld {
 
   /** Collision cells a prop of `stamp` would occupy if its bottom-center were placed at (x, y). */
   getCellsFor(stamp: EntityDef, x: number, y: number): TileCell[] {
-    return this.getPropCells({ id: -1, baseId: stamp.id, stamp, x, y });
+    return this.getPropCells({ id: -1, uid: '', baseId: stamp.id, stamp, x, y });
   }
 
   /**
@@ -782,7 +1188,7 @@ export class VillageLevel implements ActorWorld {
     this.collisionGrid.clearProp(prop.id, this.getPropCells(prop));
     this.spawnSmokeCloud(prop);
     this.onPropDestroyed?.(prop);
-    this.onDied(prop.stamp);
+    this.onDied(prop);
   }
 
   /**
@@ -886,8 +1292,19 @@ export class VillageLevel implements ActorWorld {
     return def.category === 'animal' || def.category === 'character' || def.sprite?.walk !== undefined;
   }
 
-  /** `victim` was knocked out (punch or thrown object): send every Seek Player actor waiting on it to the player. */
-  private onDied(victim: EntityDef): void {
+  /**
+   * `prop` was knocked out (punch or thrown object): its On Die action runs (start a sequence, queued behind one
+   * already playing, or set a variable) and every Seek Player actor waiting on its entity goes to the player.
+   */
+  private onDied(prop: PlacedProp): void {
+    const victim = prop.stamp;
+    this.deadUids.add(prop.uid);
+    const onDie = getBehaviourParams(victim, 'onDie');
+    if (onDie?.action === 'setVariable') {
+      if (onDie.variable) applyVariable(this.variableStores, String(onDie.variable), onDie.op === 'add' ? 'add' : 'set', Number(onDie.value));
+    } else if (onDie?.sequence) {
+      this.queueSequence(onDie.sequence);
+    }
     for (const p of this.props) {
       const seek = p.actor?.get(SeekPlayer);
       if (seek?.matches(victim.id)) seek.trigger();
@@ -923,7 +1340,7 @@ export class VillageLevel implements ActorWorld {
     const spot = this.findLandingSpot(t);
     if (!spot) {
       // Nowhere to put it at all (fully boxed in): fall back to breaking it
-      this.spawnSmokeCloud({ id: -1, baseId: t.stamp.id, stamp: t.stamp, x: t.x, y: t.y });
+      this.spawnSmokeCloud({ id: -1, uid: '', baseId: t.stamp.id, stamp: t.stamp, x: t.x, y: t.y });
       return;
     }
     const prop = this.makeProp(t.stamp, spot.x, spot.y);
@@ -1026,7 +1443,14 @@ export class VillageLevel implements ActorWorld {
   update(dt: number): void {
     // Behaviours of every instance that has any (a behaviour may remove props, e.g. lifting one)
     for (const p of this.props.slice()) {
-      if (p.actor && this.props.includes(p)) p.actor.update(dt);
+      if (!p.actor || !this.props.includes(p) || this.isScripted(p)) continue;
+      if (this.isHeld(p)) p.actor.moving = false;
+      else p.actor.update(dt);
+    }
+    this.updateScriptedMoves(dt);
+    this.updateScriptedJumps(dt);
+    while (!this.sequenceActive && this.queuedSequences.length > 0) {
+      if (this.startSequence(this.queuedSequences.shift()!, null)) break;
     }
     if (this.fireflySystem) {
       this.pruneFireflies(this.fireflySystem);
@@ -1229,6 +1653,13 @@ export class VillageLevel implements ActorWorld {
         row = s.walk.rows?.[dir] ?? row;
         col = frame;
       }
+    } else if (this.scriptedJumps.has(p)) {
+      // Jump node: same hop as Seek Player's (jump pose if the sheet has one, sine arc per hop)
+      lift = this.scriptedLift(p);
+      if (s.jumpRow !== undefined) {
+        row = s.jumpRow;
+        col = s.walk?.cols?.[dir] ?? col;
+      }
     } else if (seek && seek.hopTimer > 0) {
       // Hop: jump pose (if the sheet has one) and a sine arc per hop
       const { hopTime, hopHeight } = seek.params;
@@ -1289,21 +1720,9 @@ export class VillageLevel implements ActorWorld {
       });
     }
 
-    // --- Layer 1: Flat Ground Decals (tufts & pebbles from tileset_village_abandoned.png) ---
-    for (const d of this.groundDecals) {
-      batcher.submit({
-        texture: this.texVillage,
-        layer: 1,
-        layerName: '1 · Ground Decals',
-        x: d.x,
-        y: d.y,
-        width: TILE,
-        height: TILE,
-        pivotX: 0,
-        pivotY: 0,
-        uv: uvFromTiles(this.texVillage, d.col, d.row, 1, 1),
-      });
-    }
+    // --- Layer 1: Deco layer (flat decorations from the deco sets, public/data/decosets/) ---
+    for (const d of this.decos) this.submitDeco(batcher, d);
+    if (__DEBUG__ && this.decoGhost) this.submitDeco(batcher, this.decoGhost, [1, 1, 1, 0.6]);
 
     // --- Layer 2: Fallback Blob Shadow (only used when master Lighting is turned OFF) ---
     const blobPl = this.player;

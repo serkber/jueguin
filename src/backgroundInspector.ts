@@ -1,24 +1,29 @@
 // __DEBUG__-only Scene → Inspector → Background tab: paints the scene's ground in the viewport.
 //
-// Two layers, edited with the same tools:
-//   Paint:     terrains. While the mouse moves over the ground, the result floats on the map (not applied yet).
+// Three layers:
+//   Paint:     terrains, picked from the palette in the Inspector or the radial menu. While the mouse moves over the ground, the result floats on the map (not applied yet).
 //              Edges are tiled by themselves (corner-based autotiling, src/groundTerrain.ts + the tileset's
 //              terrain file public/data/tilesets/<tileset>.json); an edge tile with no piece for its corner mix
 //              isn't painted (it keeps its tile: a hard cut, shown red). Holding the right button opens a radial
 //              menu around the cursor with every terrain, the ones that fit in that tile without hard cuts framed
 //              green: move toward one (it previews on the map) and release to pick it; release in the middle or
 //              Esc cancels. Erase paints the scene's most common terrain back.
+//   Decoration: the scene's deco layer (flat bushes, pebbles, stones... from a deco set, src/decoSets.ts). Pick a set
+//              and a deco in the Inspector; click places it centered on the cursor, dragging scatters more, Shift
+//              snaps to 8px. Erase (or the right button) removes the topmost deco under the cursor.
 //   Collision: background collision on the 8px collision grid, apart from the entities' own. Draw blocks, Erase
 //              (or the right button) frees.
-// Tools: Brush (size x size cells, drag), Rectangle / Ellipse (drag a box; filled, or an outline `size` cells
+// Paint / Collision tools: Brush (size x size cells, drag), Rectangle / Ellipse (drag a box; filled, or an outline `size` cells
 // thick), Line (drag; `size` cells wide). The viewport mouse is routed here by the DebugPanel while this tab is open
 // (edit mode only). Every stroke / shape is one undo step and marks the scene dirty (saved with Save).
 
 import { COLLISION_CELL, TILE, type VillageLevel } from './level';
+import { loadDecoSetIndex, type DecoDef, type DecoSet } from './decoSets';
+import type { SceneDeco } from './scene';
 import { loadTerrainSet, planTerrainPaintCells, terrainSetUrl, TerrainCorners, type TerrainPaintPlan, type TerrainSet } from './groundTerrain';
 import type { SpriteBatcher } from './spriteBatcher';
 
-type Layer = 'paint' | 'collision';
+type Layer = 'paint' | 'deco' | 'collision';
 type ShapeTool = 'brush' | 'rect' | 'ellipse' | 'line';
 type Tint = [number, number, number, number];
 type Cell = [number, number];
@@ -31,8 +36,18 @@ const TINT_GHOST: Tint = [1.0, 1.0, 1.0, 0.16];
 const TINT_GHOST_ERASE: Tint = [1.0, 0.35, 0.35, 0.3];
 /** Cells around the brush with no tile for the new edge: left as they are (a hard cut). */
 const TINT_UNPAINTABLE: Tint = [1.0, 0.25, 0.25, 0.35];
+/** Decoration: the deco the Erase tool would remove. */
+const TINT_DECO_ERASE: Tint = [1.0, 0.35, 0.35, 0.35];
 const TOOL_KEY = 'jueguin.background.tool.v1';
 const MAX_SIZE = 8;
+/** Decoration: Shift snaps the deco's top-left to this grid (px). */
+const DECO_SNAP = 8;
+
+const LAYERS: { id: Layer; label: string; title: string }[] = [
+  { id: 'paint', label: 'Paint Terrain', title: 'Paint terrains (hold right-click in the viewport: terrain menu)' },
+  { id: 'deco', label: 'Decoration', title: 'Place flat decorations (bushes, pebbles, stones...) on the deco layer' },
+  { id: 'collision', label: 'Collision', title: "Background collision (8px cells), apart from the entities' own" },
+];
 
 const TOOLS: { id: ShapeTool; label: string; title: string }[] = [
   { id: 'brush', label: 'Brush', title: 'Paint while dragging' },
@@ -47,6 +62,37 @@ const CSS = `
 #tab-background .bg-off { opacity: 0.35; }
 #tab-background .bg-note { font-size: 10.5px; color: var(--muted); line-height: 1.45; }
 #tab-background .bg-note b { color: #c9c9d1; font-weight: 600; }
+#tab-background .bg-layers { display: flex; gap: 0; margin-bottom: 8px; border: 1px solid var(--line-input); border-radius: 3px; overflow: hidden; }
+#tab-background .bg-layers .dbg-btn { flex: 1; border: 0; border-radius: 0; }
+#tab-background .bg-layers .dbg-btn + .dbg-btn { border-left: 1px solid var(--line-input); }
+#tab-background .bg-hint {
+  display: flex; align-items: center; gap: 8px; margin: 2px 0 8px; padding: 7px 9px;
+  border: 1px solid rgba(76, 217, 100, 0.45); border-left: 3px solid #4cd964; border-radius: 3px;
+  background: rgba(76, 217, 100, 0.08); color: #e4e4ea; font-size: 11.5px; line-height: 1.35;
+}
+#tab-background .bg-hint kbd {
+  flex-shrink: 0; padding: 2px 6px; border-radius: 3px; border: 1px solid rgba(76, 217, 100, 0.6);
+  background: rgba(76, 217, 100, 0.18); color: #b8f5c4; font: 600 10.5px/1.3 ui-monospace, Consolas, monospace;
+}
+#tab-background .bg-palette { display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 4px; }
+#tab-background .bg-swatch {
+  display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 4px 2px 3px; cursor: pointer;
+  background: var(--bg-input); border: 1px solid var(--line-input); border-radius: 3px; user-select: none;
+}
+#tab-background .bg-swatch:hover { background: var(--bg-hover); border-color: rgba(255, 255, 255, 0.22); }
+#tab-background .bg-swatch.sel { border-color: rgba(255, 255, 255, 0.85); background: #323238; }
+#tab-background .bg-swatch.sel span { color: #fff; }
+/* Paint: while the mouse is over the map, terrains that fit there without hard cuts are framed green, others dim */
+#tab-background .bg-palette.probing .bg-swatch { opacity: 0.4; }
+#tab-background .bg-palette.probing .bg-swatch.fits { opacity: 1; border-color: #4cd964; box-shadow: inset 0 0 0 1px #4cd964; }
+#tab-background .bg-palette.probing .bg-swatch.fits.sel { box-shadow: inset 0 0 0 1px #4cd964, 0 0 0 1px #fff; }
+#tab-background .bg-palette.probing .bg-swatch.fits span { color: #b8f5c4; }
+#tab-background .bg-swatch canvas { width: 36px; height: 36px; image-rendering: pixelated; display: block; }
+#tab-background .bg-swatch span {
+  max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: var(--muted);
+}
+#tab-background .bg-set-row { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+#tab-background .bg-set-row select { flex: 1; }
 .bg-radial { position: fixed; z-index: 1000; width: 0; height: 0; pointer-events: none; }
 .bg-radial-item {
   position: absolute; box-sizing: content-box; width: 36px; height: 36px; margin: -20px 0 0 -20px;
@@ -112,8 +158,22 @@ export class BackgroundInspector {
   private filled = true;
   private erase = false;
   private terrainId = '';
-  /** Draw the scene's entities while this tab is open (off: only the ground, to paint under them). */
-  private showEntities = true;
+  /** Hide the scene's entities while this tab is open (only the ground, to paint under them). */
+  private hideEntities = false;
+
+  /** Decoration: deco sets (index), the open one and the picked deco. */
+  private decoSetIds: string[] = [];
+  private decoSetId = '';
+  private decoId = '';
+  /** Decoration: images of the deco sets, for the palette. */
+  private readonly decoImages = new Map<string, HTMLImageElement>();
+  /** Decoration: where the current drag placed its last deco (scattering keeps one deco size apart). */
+  private lastDeco: { x: number; y: number } | null = null;
+  /** Paint: palette swatches by terrain id, and the cells the fit highlight was last computed for. */
+  private terrainSwatches = new Map<string, HTMLElement>();
+  private fitsKey = '';
+  /** Shift held during the last mouse event (Decoration snaps to 8px). */
+  private shift = false;
 
   private set: TerrainSet | null = null;
   private setUrl = '';
@@ -157,20 +217,26 @@ export class BackgroundInspector {
     try {
       const saved = JSON.parse(localStorage.getItem(TOOL_KEY) ?? '{}') as {
         layer?: string; tool?: string; size?: number; filled?: boolean; terrain?: string; showEntities?: boolean;
+        hideEntities?: boolean; decoSet?: string; deco?: string;
       };
       // Older prefs kept the layer in `tool`
       if (saved.layer === 'collision' || saved.tool === 'collision') this.layer = 'collision';
+      else if (saved.layer === 'deco') this.layer = 'deco';
       if (TOOLS.some((t) => t.id === saved.tool)) this.tool = saved.tool as ShapeTool;
       if (typeof saved.size === 'number') this.size = Math.max(1, Math.min(MAX_SIZE, Math.round(saved.size)));
       if (typeof saved.filled === 'boolean') this.filled = saved.filled;
       if (typeof saved.terrain === 'string') this.terrainId = saved.terrain;
-      if (typeof saved.showEntities === 'boolean') this.showEntities = saved.showEntities;
+      if (typeof saved.hideEntities === 'boolean') this.hideEntities = saved.hideEntities;
+      else if (typeof saved.showEntities === 'boolean') this.hideEntities = !saved.showEntities;
+      if (typeof saved.decoSet === 'string') this.decoSetId = saved.decoSet;
+      if (typeof saved.deco === 'string') this.decoId = saved.deco;
     } catch {
       // Defaults
     }
     this.applyEntityVisibility();
     this.render();
     void this.loadAssets();
+    void this.loadDecoSets();
   }
 
   /** Set by the DebugPanel: the tab is visible (overlay drawn, viewport mouse routed here). */
@@ -186,6 +252,7 @@ export class BackgroundInspector {
       this.stroke = null;
       this.closeMenu(false);
       this.clearPreview();
+      this.level.decoGhost = null;
     }
   }
 
@@ -198,9 +265,9 @@ export class BackgroundInspector {
     void this.loadAssets();
   }
 
-  /** Entities are hidden only in edit mode while this tab is open with `Show entities` off. */
+  /** Entities are hidden only in edit mode while this tab is open with `Hide entities` on. */
   private applyEntityVisibility(): void {
-    this.level.hideEntities = () => this.isActive && !this.showEntities && this.hooks.isEditing();
+    this.level.hideEntities = () => this.isActive && this.hideEntities && this.hooks.isEditing();
   }
 
   get stroking(): boolean {
@@ -267,9 +334,10 @@ export class BackgroundInspector {
 
   // --- Viewport input (routed by the DebugPanel) ---
 
-  setHover(world: { x: number; y: number } | null): void {
+  setHover(world: { x: number; y: number } | null, shift = false): void {
     if (this.menu) return; // the menu previews its own tile
     this.hover = world;
+    this.shift = shift;
     this.updateGhost();
   }
 
@@ -277,9 +345,19 @@ export class BackgroundInspector {
    * Left button: draws (or erases, with Erase on). Right button: terrain menu (Paint) or erases (Collision).
    * `client`: the mouse in page pixels (places the menu).
    */
-  beginStroke(world: { x: number; y: number }, button: number, client?: { x: number; y: number }): void {
+  beginStroke(world: { x: number; y: number }, button: number, client?: { x: number; y: number }, shift = false): void {
     if (!this.hooks.isEditing() || this.menu || this.stroke) return;
     const right = button === 2;
+    this.shift = shift;
+    if (this.layer === 'deco') {
+      const cell = this.cellOf(world);
+      this.stroke = { erase: this.erase || right, start: cell, end: cell, lastX: world.x, lastY: world.y, base: '' };
+      this.hover = world;
+      this.lastDeco = null;
+      this.decoStrokeAt(world);
+      this.updateGhost(true);
+      return;
+    }
     if (right && this.layer === 'paint') {
       if (client) this.openMenu(world, client);
       return;
@@ -292,10 +370,16 @@ export class BackgroundInspector {
     this.updateGhost(true);
   }
 
-  strokeTo(world: { x: number; y: number }): void {
+  strokeTo(world: { x: number; y: number }, shift = false): void {
     const s = this.stroke;
     if (!s) return;
     this.hover = world;
+    this.shift = shift;
+    if (this.layer === 'deco') {
+      this.decoStrokeAt(world);
+      this.updateGhost();
+      return;
+    }
     const cell = this.cellOf(world);
     if (this.tool === 'brush') {
       // Every cell between the last two mouse events, so fast drags leave no holes
@@ -311,8 +395,9 @@ export class BackgroundInspector {
   endStroke(): void {
     const s = this.stroke;
     if (!s) return;
-    if (this.tool !== 'brush') this.apply(this.shapeCells(s.start, s.end));
+    if (this.tool !== 'brush' && this.layer !== 'deco') this.apply(this.shapeCells(s.start, s.end));
     this.stroke = null;
+    this.lastDeco = null;
     this.updateGhost(true);
   }
 
@@ -330,6 +415,75 @@ export class BackgroundInspector {
       this.hooks.onEdited();
       if (this.layer === 'collision') this.renderCollisionStats();
     }
+  }
+
+  // --- Decoration ---
+
+  private get decoSet(): DecoSet | undefined {
+    return this.level.getDecoSet(this.decoSetId);
+  }
+
+  private get decoDef(): DecoDef | undefined {
+    return this.decoSet?.byId.get(this.decoId);
+  }
+
+  /** The picked deco placed centered on `world` (top-left snapped to whole px, or 8px with Shift). */
+  private decoAt(world: { x: number; y: number }): SceneDeco | null {
+    const def = this.decoDef;
+    if (!def) return null;
+    const snap = (v: number) => (this.shift ? Math.round(v / DECO_SNAP) * DECO_SNAP : Math.round(v));
+    return { set: this.decoSetId, id: def.id, x: snap(world.x - def.w / 2), y: snap(world.y - def.h / 2) };
+  }
+
+  /** Decoration stroke step: places the picked deco (one deco size apart while dragging) or erases under the cursor. */
+  private decoStrokeAt(world: { x: number; y: number }): void {
+    const s = this.stroke;
+    if (!s) return;
+    const lv = this.level;
+    if (world.x < 0 || world.y < 0 || world.x >= lv.worldWidth || world.y >= lv.worldHeight) return;
+    if (s.erase) {
+      if (lv.removeDeco(lv.decoAt(world.x, world.y))) this.decoEdited();
+      return;
+    }
+    const d = this.decoAt(world);
+    const def = this.decoDef;
+    if (!d || !def) return;
+    const last = this.lastDeco;
+    if (last && Math.abs(d.x - last.x) < def.w && Math.abs(d.y - last.y) < def.h) return;
+    lv.addDeco(d);
+    this.lastDeco = { x: d.x, y: d.y };
+    this.decoEdited();
+  }
+
+  private decoEdited(): void {
+    this.hooks.onEdited();
+    this.renderDecoStats();
+  }
+
+  /** Reads the deco set index, then opens the saved (or first) set. */
+  private async loadDecoSets(): Promise<void> {
+    this.decoSetIds = await loadDecoSetIndex();
+    if (!this.decoSetIds.includes(this.decoSetId)) this.decoSetId = this.decoSetIds[0] ?? '';
+    await this.openDecoSet(this.decoSetId);
+  }
+
+  private async openDecoSet(id: string): Promise<void> {
+    this.decoSetId = id;
+    const set = id ? await this.level.requestDecoSet(id) : null;
+    if (set && !this.decoImages.has(set.image)) {
+      const img = new Image();
+      img.src = set.image;
+      try {
+        await img.decode();
+        this.decoImages.set(set.image, img);
+      } catch {
+        // Palette shows empty swatches
+      }
+    }
+    if (this.decoSetId !== id) return;
+    if (set && !set.byId.has(this.decoId)) this.decoId = set.decos[0]?.id ?? '';
+    this.render();
+    this.updateGhost(true);
   }
 
   /** The scene's most common terrain (what Erase paints back on the Paint layer). */
@@ -376,8 +530,19 @@ export class BackgroundInspector {
     if (!this.isActive || !h || !this.hooks.isEditing()) {
       this.ghost = [];
       this.clearPreview();
+      this.level.decoGhost = null;
+      // Mouse off the canvas (e.g. on its way to the palette): keep the last highlight so it can still be read
+      if (!this.isActive || !this.hooks.isEditing()) this.updateFits(null);
       return;
     }
+    if (this.layer === 'deco') {
+      this.ghost = [];
+      this.clearPreview();
+      const erase = this.stroke ? this.stroke.erase : this.erase;
+      this.level.decoGhost = erase ? null : this.decoAt(h);
+      return;
+    }
+    this.level.decoGhost = null;
     const s = this.stroke;
     const here = this.cellOf(h);
     // While dragging a shape: the shape so far; otherwise what one click would draw here
@@ -388,12 +553,31 @@ export class BackgroundInspector {
       this.clearPreview();
       return;
     }
+    if (!s) this.updateFits(this.tool === 'brush' ? this.brushCells(here[0], here[1]) : [here], force);
     const id = (s ? s.erase : this.erase) ? (s?.base || this.baseTerrain()) : this.terrainId;
     const key = `${id}|${this.ghost.map((c) => c.join(',')).join(';')}`;
     if (!force && this.preview?.key === key) return;
     const plan = this.planCells(id, this.ghost);
     this.preview = plan ? { plan, key } : null;
     this.level.setGroundPreview(plan?.cells ?? null);
+  }
+
+  /**
+   * Paint palette: frames green the terrains that fit `cells` (what one click paints under the mouse) without hard
+   * cuts, and dims the rest; null clears it (mouse off the map).
+   */
+  private updateFits(cells: Cell[] | null, force = false): void {
+    const grid = this.root.querySelector<HTMLElement>('#bg-terrains');
+    const key = cells ? cells.map((c) => c.join(',')).join(';') : '';
+    if (!grid || (!force && key === this.fitsKey)) return;
+    this.fitsKey = key;
+    const [c0, r0] = cells?.[0] ?? [-1, -1];
+    const onMap = cells !== null && c0 >= 0 && r0 >= 0 && c0 < this.level.mapCols && r0 < this.level.mapRows;
+    grid.classList.toggle('probing', onMap);
+    for (const [id, el] of this.terrainSwatches) {
+      const plan = onMap ? this.planCells(id, cells!) : null;
+      el.classList.toggle('fits', !!plan && plan.blocked.length === 0);
+    }
   }
 
   private clearPreview(): void {
@@ -526,6 +710,7 @@ export class BackgroundInspector {
     if (o) {
       this.terrainId = o.id;
       this.savePrefs();
+      this.render(); // the Inspector palette shows the pick
     }
     this.updateGhost(true);
   }
@@ -574,6 +759,23 @@ export class BackgroundInspector {
     }
 
     if (!this.hover || this.menu) return;
+    if (this.layer === 'deco') {
+      const erase = this.stroke ? this.stroke.erase : this.erase;
+      if (erase) {
+        const i = this.level.decoAt(this.hover.x, this.hover.y);
+        const d = this.level.getDecos()[i];
+        const size = d ? this.level.decoSize(d) ?? { w: TILE, h: TILE } : null;
+        if (d && size) {
+          rect(d.x, d.y, size.w, size.h, TINT_DECO_ERASE);
+          outline(d.x, d.y, size.w, size.h, TINT_BRUSH_ERASE);
+        }
+      } else {
+        const g = this.level.decoGhost;
+        const size = g ? this.level.decoSize(g) : null;
+        if (g && size) outline(g.x, g.y, size.w, size.h, TINT_BRUSH);
+      }
+      return;
+    }
     const u = this.unit;
     const erase = this.stroke ? this.stroke.erase : this.erase;
     if (this.tool === 'brush' && this.ghost.length > 0) {
@@ -623,7 +825,7 @@ export class BackgroundInspector {
   private savePrefs(): void {
     localStorage.setItem(TOOL_KEY, JSON.stringify({
       layer: this.layer, tool: this.tool, size: this.size, filled: this.filled, terrain: this.terrainId,
-      showEntities: this.showEntities,
+      hideEntities: this.hideEntities, decoSet: this.decoSetId, deco: this.decoId,
     }));
   }
 
@@ -636,21 +838,16 @@ export class BackgroundInspector {
       ? `<div class="bg-note">No terrain file for this tileset (<span class="mono">${esc(terrainSetUrl(this.level.groundTilesetUrl))}</span>).
           Generate it with <span class="mono">python tools/build-tileset-terrains.py</span>.</div>`
       : '';
-
-    this.root.innerHTML = `
-      <div class="dbg-sec">
-        <div class="sec-title"><span>Background</span></div>
+    const drawTitle = this.layer === 'paint' ? 'Paint the picked terrain' : this.layer === 'deco' ? 'Place the picked deco' : 'Block cells';
+    const eraseTitle = this.layer === 'paint'
+      ? "Paint the scene's most common terrain back"
+      : this.layer === 'deco' ? 'Remove the deco under the cursor (also the right button)' : 'Free cells (also the right button)';
+    const modeRow = `
         <div class="bg-tools">
-          ${btn('data-layer', 'paint', this.layer === 'paint', 'Paint', 'Paint terrains (right-click in the viewport: terrain palette)')}
-          ${btn('data-layer', 'collision', this.layer === 'collision', 'Collision', "Background collision (8px cells), apart from the entities' own")}
-        </div>
-        <label class="chk-row" title="Draw the scene's entities while this tab is open (off: only the ground, to paint under them)">
-          <input id="bg-show-entities" type="checkbox" ${this.showEntities ? 'checked' : ''} />
-          <span>Show entities</span>
-        </label>
-        ${this.layer === 'paint' ? '<div class="bg-note"><b>Right-click</b> in the viewport shows the terrain palette.</div>' : ''}
-        ${missingSet}
-      </div>
+          ${btn('data-mode', 'draw', !this.erase, 'Draw', drawTitle)}
+          ${btn('data-mode', 'erase', this.erase, 'Erase', eraseTitle)}
+        </div>`;
+    const toolSec = `
       <div class="dbg-sec">
         <div class="sec-title"><span>Tool</span></div>
         <div class="bg-tools">${TOOLS.map((t) => btn('data-shape', t.id, this.tool === t.id, t.label, t.title)).join('')}</div>
@@ -664,18 +861,63 @@ export class BackgroundInspector {
             <input id="bg-filled" type="checkbox" ${this.filled ? 'checked' : ''} />
             <span>Filled</span>
           </label>` : ''}
-        <div class="bg-tools">
-          ${btn('data-mode', 'draw', !this.erase, 'Draw', this.layer === 'paint' ? 'Paint the picked terrain' : 'Block cells')}
-          ${btn('data-mode', 'erase', this.erase, 'Erase', this.layer === 'paint' ? "Paint the scene's most common terrain back" : 'Free cells (also the right button)')}
-        </div>
+        ${modeRow}
+        ${this.layer === 'paint' && this.erase ? `<div class="bg-note">Erase paints <b>${esc(this.set?.get(this.baseTerrain())?.name ?? this.baseTerrain())}</b> back (the scene's most common terrain).</div>` : ''}
+      </div>`;
+
+    let layerHtml = '';
+    if (this.layer === 'paint') {
+      layerHtml = `
+      <div class="dbg-sec">
+        <div class="sec-title"><span>Terrain</span></div>
+        <div class="bg-hint"><kbd>Hold Right-click</kbd><span>in the viewport opens the terrain menu right where you paint. Terrains framed <b>green</b> fit under the mouse without hard cuts.</span></div>
+        ${missingSet}
+        <div id="bg-terrains" class="bg-palette"></div>
       </div>
-      ${this.layer === 'collision' ? `
+      ${toolSec}`;
+    } else if (this.layer === 'deco') {
+      const set = this.decoSet;
+      layerHtml = `
+      <div class="dbg-sec">
+        <div class="sec-title"><span>Deco set</span></div>
+        <div class="bg-set-row">
+          <select id="bg-deco-set" title="Spritesheet the decorations come from (public/data/decosets/)">
+            ${this.decoSetIds.map((id) => `<option value="${esc(id)}" ${id === this.decoSetId ? 'selected' : ''}>${esc(this.level.getDecoSet(id)?.name ?? id)}</option>`).join('')}
+          </select>
+        </div>
+        ${this.decoSetIds.length === 0 ? '<div class="bg-note">No deco sets (<span class="mono">public/data/decosets/index.json</span>).</div>' : ''}
+        <div class="bg-hint"><kbd>Click</kbd><span>places the deco, <b>drag</b> scatters more, <b>Shift</b> snaps to 8px, <b>right-click</b> removes.</span></div>
+        <div id="bg-decos" class="bg-palette">${set ? '' : '<div class="bg-note">Loading&hellip;</div>'}</div>
+      </div>
+      <div class="dbg-sec">
+        <div class="sec-title"><span>Tool</span></div>
+        ${modeRow}
+        <div class="btn-row">
+          <button id="bg-deco-clear" class="dbg-btn mini" title="Remove every deco of this scene">Clear all</button>
+          <span id="bg-deco-stats" class="bg-note"></span>
+        </div>
+      </div>`;
+    } else {
+      layerHtml = `
+      ${toolSec}
       <div class="dbg-sec">
         <div class="btn-row">
           <button id="bg-col-clear" class="dbg-btn mini" title="Free every background collision cell">Clear all</button>
           <span id="bg-col-stats" class="bg-note"></span>
         </div>
-      </div>` : ''}`;
+      </div>`;
+    }
+
+    this.root.innerHTML = `
+      <div class="dbg-sec">
+        <div class="sec-title"><span>Background</span></div>
+        <div class="bg-layers">${LAYERS.map((l) => btn('data-layer', l.id, this.layer === l.id, l.label, l.title)).join('')}</div>
+        <label class="chk-row" title="Hide the scene's entities while this tab is open (only the ground, to paint under them)">
+          <input id="bg-hide-entities" type="checkbox" ${this.hideEntities ? 'checked' : ''} />
+          <span>Hide entities</span>
+        </label>
+      </div>
+      ${layerHtml}`;
 
     const changed = () => {
       this.savePrefs();
@@ -694,15 +936,15 @@ export class BackgroundInspector {
       this.erase = b.dataset.mode === 'erase';
       changed();
     }));
-    const size = this.root.querySelector<HTMLInputElement>('#bg-size')!;
-    size.addEventListener('input', () => {
+    const size = this.root.querySelector<HTMLInputElement>('#bg-size');
+    size?.addEventListener('input', () => {
       this.size = Number(size.value);
       this.root.querySelector('#bg-size-val')!.textContent = String(this.size);
       this.savePrefs();
       this.updateGhost(true);
     });
-    this.root.querySelector<HTMLInputElement>('#bg-show-entities')!.addEventListener('change', (e) => {
-      this.showEntities = (e.target as HTMLInputElement).checked;
+    this.root.querySelector<HTMLInputElement>('#bg-hide-entities')!.addEventListener('change', (e) => {
+      this.hideEntities = (e.target as HTMLInputElement).checked;
       this.applyEntityVisibility();
       this.savePrefs();
     });
@@ -717,7 +959,90 @@ export class BackgroundInspector {
       if (any) this.hooks.onEdited();
       this.renderCollisionStats();
     });
+    this.root.querySelector<HTMLSelectElement>('#bg-deco-set')?.addEventListener('change', (e) => {
+      void this.openDecoSet((e.target as HTMLSelectElement).value).then(() => this.savePrefs());
+    });
+    this.root.querySelector('#bg-deco-clear')?.addEventListener('click', () => {
+      if (this.level.clearDecos()) this.decoEdited();
+    });
+    this.renderTerrainPalette();
+    this.renderDecoPalette();
     this.renderCollisionStats();
+    this.renderDecoStats();
+  }
+
+  /** Paint: every terrain as a swatch (related ones next to each other); click picks it. */
+  private renderTerrainPalette(): void {
+    this.terrainSwatches.clear();
+    this.fitsKey = '';
+    const host = this.root.querySelector<HTMLElement>('#bg-terrains');
+    const set = this.set;
+    if (!host || !set) return;
+    for (const id of this.terrainOrder()) {
+      const t = set.get(id)!;
+      const sw = this.swatch(t.name, id === this.terrainId);
+      const cv = sw.querySelector('canvas')!;
+      cv.width = TILE;
+      cv.height = TILE;
+      cv.style.background = t.color;
+      this.drawTile(cv, t.tile);
+      sw.addEventListener('click', () => {
+        this.terrainId = id;
+        this.erase = false;
+        this.savePrefs();
+        this.render();
+        this.updateGhost(true);
+      });
+      host.appendChild(sw);
+      this.terrainSwatches.set(id, sw);
+    }
+  }
+
+  /** Decoration: every deco of the open set as a swatch; click picks it. */
+  private renderDecoPalette(): void {
+    const host = this.root.querySelector<HTMLElement>('#bg-decos');
+    const set = this.decoSet;
+    if (!host || !set) return;
+    const img = this.decoImages.get(set.image);
+    for (const d of set.decos) {
+      const sw = this.swatch(d.name, d.id === this.decoId);
+      const cv = sw.querySelector('canvas')!;
+      // Square canvas so every deco keeps its proportions in the 36px box
+      const side = Math.max(d.w, d.h);
+      cv.width = side;
+      cv.height = side;
+      if (img) {
+        const ctx = cv.getContext('2d')!;
+        ctx.imageSmoothingEnabled = false;
+        ctx.drawImage(img, d.x, d.y, d.w, d.h, Math.floor((side - d.w) / 2), Math.floor((side - d.h) / 2), d.w, d.h);
+      }
+      sw.addEventListener('click', () => {
+        this.decoId = d.id;
+        this.erase = false;
+        this.savePrefs();
+        this.render();
+        this.updateGhost(true);
+      });
+      host.appendChild(sw);
+    }
+  }
+
+  private swatch(name: string, selected: boolean): HTMLElement {
+    const sw = document.createElement('div');
+    sw.className = `bg-swatch${selected ? ' sel' : ''}`;
+    sw.title = name;
+    sw.appendChild(document.createElement('canvas'));
+    const label = document.createElement('span');
+    label.textContent = name;
+    sw.appendChild(label);
+    return sw;
+  }
+
+  private renderDecoStats(): void {
+    const el = this.root.querySelector('#bg-deco-stats');
+    if (!el) return;
+    const n = this.level.getDecos().length;
+    el.textContent = `${n} deco${n === 1 ? '' : 's'} in this scene`;
   }
 
   private renderCollisionStats(): void {

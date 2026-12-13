@@ -1,6 +1,6 @@
 // __DEBUG__-only Scene editor session: which scene is open, Unity-style Play / Pause / Reset / Stop, and explicit
 // Save (Ctrl+S) / Discard of the scene file (public/data/scenes/<id>.json) and of the base entities edited in the
-// Inspector (public/data/entities.json).
+// Inspector (public/data/entities.json), and of the global variables of the Variables tab, Global (public/data/variables.json).
 //
 //   Edit (stopped): the world is frozen; select / move / add entities (the player is one of them), tune the lighting.
 //   Play:  snapshots the scene, then runs it with the camera following the player (if the scene has one).
@@ -40,6 +40,7 @@ import {
 import type { SpriteBatcher } from './spriteBatcher';
 import type { TopbarSlots } from './topbar';
 import { UndoHistory, isTextEditing } from './undoHistory';
+import { loadVariablesForEditor, saveVariablesFile, type VariableDef } from './variables';
 
 export type SceneMode = 'edit' | 'play' | 'pause';
 
@@ -47,13 +48,16 @@ export type SceneMode = 'edit' | 'play' | 'pause';
 interface HistoryEntry {
   data: SceneData;
   entities: EntityDef[];
+  /** Declared global variables (public/data/variables.json, Variables tab, Global). */
+  variables: VariableDef[];
   sceneKey: string;
   entitiesKey: string;
+  variablesKey: string;
   sel: number;
 }
 
 function sameState(a: HistoryEntry, b: HistoryEntry): boolean {
-  return a.sceneKey === b.sceneKey && a.entitiesKey === b.entitiesKey;
+  return a.sceneKey === b.sceneKey && a.entitiesKey === b.entitiesKey && a.variablesKey === b.variablesKey;
 }
 
 /** Quiet time after the last edit before it becomes an undo step (when no mouse button is held). */
@@ -96,6 +100,7 @@ export class SceneSession {
   /** Comparison keys of the scene file and entities.json as they are on disk (dirty = the current state differs). */
   private savedSceneKey = '';
   private savedEntitiesKey = '';
+  private savedVariablesKey = '';
   private commitTimer = 0;
   /** An edit happened since the last undo step. */
   private commitPending = false;
@@ -159,11 +164,15 @@ export class SceneSession {
     const data = await loadSceneData(id);
     // Unsaved base entity edits are dropped too (scene switch / Discard confirmed losing them)
     const entities = this.savedEntitiesKey && this.entitiesKey() !== this.savedEntitiesKey ? await loadEntitiesAsync() : null;
+    // Same for unsaved variable edits
+    const variables = this.savedVariablesKey && this.variablesKey() !== this.savedVariablesKey ? await loadVariablesForEditor() : null;
     if (this.mode !== 'edit') this.hooks.onPlayStopped();
     this.sceneId = id;
     this.mode = 'edit';
     this.snapshot = null;
     if (entities) this.level.replaceEntityDefs(entities);
+    if (variables) this.level.variables.setDefs(variables);
+    this.level.variables.reset();
     this.apply(data);
     this.watchSelection();
     this.cancelCommit();
@@ -171,6 +180,8 @@ export class SceneSession {
     this.history = new UndoHistory(entry);
     this.savedSceneKey = entry.sceneKey;
     this.savedEntitiesKey = entry.entitiesKey;
+    this.savedVariablesKey = entry.variablesKey;
+    this.panel?.variables.refresh();
     this.camera.followPlayer = false;
     const pl = this.level.player;
     this.camera.snapImmediate(pl ? pl.x : this.level.worldWidth * 0.5, pl ? pl.y - 6 : this.level.worldHeight * 0.5);
@@ -272,6 +283,12 @@ export class SceneSession {
   async save(): Promise<void> {
     if (this.mode !== 'edit') return;
     this.flushCommit();
+    // Bad variable names (Variables tab) would be dropped on load: nothing is written until they're fixed
+    const bad = this.panel?.variables.problem();
+    if (bad) {
+      this.elStatus.textContent = `Not saved: ${bad}`;
+      return;
+    }
     this.elStatus.textContent = 'Saving...';
     const entry = this.captureEntry();
     const saved: string[] = [];
@@ -283,6 +300,15 @@ export class SceneSession {
       }
       this.savedEntitiesKey = entry.entitiesKey;
       saved.push('entities.json');
+    }
+    if (entry.variablesKey !== this.savedVariablesKey) {
+      const res = await saveVariablesFile(entry.variables);
+      if (!res.ok) {
+        this.elStatus.textContent = `Save failed (variables.json): ${res.error ?? 'unknown'}`;
+        return;
+      }
+      this.savedVariablesKey = entry.variablesKey;
+      saved.push('variables.json');
     }
     const res = await saveSceneData(entry.data);
     if (!res.ok) {
@@ -297,14 +323,14 @@ export class SceneSession {
 
   async discard(): Promise<void> {
     if (this.mode !== 'edit' || !this.dirty) return;
-    if (!window.confirm('Discard unsaved changes (scene and base entities) and reload them from disk?')) return;
+    if (!window.confirm('Discard unsaved changes (scene, base entities and variables) and reload them from disk?')) return;
     await this.open(this.sceneId);
   }
 
   /** Create New Scene: asks for a name and a size, writes the scene file + index.json, then opens it. */
   async createScene(): Promise<void> {
     if (this.mode !== 'edit') return;
-    if (this.dirty && !window.confirm('There are unsaved changes (scene or base entities). Create a new scene and lose them?')) return;
+    if (this.dirty && !window.confirm('There are unsaved changes (scene, base entities or variables). Create a new scene and lose them?')) return;
     const name = window.prompt('New scene name:', 'New Scene')?.trim();
     if (!name) return;
     const sizeTxt = window.prompt('Size in tiles (columns x rows):', `${this.level.mapCols}x${this.level.mapRows}`);
@@ -337,7 +363,7 @@ export class SceneSession {
       size: { cols, rows },
       lighting: cloneSceneData(current).lighting,
       ground: { tileset, tilesetColumns: current.ground.tilesetColumns, tiles, ...(terrain ? { terrain } : {}) },
-      decals: [],
+      decos: [],
       entities: this.level.getEntityDef(PLAYER_ENTITY_ID)
         ? [{ entity: PLAYER_ENTITY_ID, x: Math.round(cols * 8), y: Math.round(rows * 8) }]
         : [],
@@ -435,20 +461,29 @@ export class SceneSession {
     return JSON.stringify(defs);
   }
 
+  /** Comparison key of the declared variables, as variables.json would get them. */
+  private variablesKey(defs: readonly VariableDef[] = this.level.variables.defs): string {
+    return JSON.stringify(defs);
+  }
+
   private captureEntry(): HistoryEntry {
     const data = cloneSceneData(this.serialize());
     const entities = this.level.getEntityDefs().map(cloneEntity);
+    const variables = this.level.variables.defs.map((v) => ({ ...v }));
     return {
       data,
       entities,
+      variables,
       sceneKey: this.sceneKey(data),
       entitiesKey: this.entitiesKey(entities),
+      variablesKey: this.variablesKey(variables),
       sel: this.selectedIndex(),
     };
   }
 
   private isDirty(entry: HistoryEntry): boolean {
-    return entry.sceneKey !== this.savedSceneKey || entry.entitiesKey !== this.savedEntitiesKey;
+    return entry.sceneKey !== this.savedSceneKey || entry.entitiesKey !== this.savedEntitiesKey
+      || entry.variablesKey !== this.savedVariablesKey;
   }
 
   private scheduleCommit(delayMs: number): void {
@@ -487,6 +522,8 @@ export class SceneSession {
     const name = this.level.sceneName;
     // Bases first: the scene's instances resolve their base entity by id
     this.level.replaceEntityDefs(entry.entities.map(cloneEntity));
+    this.level.variables.setDefs(entry.variables);
+    this.panel?.variables.refresh();
     this.apply(cloneSceneData(entry.data));
     lt.pointLightX = point.x;
     lt.pointLightY = point.y;
@@ -553,7 +590,7 @@ export class SceneSession {
       <button id="sc-undo" class="tb-btn" title="Undo (Ctrl+Z)" disabled>&#8630;</button>
       <button id="sc-redo" class="tb-btn" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" disabled>&#8631;</button>
       <span id="sc-status" class="save-pill">Saved</span>
-      <button id="sc-save" class="tb-btn" title="Save the scene (public/data/scenes/<scene>.json) and edited base entities (public/data/entities.json) (Ctrl+S)">Save</button>
+      <button id="sc-save" class="tb-btn" title="Save the scene (public/data/scenes/<scene>.json), edited base entities (public/data/entities.json) and variables (public/data/variables.json) (Ctrl+S)">Save</button>
       <button id="sc-discard" class="tb-btn" title="Discard unsaved changes and reload the scene and base entities from disk" disabled>Discard</button>`;
 
     const q = <T extends HTMLElement>(id: string) => slots.root.querySelector<T>(`#${id}`)!;
@@ -590,7 +627,7 @@ export class SceneSession {
     this.elRedo.addEventListener('click', () => this.redo());
     this.elScene.addEventListener('change', () => {
       const next = this.elScene.value;
-      if (this.dirty && !window.confirm('There are unsaved changes (scene or base entities). Switch anyway and lose them?')) {
+      if (this.dirty && !window.confirm('There are unsaved changes (scene, base entities or variables). Switch anyway and lose them?')) {
         this.elScene.value = this.sceneId;
         return;
       }

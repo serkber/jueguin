@@ -1,5 +1,6 @@
 import './projectBoot';
 import { initGpu, resizeCanvasToDisplay } from './gpu';
+import { installDockViewport } from './dockViewport';
 import { clearErrors, installGlobalErrorHandlers, reportError } from './errorOverlay';
 import { Camera2D } from './camera';
 import { SpriteBatcher } from './spriteBatcher';
@@ -10,8 +11,9 @@ import { Builder } from './actor';
 import { TextRenderer } from './textRenderer';
 import { LOCATION_TITLE_STYLE_ID, LocationTitle } from './locationTitle';
 import { DEFAULT_TEXT_FONT, defaultTextStyle, loadTextStyles, type TextStyleDef } from './textStyles';
-import { loadDialoguesFile } from './dialogues';
-import { DialogueHud } from './dialogueHud';
+import { loadSequencesFile } from './sequences';
+import { SequencePlayer } from './sequencePlayer';
+import { loadVariablesFile, loadVariablesForEditor } from './variables';
 import { loadSceneData, loadSceneIndex } from './scene';
 import { SceneSession } from './sceneSession';
 import { initLightingPresets, normalizeLightingSettings } from './lightingPresets';
@@ -51,6 +53,7 @@ async function main() {
     installGlobalErrorHandlers(abortController.signal);
   }
 
+  installDockViewport();
   const canvas = document.querySelector<HTMLCanvasElement>('#game')!;
   const hud = __DEBUG__ ? document.querySelector<HTMLDivElement>('#hud') : null;
 
@@ -109,25 +112,35 @@ async function main() {
     }
   };
 
-  const fetchDialoguesData = async () => {
+  const fetchSequencesData = async () => {
     try {
       return __DEBUG__
-        ? await loadDialoguesFile('/__api/dialogues').catch(() => loadDialoguesFile())
-        : await loadDialoguesFile();
+        ? await loadSequencesFile('/__api/sequences').catch(() => loadSequencesFile())
+        : await loadSequencesFile();
     } catch (err) {
-      console.warn('[Dialogues] Failed to load dialogues.json:', err);
-      return { version: 1 as const, participants: [], dialogues: [] };
+      console.warn('[Sequences] Failed to load sequences.json:', err);
+      return { version: 1 as const, participants: [], sequences: [] };
     }
   };
 
-  const [initialStyles, initialDialogues] = await Promise.all([fetchAllTextStyles(), fetchDialoguesData()]);
+  const fetchVariables = async () => {
+    try {
+      return __DEBUG__ ? await loadVariablesForEditor() : (await loadVariablesFile()).variables;
+    } catch (err) {
+      console.warn('[Variables] Failed to load variables.json:', err);
+      return [];
+    }
+  };
+
+  const [initialStyles, initialSequences, initialVariables] = await Promise.all([fetchAllTextStyles(), fetchSequencesData(), fetchVariables()]);
+  level.variables.setDefs(initialVariables);
   let locationTitleStyle = initialStyles.find((s) => s.id === LOCATION_TITLE_STYLE_ID)
     ?? defaultTextStyle(LOCATION_TITLE_STYLE_ID, 'Location title');
   await ensureTextRenderer(locationTitleStyle.font || DEFAULT_TEXT_FONT);
   await ensureTextRenderer(DEFAULT_TEXT_FONT);
   if (disposed) return;
 
-  const dialogueHud = new DialogueHud(
+  const sequencePlayer = new SequencePlayer(
     gpu.device,
     gpu.format,
     canvas,
@@ -135,16 +148,22 @@ async function main() {
     ensureTextRenderer,
     abortController.signal,
   );
-  dialogueHud.setData(initialDialogues, initialStyles);
+  sequencePlayer.setData(initialSequences, initialStyles);
+  sequencePlayer.variables = level.variableStores;
+  // Action nodes act on the current scene's instances, only when the sequence belongs to this scene (or to none)
+  sequencePlayer.actions = {
+    runAction: (dlg, node) => (dlg.scene && dlg.scene !== level.sceneId ? null : level.runSequenceAction(node)),
+    isEntityDead: (dlg, uid) => (!dlg.scene || dlg.scene === level.sceneId) && level.isDead(uid),
+  };
 
-  const refreshDialogueAndTextData = async () => {
-    const [freshStyles, freshDialogues] = await Promise.all([fetchAllTextStyles(), fetchDialoguesData()]);
+  const refreshSequenceAndTextData = async () => {
+    const [freshStyles, freshSequences] = await Promise.all([fetchAllTextStyles(), fetchSequencesData()]);
     if (disposed) return freshStyles;
-    dialogueHud.setData(freshDialogues, freshStyles);
+    sequencePlayer.setData(freshSequences, freshStyles);
     return freshStyles;
   };
   if (__DEBUG__) {
-    window.addEventListener('focus', () => { void refreshDialogueAndTextData(); }, { signal: abortController.signal });
+    window.addEventListener('focus', () => { void refreshSequenceAndTextData(); }, { signal: abortController.signal });
   }
 
   let locationTitle: LocationTitle | null = null;
@@ -161,11 +180,11 @@ async function main() {
     const r = textRenderers.get(locationTitleStyle.font);
     locationTitle = r ? new LocationTitle(r, text, locationTitleStyle) : null;
 
-    // In dev, re-read textStyles.json & dialogues.json straight from disk on every Play / Reset so edits saved in
-    // texts.html or dialogues.html apply immediately without reloading the Scene editor tab.
+    // In dev, re-read textStyles.json & sequences.json straight from disk on every Play / Reset so edits saved in
+    // texts.html or sequences.html apply immediately without reloading the Scene editor tab.
     if (__DEBUG__) {
       void (async () => {
-        const freshStyles = await refreshDialogueAndTextData();
+        const freshStyles = await refreshSequenceAndTextData();
         const freshStyle = freshStyles.find((s) => s.id === LOCATION_TITLE_STYLE_ID)
           ?? defaultTextStyle(LOCATION_TITLE_STYLE_ID, 'Location title');
         const freshRenderer = await ensureTextRenderer(freshStyle.font || DEFAULT_TEXT_FONT);
@@ -181,15 +200,18 @@ async function main() {
   // Production: load the first scene and play right away.
   let session: SceneSession | null = null;
   let debugPanel: DebugPanel | null = null;
-  // Build mode needs a playing scene, no active dialogue, and a player entity with the Builder behaviour
+  // Build mode needs a playing scene, no active sequence, and a player entity with the Builder behaviour
   const build = new BuildController(
     level,
     abortController.signal,
-    () => (!session || session.simulating) && !level.dialogueActive && !!level.player?.get(Builder),
+    () => (!session || session.simulating) && !level.sequenceActive && !!level.player?.get(Builder),
   );
-  level.onStartDialogue = (dialogueId) => {
-    if (build.active) build.setActive(false);
-    return dialogueHud.start(dialogueId);
+  level.onStartSequence = (sequenceId) => {
+    const started = sequencePlayer.start(sequenceId);
+    level.sequenceLocksPlayer = started && sequencePlayer.locksPlayer;
+    level.heldUids = new Set(sequencePlayer.heldEntities);
+    if (started && level.sequenceLocksPlayer && build.active) build.setActive(false);
+    return started;
   };
 
   if (__DEBUG__) {
@@ -197,18 +219,22 @@ async function main() {
     const topbar = mountTopbar('scene');
     session = new SceneSession(level, batcher, camera, sceneIndex, topbar, {
       onPlayStarted: () => {
-        dialogueHud.close();
-        level.dialogueActive = false;
-        level.dialogueSpeakerProp = null;
+        sequencePlayer.close();
+        level.variables.reset();
+        level.sceneVariables.reset();
+        level.sequenceActive = false;
+        level.sequenceSpeakerProp = null;
         focusGame();
         showLocationTitle();
       },
       onPlayStopped: () => {
         titleGeneration++;
         build.setActive(false);
-        dialogueHud.close();
-        level.dialogueActive = false;
-        level.dialogueSpeakerProp = null;
+        sequencePlayer.close();
+        level.variables.reset();
+        level.sceneVariables.reset();
+        level.sequenceActive = false;
+        level.sequenceSpeakerProp = null;
         locationTitle = null;
       },
     }, abortController.signal);
@@ -291,13 +317,13 @@ async function main() {
       locationTitle.render(encoder, frameView, canvas.width, canvas.height, dpr);
       if (locationTitle.done) locationTitle = null;
     }
-    if (dialogueHud.active) {
-      if (!session || session.simulating) dialogueHud.update(dt);
-      dialogueHud.render(encoder, frameView, canvas.width, canvas.height, dpr);
+    if (sequencePlayer.active) {
+      if (!session || session.simulating) sequencePlayer.update(dt);
+      sequencePlayer.render(encoder, frameView, canvas.width, canvas.height, dpr);
     }
-    if (level.dialogueActive && !dialogueHud.active) {
-      level.dialogueActive = false;
-      level.dialogueSpeakerProp = null;
+    if (level.sequenceActive && !sequencePlayer.active) {
+      level.sequenceActive = false;
+      level.sequenceSpeakerProp = null;
     }
     gpu.device.queue.submit([encoder.finish()]);
 

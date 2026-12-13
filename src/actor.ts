@@ -32,12 +32,14 @@ export interface ActorWorld {
   readonly worldHeight: number;
   /** False while build mode is on: Space / E place and cycle builds instead of attacking or lifting. */
   readonly attackEnabled: boolean;
-  /** True while a dialogue HUD is open: freezes player controls and pauses the NPC being spoken to. */
-  readonly dialogueActive: boolean;
-  /** The scene prop that initiated the active dialogue (if any), so its Wander pauses while talking. */
-  readonly dialogueSpeakerProp: PlacedProp | null;
-  /** Starts `dialogueId` (triggered by E on an entity with Trigger Dialogue). Returns true if opened. */
-  startDialogue(dialogueId: string, sourceProp: PlacedProp): boolean;
+  /** True while a sequence plays: pauses the NPC being spoken to. */
+  readonly sequenceActive: boolean;
+  /** True while a sequence that locks the player plays (SequenceDef.lockPlayer): freezes player controls. */
+  readonly playerLocked: boolean;
+  /** The scene prop that initiated the active sequence (if any), so its Wander pauses while talking. */
+  readonly sequenceSpeakerProp: PlacedProp | null;
+  /** Starts `sequenceId` (triggered by E on an entity with Trigger Sequence). Returns true if opened. */
+  startSequence(sequenceId: string, sourceProp: PlacedProp | null): boolean;
   /** The player (first instance driven by PlayerInput), or null when the scene has none. */
   readonly player: Actor | null;
   /** Prop in `box` closest to (fromX, fromY), optionally only those passing `accept`. */
@@ -99,9 +101,9 @@ export class PlayerInput extends Behaviour<'playerInput'> {
 
   update(): void {
     const a = this.actor;
-    if (a.world.dialogueActive) {
+    if (a.world.playerLocked) {
       a.get(Locomotion)?.setInput(0, 0);
-      // Keep held flags synced so the E / Space press that ends the dialogue doesn't trigger an action right after
+      // Keep held flags synced so the E / Space press that ends the sequence doesn't trigger an action right after
       this.attackHeld = isDown('Space');
       this.liftHeld = isDown('KeyE');
       return;
@@ -131,21 +133,21 @@ export class PlayerInput extends Behaviour<'playerInput'> {
       return;
     }
 
-    // E interacts with an entity carrying Trigger Dialogue in front of the player before attempting Lift & Throw
+    // E interacts with an entity carrying Trigger Sequence in front of the player before attempting Lift & Throw
     if (liftPressed) {
       const interactBox = frontBox(a, 13, 8);
       const talkTarget = a.world.findPropInBox(interactBox, a.x, a.feetCenterY, (p) => {
         if (p === a.prop) return false;
-        const dlgId = getBehaviourParams(p.stamp, 'triggerDialogue')?.dialogue;
+        const dlgId = getBehaviourParams(p.stamp, 'triggerSequence')?.sequence;
         return !!dlgId;
       });
       if (talkTarget) {
-        const dlgId = getBehaviourParams(talkTarget.stamp, 'triggerDialogue')!.dialogue;
+        const dlgId = getBehaviourParams(talkTarget.stamp, 'triggerSequence')!.sequence;
         if (talkTarget.actor) {
           talkTarget.actor.face(a.x - talkTarget.x, a.y - talkTarget.y);
           talkTarget.actor.moving = false;
         }
-        if (a.world.startDialogue(dlgId, talkTarget)) {
+        if (a.world.startSequence(dlgId, talkTarget)) {
           a.get(Locomotion)?.setInput(0, 0);
           return;
         }
@@ -382,7 +384,7 @@ export class Wander extends Behaviour<'wander'> {
     const a = this.actor;
     const prop = a.prop;
     if (!prop || a.get(SeekPlayer)?.busy) return;
-    if (a.world.dialogueActive && a.world.dialogueSpeakerProp === prop) {
+    if (a.world.sequenceActive && a.world.sequenceSpeakerProp === prop) {
       this.walking = false;
       a.moving = false;
       return;
@@ -435,7 +437,7 @@ export class SeekPlayer extends Behaviour<'seekPlayer'> {
   /** Seconds left of the celebration hops (0 = not hopping). */
   hopTimer = 0;
   private timer = 0;
-  /** Times it has been sent to the player since the scene started (picks Dialogue vs Dialogue 2+). */
+  /** Times it has been sent to the player since the scene started (picks Sequence vs Sequence 2+). */
   private triggerCount = 0;
 
   reset(): void {
@@ -518,10 +520,10 @@ export class SeekPlayer extends Behaviour<'seekPlayer'> {
         this.hopTimer = p.hops * p.hopTime; // celebrate in front of the player
         sayHop(0);
       }
-      // Optional dialogue on arrival, on top of the hops (Wander stays paused while this prop is the speaker)
-      // First trigger: Dialogue; later ones: Dialogue 2+ (falls back to the first when empty)
-      const dialogue = this.triggerCount > 1 && p.dialogueRepeat ? p.dialogueRepeat : p.dialogue;
-      if (arrived && dialogue && !w.dialogueActive) w.startDialogue(dialogue, prop);
+      // Optional sequence on arrival, on top of the hops (Wander stays paused while this prop is the speaker)
+      // First trigger: Sequence; later ones: Sequence 2+ (falls back to the first when empty)
+      const sequence = this.triggerCount > 1 && p.sequenceRepeat ? p.sequenceRepeat : p.sequence;
+      if (arrived && sequence && !w.sequenceActive) w.startSequence(sequence, prop);
       this.active = false;
       a.moving = false;
       // Linger a moment next to the player, then wander around there

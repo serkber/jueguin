@@ -37,7 +37,7 @@ function nodeProjectFs(root: string): ProjectFs {
 
 /**
  * Dev-only project save API (`/__api/entities`, `scene`, `scene-index`, `scene-rename`, `catalog-overrides`,
- * `font-atlas`, `font-atlases`, `text-styles`, `dialogues`, `lighting-presets`). The routes live in
+ * `font-atlas`, `font-atlases`, `text-styles`, `sequences`, `variables`, `lighting-presets`). The routes live in
  * src/projectApi.ts, shared with the folder service worker used when the editors run without this server.
  */
 function projectApiPlugin(): Plugin {
@@ -130,7 +130,7 @@ export default defineConfig(({ mode }) => {
       rollupOptions: {
         input: isDebug
           ? {
-            main: 'index.html', catalog: 'catalog.html', text: 'text.html', texts: 'texts.html', dialogues: 'dialogues.html',
+            main: 'index.html', catalog: 'catalog.html', text: 'text.html', texts: 'texts.html', sequences: 'sequences.html',
             // Folder service worker (src/projectStorage.ts): must sit at the site root to control every page
             'storage-sw': 'src/storageSw.ts',
           }

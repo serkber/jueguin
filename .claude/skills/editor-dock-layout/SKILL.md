@@ -19,6 +19,7 @@ All in-browser developer tools and editors in **Jueguin** share the floating-doc
 - **Shared modules (always reuse, never fork):**
   - `src/topbar.ts` — `mountTopbar(page)` shared navigation and action bar
   - `src/dockResize.ts` — `installDockResizers(signal, storageKey)` inner-edge drag resizers
+  - `src/dockViewport.ts` — `installDockViewport()` + class `dock-viewport`: places a view over the area the open docks leave free
   - `src/undoHistory.ts` — `UndoHistory<T>` + `isTextEditing()` snapshot undo/redo
   - `src/errorOverlay.ts` — `installGlobalErrorHandlers()` + `reportError()` selectable error console
 
@@ -48,7 +49,8 @@ Use the minimalist flat dark-graphite aesthetic (`tabular-nums`, `1px` hairlines
 }
 ```
 
-- **Full-viewport stage (`canvas` or preview viewport):** `position: fixed; left: 0; top: var(--topbar-h, 0px); width: 100vw; height: calc(100vh - var(--topbar-h, 0px));` behind the translucent docks.
+- **Scene / world views (WebGPU canvas drawing a scene, or screen-space game UI):** never size them to the whole window. Call `installDockViewport()` and give the canvas the `dock-viewport` class (`src/dockViewport.ts`): it fills exactly the area between the open docks and the top bar, follows collapse (`F1` / `F3` / `F4`) and dock resizing live, so camera centring, `fit()` and any UI drawn on it (dialogue box, titles) stay visible. Floating bars inside that area (e.g. the Sequence editor's cast bar) are handled by the view's own fit rect, not by the class. Used by the Scene editor (`canvas#game`) and the Sequence editor's scene backdrop.
+- **Pannable workspaces (node graph, asset grid):** these may span the full window behind the translucent docks: `position: fixed; left: 0; top: var(--topbar-h, 0px); width: 100vw; height: calc(100vh - var(--topbar-h, 0px));`.
 - **Dynamic centering:** For single-item previews (like Text editor), compute the unobstructed rectangle between non-collapsed docks via `getBoundingClientRect()` each frame/resize so collapsing or resizing any dock keeps the subject centered in the visible workspace.
 - **Floating stage HUDs:** Place stage-only toolbars (e.g. Zoom / Background) at `top: calc(var(--topbar-h, 0px) + var(--dock-gap)); left: calc(var(--outliner-w) + 2 * var(--dock-gap));` (clearing `#outliner-root` even when collapsed), and bottom-left readouts above `#browser-root`, shifting with `body.outliner-collapsed` and `body.browser-collapsed`.
 

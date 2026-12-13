@@ -9,10 +9,10 @@
 
 import { Wander } from './actor';
 import { BaseEntityInspector } from './baseEntityInspector';
-import { behavioursHtml, wireBehaviours, type EntityOption } from './behaviourInspector';
+import { behavioursHtml, variableOptions, wireBehaviours, type EntityOption } from './behaviourInspector';
 import { addBehaviour, removeBehaviour } from './behaviours';
 import type { Camera2D } from './camera';
-import { loadDialoguesFile } from './dialogues';
+import { loadSequencesFile } from './sequences';
 import { cloneEntity, ENTITY_TILE, makeBlankEntity, uniqueEntityId, type EntityDef } from './entities';
 import type { PlacedProp, VillageLevel } from './level';
 import type { SpriteBatcher } from './spriteBatcher';
@@ -42,7 +42,7 @@ export class SceneEntityInspector {
   /** Called after anything the Outliner shows changed (selection, positions, names, instances added / removed). */
   private readonly listeners: (() => void)[] = [];
   private readonly base: BaseEntityInspector;
-  private dialogueOptions: EntityOption[] = [];
+  private sequenceOptions: EntityOption[] = [];
 
   constructor(
     private readonly root: HTMLElement,
@@ -57,18 +57,18 @@ export class SceneEntityInspector {
     this.base = new BaseEntityInspector(level, sceneBatcher, {
       onEdited: () => this.hooks.onEdited(),
       changed: () => this.changed(),
-    }, signal, () => this.dialogueOptions);
+    }, signal, () => this.sequenceOptions);
     this.render();
-    void this.refreshDialogueOptions();
-    window.addEventListener('focus', () => void this.refreshDialogueOptions(), { signal });
+    void this.refreshSequenceOptions();
+    window.addEventListener('focus', () => void this.refreshSequenceOptions(), { signal });
   }
 
-  private async refreshDialogueOptions(): Promise<void> {
+  private async refreshSequenceOptions(): Promise<void> {
     try {
-      const file = await loadDialoguesFile('/__api/dialogues').catch(() => loadDialoguesFile());
-      const next = file.dialogues.map((d) => ({ id: d.id, name: d.name }));
-      if (JSON.stringify(next) !== JSON.stringify(this.dialogueOptions)) {
-        this.dialogueOptions = next;
+      const file = await loadSequencesFile('/__api/sequences').catch(() => loadSequencesFile());
+      const next = file.sequences.map((d) => ({ id: d.id, name: d.name }));
+      if (JSON.stringify(next) !== JSON.stringify(this.sequenceOptions)) {
+        this.sequenceOptions = next;
         this.renderDetail();
       }
     } catch {
@@ -264,7 +264,7 @@ export class SceneEntityInspector {
 
       <div class="dbg-sec" id="ei-behaviours">
         <div class="sec-title"><span>Behaviours</span><span class="mono">${nBehaviours}</span></div>
-        ${behavioursHtml(d, entityOptions, this.dialogueOptions)}
+        ${behavioursHtml(d, entityOptions, this.sequenceOptions, variableOptions(this.level))}
       </div>
     `;
     this.wireTransform();

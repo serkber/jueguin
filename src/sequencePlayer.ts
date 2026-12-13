@@ -1,4 +1,4 @@
-// In-game WebGPU Dialogue HUD & runtime state machine.
+// In-game sequence player: runs sequence graphs (parallel node runner) and draws the WebGPU dialogue box.
 //
 // Visual layout:
 //   - Main text frame: `/library/medieval-fantasy/hud/medium-box.png` (32x32, 6px 9-slice), centered at the bottom.
@@ -7,19 +7,36 @@
 //     the main frame and protruding 1/3 above its top edge.
 //
 // Input rules while active:
-//   - Player movement, attacking, lifting/throwing and build mode are locked (`level.dialogueActive = true`).
+//   - Player movement, attacking, lifting/throwing and build mode are locked (`level.sequenceActive = true`).
 //   - While text is appearing, pressing E / Space / Enter (or clicking) skips the text appearance to show the full text.
 //   - Once text has appeared, pressing E / Space / Enter advances to the next node (or confirms the selected choice;
 //     Up / Down or W / S picks between choices on Decision nodes).
+//   - Parallel flow (see the rules in src/sequences.ts): every output may start several nodes at once; a node with
+//     several incoming links starts when no running / waiting node can still reach it (a bottleneck after a fork).
+//     Only one text node (line / choice) shows at a time; action nodes (Move entity) show no box and run through
+//     `actions` (set by main.ts on the level). The sequence closes when nothing runs or waits any more.
+//   - Sequences with problems (validateSequence) don't start: the game logs them instead.
+//   - Variables (`variables`: global + scene stores, src/variables.ts): Set variable nodes write them, If variable nodes read them and go
+//     on by their True or False output; both finish at once.
+//   - A sequence doesn't start while an entity it involves (sequenceEntities) is dead (`actions.isEntityDead`).
 
 import {
   DEFAULT_DIALOGUE_TEXT_STYLE,
-  type DialogueDef,
-  type DialogueNodeDef,
-  type DialogueParticipantDef,
-  type DialoguesFile,
-} from './dialogues';
+  canReach,
+  isActionNode,
+  successorMap,
+  validateSequence,
+  blockingIssues,
+  sequenceEntities,
+  startNodes,
+  type SequenceDef,
+  type SequenceNodeDef,
+  type SequenceParticipantDef,
+  type SequencesFile,
+} from './sequences';
 import { loadTextureInfo, type TextureInfo } from './gpu';
+import { applyVariable, compareVariable, GameVariables, getVariable, type VariableStores } from './variables';
+import { sayText, stopSpeech } from './sfx';
 import {
   computeGlyphStaggerOffsets,
   evaluateGlyphAnimation,
@@ -51,11 +68,21 @@ const TYPEWRITER_CPS = 38;
 /** Duration (s) of the subtle settle fade on each newly revealed typewriter glyph. */
 const GLYPH_FADE_SEC = 0.055;
 
+/**
+ * Runs the action nodes that act on the scene (Move entity, Move to entity, Jump). Returns a "finished" check, or
+ * null when there is nothing to wait for. Sound and Wait run in the player itself.
+ */
+export interface SequenceActions {
+  runAction(sequence: SequenceDef, node: SequenceNodeDef): (() => boolean) | null;
+  /** True when instance `uid` (of the sequence's scene) died: the sequence won't start. */
+  isEntityDead?(sequence: SequenceDef, uid: string): boolean;
+}
+
 function clamp01(v: number): number {
   return Math.min(1, Math.max(0, v));
 }
 
-export class DialogueHud {
+export class SequencePlayer {
   private readonly ui: UiQuadRenderer;
   private mediumBoxTex: TextureInfo | null = null;
   private littleBoxTex: TextureInfo | null = null;
@@ -63,17 +90,51 @@ export class DialogueHud {
   private readonly portraitCache = new Map<string, TextureInfo>();
   private readonly portraitLoading = new Set<string>();
 
-  private dialogues = new Map<string, DialogueDef>();
-  private participants = new Map<string, DialogueParticipantDef>();
+  private sequences = new Map<string, SequenceDef>();
+  private participants = new Map<string, SequenceParticipantDef>();
   private styles = new Map<string, TextStyleDef>();
   private readonly fallbackStyle = defaultTextStyle(DEFAULT_DIALOGUE_TEXT_STYLE, 'Dialogue');
 
-  private currentDialogue: DialogueDef | null = null;
-  private currentNode: DialogueNodeDef | null = null;
+  private currentSequence: SequenceDef | null = null;
+  /** Text node (line / choice) shown in the box, or null while only actions run. */
+  private currentNode: SequenceNodeDef | null = null;
+  private nodesById = new Map<string, SequenceNodeDef>();
+  private succ = new Map<string, string[]>();
+  /** Action nodes running, with their "finished" check (null: finished right away). */
+  private readonly running = new Map<string, (() => boolean) | null>();
+  /** Nodes a link reached that wait to start (for other branches leading to them, or for the box). */
+  private readonly pending = new Set<string>();
+  /** Running nodes whose output isn't `next` (If variable's False output). */
+  private readonly branchTargets = new Map<string, string[]>();
+  /** Variables read / written by the variable nodes: global and the current scene's (the game shares the level's). */
+  variables: VariableStores = { global: new GameVariables(), scene: new GameVariables('scene') };
   private nodeTime = 0;
+  /** Seconds since the sequence started (Wait nodes count from it). */
+  private sequenceTime = 0;
   private revealSkipped = false;
+  /** nodeTime when the player skipped the reveal (the idle animation starts from there). */
+  private revealSkippedAt = 0;
   private choiceIndex = 0;
   private lastRevealTotal = 0;
+  /** Set by the game to run action nodes; without it they are skipped. */
+  actions: SequenceActions | null = null;
+  /** Node started / finished (the Sequence editor's simulation highlights them). */
+  onFlow: ((e: { type: 'start' | 'finish'; nodeId: string; targets: readonly string[] }) => void) | null = null;
+
+  /** What runs right now: the node in the box, running actions, nodes waiting to start. */
+  /** Entities the playing sequence involves (held until it ends, see sequenceEntities); [] when none plays. */
+  get heldEntities(): string[] {
+    return this.currentSequence ? sequenceEntities(this.currentSequence) : [];
+  }
+
+  /** The playing sequence locks the player (SequenceDef.lockPlayer); false when none plays. */
+  get locksPlayer(): boolean {
+    return this.currentSequence?.lockPlayer ?? false;
+  }
+
+  get flow(): { showing: string | null; running: string[]; pending: string[] } {
+    return { showing: this.currentNode?.id ?? null, running: [...this.running.keys()], pending: [...this.pending] };
+  }
 
   // Cached choice row screen rects from the latest render (for optional mouse hover/click selection)
   private choiceHitRects: { x: number; y: number; w: number; h: number }[] = [];
@@ -92,17 +153,17 @@ export class DialogueHud {
   }
 
   get active(): boolean {
-    return this.currentDialogue !== null && this.currentNode !== null;
+    return this.currentSequence !== null;
   }
 
   private async loadHudTextures(): Promise<void> {
     const [med, lit] = await Promise.all([
       loadTextureInfo(this.device, MEDIUM_BOX_URL, 'hud-medium-box').catch((err) => {
-        console.warn('[DialogueHud] medium-box load failed:', err);
+        console.warn('[SequencePlayer] medium-box load failed:', err);
         return null;
       }),
       loadTextureInfo(this.device, LITTLE_BOX_URL, 'hud-little-box').catch((err) => {
-        console.warn('[DialogueHud] little-box load failed:', err);
+        console.warn('[SequencePlayer] little-box load failed:', err);
         return null;
       }),
     ]);
@@ -110,8 +171,8 @@ export class DialogueHud {
     this.littleBoxTex = lit;
   }
 
-  setData(file: DialoguesFile, textStyles: readonly TextStyleDef[]): void {
-    this.dialogues = new Map(file.dialogues.map((d) => [d.id, d]));
+  setData(file: SequencesFile, textStyles: readonly TextStyleDef[]): void {
+    this.sequences = new Map(file.sequences.map((d) => [d.id, d]));
     this.participants = new Map(file.participants.map((p) => [p.id, p]));
     this.styles = new Map(textStyles.map((s) => [s.id, s]));
 
@@ -141,29 +202,120 @@ export class DialogueHud {
     return null;
   }
 
-  /** Starts `dialogueId` from its entry node. Returns true if the dialogue exists and opened. */
-  start(dialogueId: string): boolean {
-    const dlg = this.dialogues.get(dialogueId);
+  /** Starts `sequenceId` from its start nodes (startNodes: the ones nothing links into). True if it opened. */
+  start(sequenceId: string): boolean {
+    const dlg = this.sequences.get(sequenceId);
     if (!dlg || dlg.nodes.length === 0) return false;
-    const entry = (dlg.entryNodeId ? dlg.nodes.find((n) => n.id === dlg.entryNodeId) : undefined) ?? dlg.nodes[0];
-    if (!entry) return false;
+    const entries = startNodes(dlg);
+    if (entries.length === 0) return false;
+    const issues = blockingIssues(validateSequence(dlg));
+    if (issues.length > 0) {
+      console.warn(`[Sequence] '${dlg.id}' has problems and won't start:\n${issues.map((i) => `  - ${i.message}`).join('\n')}`);
+      return false;
+    }
+    const dead = sequenceEntities(dlg).filter((uid) => this.actions?.isEntityDead?.(dlg, uid));
+    if (dead.length > 0) {
+      console.info(`[Sequence] '${dlg.id}' skipped: ${dead.join(', ')} ${dead.length > 1 ? 'are' : 'is'} dead.`);
+      return false;
+    }
 
-    this.currentDialogue = dlg;
-    this.enterNode(entry);
-    return true;
+    this.close();
+    this.sequenceTime = 0;
+    this.currentSequence = dlg;
+    this.nodesById = new Map(dlg.nodes.map((n) => [n.id, n]));
+    this.succ = successorMap(dlg);
+    for (const id of entries) this.pending.add(id);
+    this.advance();
+    return this.active;
   }
 
   close(): void {
-    this.currentDialogue = null;
+    if (this.currentSequence) stopSpeech();
+    this.currentSequence = null;
     this.currentNode = null;
+    this.running.clear();
+    this.pending.clear();
+    this.branchTargets.clear();
     this.nodeTime = 0;
     this.revealSkipped = false;
     this.choiceHitRects = [];
   }
 
-  private enterNode(node: DialogueNodeDef | undefined): void {
-    if (!node) {
-      this.close();
+  /** Ends node `id` and sends its branch on to `targets`. */
+  private finishNode(id: string, targets: readonly string[]): void {
+    if (this.currentNode?.id === id) this.currentNode = null;
+    this.running.delete(id);
+    this.onFlow?.({ type: 'finish', nodeId: id, targets });
+    for (const t of targets) if (this.nodesById.has(t)) this.pending.add(t);
+    this.advance();
+  }
+
+  /** True while node `id` runs (in the box or as an action). */
+  private isRunning(id: string): boolean {
+    return this.currentNode?.id === id || this.running.has(id);
+  }
+
+  /**
+   * Starts every waiting node nothing else can still reach, finishes actions that are done, and closes the sequence
+   * when nothing runs or waits any more.
+   */
+  private advance(): void {
+    for (let guard = 0; guard < 256 && this.currentSequence; guard++) {
+      // Finished actions pass their branch on
+      const done = [...this.running].find(([, check]) => !check || check());
+      if (done) {
+        const targets = this.branchTargets.get(done[0]) ?? this.nodesById.get(done[0])?.next ?? [];
+        this.branchTargets.delete(done[0]);
+        this.finishNode(done[0], targets);
+        return;
+      }
+      const alive = [...this.running.keys(), ...(this.currentNode ? [this.currentNode.id] : [])];
+      let started: string | null = null;
+      for (const id of this.pending) {
+        const node = this.nodesById.get(id)!;
+        if (this.isRunning(id) || (!isActionNode(node) && this.currentNode)) continue;
+        const blocked = alive.some((a) => canReach(this.succ, a, id))
+          || [...this.pending].some((p) => p !== id && canReach(this.succ, p, id));
+        if (!blocked) {
+          started = id;
+          break;
+        }
+      }
+      // Waiting nodes that only wait for each other (a loop) with nothing running: start the first one
+      if (!started && this.pending.size > 0 && alive.length === 0) {
+        started = [...this.pending].find((id) => !this.isRunning(id)) ?? null;
+      }
+      if (!started) break;
+      this.pending.delete(started);
+      this.startNode(this.nodesById.get(started)!);
+    }
+    if (this.currentSequence && !this.currentNode && this.running.size === 0 && this.pending.size === 0) this.close();
+  }
+
+  private startNode(node: SequenceNodeDef): void {
+    this.onFlow?.({ type: 'start', nodeId: node.id, targets: [] });
+    if (isActionNode(node)) {
+      const dlg = this.currentSequence!;
+      if (node.type === 'setVariable') {
+        const v = node.setVariable;
+        if (v?.variable) applyVariable(this.variables, v.variable, v.op, v.value);
+        this.running.set(node.id, null);
+      } else if (node.type === 'ifVariable') {
+        const v = node.ifVariable;
+        const pass = !!v && compareVariable(getVariable(this.variables, v.variable), v.op, v.value);
+        if (!pass) this.branchTargets.set(node.id, node.elseNext ?? []);
+        this.running.set(node.id, null);
+      } else if (node.type === 'sound') {
+        const s = node.sound;
+        const len = s ? sayText(s.text, s) : 0;
+        const end = this.sequenceTime + len;
+        this.running.set(node.id, s?.wait ? () => this.sequenceTime >= end - 1e-6 : null);
+      } else if (node.type !== 'wait') {
+        this.running.set(node.id, this.actions?.runAction(dlg, node) ?? null);
+      } else {
+        const end = this.sequenceTime + (node.wait?.duration ?? 0);
+        this.running.set(node.id, () => this.sequenceTime >= end - 1e-6);
+      }
       return;
     }
     this.currentNode = node;
@@ -186,26 +338,26 @@ export class DialogueHud {
     return this.revealSkipped || this.nodeTime >= this.lastRevealTotal - 1e-4;
   }
 
+  /** Same as the player pressing E / Space / Enter (or clicking): skips the reveal, or goes on. */
+  confirm(): void {
+    this.onConfirmInput();
+  }
+
   private onConfirmInput(): void {
-    const dlg = this.currentDialogue;
+    const dlg = this.currentSequence;
     const node = this.currentNode;
     if (!dlg || !node) return;
-    // Guard against the very same frame / keydown that opened the dialogue
+    // Guard against the very same frame / keydown that opened the sequence
     if (this.nodeTime < 0.04) return;
 
     if (!this.isRevealComplete()) {
       this.revealSkipped = true;
+      this.revealSkippedAt = this.nodeTime;
       return;
     }
 
-    if (node.type === 'line') {
-      const next = node.next ? dlg.nodes.find((n) => n.id === node.next) : undefined;
-      this.enterNode(next);
-    } else if (node.type === 'choice') {
-      const ch = node.choices[this.choiceIndex];
-      const next = ch?.next ? dlg.nodes.find((n) => n.id === ch.next) : undefined;
-      this.enterNode(next);
-    }
+    if (node.type === 'choice') this.finishNode(node.id, node.choices[this.choiceIndex]?.next ?? []);
+    else this.finishNode(node.id, node.next);
   }
 
   private installInput(signal?: AbortSignal): void {
@@ -215,8 +367,8 @@ export class DialogueHud {
     };
 
     window.addEventListener('keydown', (e) => {
-      if (!this.active || isEditable(e.target)) return;
-      const node = this.currentNode!;
+      const node = this.currentNode;
+      if (!this.active || !node || isEditable(e.target)) return;
 
       if (node.type === 'choice' && this.isRevealComplete() && node.choices.length > 0) {
         if (e.code === 'ArrowUp' || e.code === 'KeyW') {
@@ -279,6 +431,8 @@ export class DialogueHud {
   update(dt: number): void {
     if (!this.active) return;
     this.nodeTime += dt;
+    this.sequenceTime += dt;
+    if (this.running.size > 0) this.advance();
   }
 
   render(encoder: GPUCommandEncoder, view: GPUTextureView, screenW: number, screenH: number, dpr: number): void {
@@ -445,6 +599,7 @@ export class DialogueHud {
         ? computeGlyphStaggerOffsets(bodyShaped, r.layout.fontPx, idle.stagger).offsets
         : null;
       const baseInst = toGlyphInstance(style);
+      const idleStart = this.revealSkipped ? Math.min(this.revealSkippedAt, this.lastRevealTotal) : this.lastRevealTotal;
 
       r.begin();
       for (let i = 0; i < bodyShaped.glyphs.length; i++) {
@@ -466,7 +621,10 @@ export class DialogueHud {
             r.push(g, inst);
           }
         } else if (hasIdle && idleOffsets) {
-          const lt = glyphLocalTime(idle, this.nodeTime, idleOffsets[i]);
+          // Idle starts when the reveal ends (or was skipped), each glyph at rest until its stagger offset, so it
+          // never jumps in mid-cycle (same as the location title)
+          const raw = this.nodeTime - idleStart - idleOffsets[i];
+          const lt = raw <= 0 ? 0 : glyphLocalTime(idle, raw, 0);
           r.push(g, evaluateGlyphAnimation(style, g, idle, lt));
         } else {
           r.push(g, baseInst);

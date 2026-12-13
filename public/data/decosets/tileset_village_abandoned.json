@@ -1,0 +1,22 @@
+{
+  "version": 1,
+  "name": "Abandoned village",
+  "image": "/library/ninja-world/map/tileset_village_abandoned.png",
+  "normal": "/library/ninja-world/map/tileset_village_abandoned_n.png",
+  "decos": [
+    { "id": "grassTuftA", "name": "Bush A", "x": 64, "y": 80, "w": 16, "h": 16 },
+    { "id": "grassTuftB", "name": "Bush B", "x": 80, "y": 80, "w": 16, "h": 16 },
+    { "id": "sproutA", "name": "Sprout A", "x": 64, "y": 176, "w": 16, "h": 16 },
+    { "id": "sproutB", "name": "Sprout B", "x": 80, "y": 176, "w": 16, "h": 16 },
+    { "id": "rootsA", "name": "Roots A", "x": 64, "y": 128, "w": 16, "h": 16 },
+    { "id": "rootsB", "name": "Roots B", "x": 80, "y": 128, "w": 16, "h": 16 },
+    { "id": "pebblesA", "name": "Pebbles A", "x": 128, "y": 64, "w": 16, "h": 16 },
+    { "id": "pebblesB", "name": "Pebbles B", "x": 144, "y": 64, "w": 16, "h": 16 },
+    { "id": "pebblesC", "name": "Pebbles C", "x": 160, "y": 64, "w": 16, "h": 16 },
+    { "id": "stoneA", "name": "Stone A", "x": 112, "y": 48, "w": 16, "h": 16 },
+    { "id": "stoneB", "name": "Stone B", "x": 112, "y": 64, "w": 16, "h": 16 },
+    { "id": "stoneSlab", "name": "Stone slab", "x": 160, "y": 48, "w": 16, "h": 16 },
+    { "id": "stoneTall", "name": "Stone (tall)", "x": 96, "y": 48, "w": 16, "h": 32 },
+    { "id": "stonePatch", "name": "Stone patch", "x": 112, "y": 80, "w": 32, "h": 32 }
+  ]
+}

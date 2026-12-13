@@ -186,13 +186,19 @@ export async function handleProjectApi(
           (v) => formatJson(v),
           (v) => ({ count: (v.styles as unknown[]).length }));
 
-      case 'dialogues':
-        return await jsonFileRoute(pfs, method, body, 'public/data/dialogues.json',
-          '{"version":1,"participants":[],"dialogues":[]}',
-          (v) => (Array.isArray(v.participants) && Array.isArray(v.dialogues)
-            ? null : 'Expected { version, participants: [], dialogues: [] }.'),
+      case 'variables':
+        return await jsonFileRoute(pfs, method, body, 'public/data/variables.json', '{"version":1,"variables":[]}',
+          (v) => (Array.isArray(v.variables) ? null : 'Expected { version, variables: [] }.'),
           (v) => formatJson(v),
-          (v) => ({ dialogues: (v.dialogues as unknown[]).length, participants: (v.participants as unknown[]).length }));
+          (v) => ({ count: (v.variables as unknown[]).length }));
+
+      case 'sequences':
+        return await jsonFileRoute(pfs, method, body, 'public/data/sequences.json',
+          '{"version":1,"participants":[],"sequences":[]}',
+          (v) => (Array.isArray(v.participants) && Array.isArray(v.sequences)
+            ? null : 'Expected { version, participants: [], sequences: [] }.'),
+          (v) => formatJson(v),
+          (v) => ({ sequences: (v.sequences as unknown[]).length, participants: (v.participants as unknown[]).length }));
 
       case 'lighting-presets':
         if (method !== 'POST') return fail(405, 'Use POST.');

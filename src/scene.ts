@@ -1,10 +1,11 @@
 // Scene files: public/data/scenes/<id>.json (+ index.json listing them).
-// A scene holds the world (size, ground tiles, decals, placed entities) and its own lighting config. The player is just
+// A scene holds the world (size, ground tiles, decos, placed entities) and its own lighting config. The player is just
 // one of the entities (an instance of an entity with Player Input); a scene may have none.
 // Saved from the Scene editor through the dev-only `POST /__api/scene?id=<id>` endpoint (vite.config.ts).
 
 import { PLAYER_ENTITY_ID, type EntityDef } from './entities';
 import type { LightingSettings } from './spriteBatcher';
+import { normalizeVariableDefs, type VariableDef } from './variables';
 
 export const SCENE_VERSION = 1;
 
@@ -26,6 +27,12 @@ export interface SceneIndexEntry {
 export interface SceneEntity {
   /** Base entity id in public/data/entities.json. */
   entity: string;
+  /**
+   * Stable instance id, unique in the scene (sequence action nodes point at instances by it). Older files have none:
+   * the loader gives those `<entity>-<n>` in file order, so every page reading the same file gets the same ids, and
+   * the next Save writes them.
+   */
+  uid?: string;
   /** Bottom-center world position (px), also the Y-sort baseline. */
   x: number;
   y: number;
@@ -33,12 +40,19 @@ export interface SceneEntity {
   def?: EntityDef;
 }
 
-export interface SceneDecal {
-  entity: string;
+/** One flat ground decoration of the deco layer (see src/decoSets.ts). */
+export interface SceneDeco {
+  /** Deco set id (public/data/decosets/<set>.json). */
+  set: string;
+  /** Deco id inside the set. */
+  id: string;
   /** Top-left world position (px). */
   x: number;
   y: number;
 }
+
+/** Deco set older scene files' `decals` (decal entities of the village tileset) are moved into. */
+const LEGACY_DECAL_SET = 'tileset_village_abandoned';
 
 export interface SceneLighting {
   /** Preset the lighting was last picked from (informative only: `settings` is what the scene uses). */
@@ -72,8 +86,11 @@ export interface SceneData {
     /** Background collision: one string per 8px collision row, one char per 8px cell ('1' = blocked). */
     collision?: string[];
   };
-  decals: SceneDecal[];
+  /** Deco layer: flat decorations drawn over the ground, in order (later ones on top). */
+  decos: SceneDeco[];
   entities: SceneEntity[];
+  /** Scene variables (src/variables.ts) with their defaults: only this scene's sequences and entities use them. */
+  variables?: VariableDef[];
 }
 
 export function cloneSceneData(s: SceneData): SceneData {
@@ -110,8 +127,15 @@ export async function loadSceneData(id: string): Promise<SceneData> {
     throw new Error(`Scene '${id}' is not a valid scene file.`);
   }
   data.id = id;
-  data.decals ??= [];
+  // Older files had `decals`: decal entities whose ids are now decos of the village deco set (same 16px cells)
+  const legacyDecals = (data as SceneData & { decals?: { entity: string; x: number; y: number }[] }).decals;
+  data.decos ??= [];
+  if (Array.isArray(legacyDecals)) {
+    for (const d of legacyDecals) data.decos.push({ set: LEGACY_DECAL_SET, id: d.entity, x: d.x, y: d.y });
+  }
+  delete (data as { decals?: unknown }).decals;
   data.entities ??= [];
+  if (data.variables !== undefined) data.variables = normalizeVariableDefs(data.variables);
   // Older scene files kept the player apart: `spawn` (start position) or `player` (instance). It's an entity now.
   const legacy = data as SceneData & { spawn?: { x: number; y: number }; player?: SceneEntity };
   if (legacy.player && typeof legacy.player.entity === 'string') {

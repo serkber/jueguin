@@ -7,11 +7,18 @@
 
 import type { EntityDef } from './entities';
 
+/** Shows a parameter only while choice parameter `key` of the same behaviour has value `value`. */
+export interface ParamShowIf {
+  key: string;
+  value: string;
+}
+
 /** Numeric parameter (slider + number field). */
 export interface NumberParamDef {
   kind?: 'number';
   key: string;
   label: string;
+  showIf?: ParamShowIf;
   /** Shown after the value, e.g. 'px/s'. */
   unit?: string;
   /** Tooltip. */
@@ -29,29 +36,61 @@ export interface EntityParamDef {
   label: string;
   hint?: string;
   default: string;
+  showIf?: ParamShowIf;
 }
 
-/** Reference to a dialogue by id ('' = none), picked from public/data/dialogues.json. */
-export interface DialogueParamDef {
-  kind: 'dialogue';
+/** Reference to a sequence by id ('' = none), picked from public/data/sequences.json. */
+export interface SequenceParamDef {
+  kind: 'sequence';
   key: string;
   label: string;
   hint?: string;
   default: string;
+  showIf?: ParamShowIf;
 }
 
-export type BehaviourParamDef = NumberParamDef | EntityParamDef | DialogueParamDef;
+/** Game variable name ('' = none), picked from the declared ones (public/data/variables.json). */
+export interface VariableParamDef {
+  kind: 'variable';
+  key: string;
+  label: string;
+  hint?: string;
+  default: string;
+  showIf?: ParamShowIf;
+}
+
+/** One of a fixed list of values (a dropdown); other parameters can show only for some of them (showIf). */
+export interface ChoiceParamDef {
+  kind: 'choice';
+  key: string;
+  label: string;
+  hint?: string;
+  options: readonly { value: string; label: string }[];
+  default: string;
+  showIf?: ParamShowIf;
+}
+
+export type BehaviourParamDef = NumberParamDef | EntityParamDef | SequenceParamDef | VariableParamDef | ChoiceParamDef;
 
 export function isEntityParam(p: BehaviourParamDef): p is EntityParamDef {
   return p.kind === 'entity';
 }
 
-export function isDialogueParam(p: BehaviourParamDef): p is DialogueParamDef {
-  return p.kind === 'dialogue';
+export function isSequenceParam(p: BehaviourParamDef): p is SequenceParamDef {
+  return p.kind === 'sequence';
 }
 
-export function isStringRefParam(p: BehaviourParamDef): p is EntityParamDef | DialogueParamDef {
-  return p.kind === 'entity' || p.kind === 'dialogue';
+export function isVariableParam(p: BehaviourParamDef): p is VariableParamDef {
+  return p.kind === 'variable';
+}
+
+export function isChoiceParam(p: BehaviourParamDef): p is ChoiceParamDef {
+  return p.kind === 'choice';
+}
+
+/** Parameters holding a string (references and choices); the rest are numbers. */
+export function isStringRefParam(p: BehaviourParamDef): p is EntityParamDef | SequenceParamDef | VariableParamDef | ChoiceParamDef {
+  return p.kind === 'entity' || p.kind === 'sequence' || p.kind === 'variable' || p.kind === 'choice';
 }
 
 export interface BehaviourTypeDef {
@@ -120,7 +159,7 @@ export const BEHAVIOUR_TYPES = {
   },
   seekPlayer: {
     label: 'Seek Player',
-    description: 'Walks up to the player when an instance of the chosen entity dies (punched or crushed by a thrown object), hops in front of them (and optionally starts a dialogue), then wanders around that spot.',
+    description: 'Walks up to the player when an instance of the chosen entity dies (punched or crushed by a thrown object), hops in front of them (and optionally starts a sequence), then wanders around that spot.',
     params: [
       { kind: 'entity', key: 'whenDies', label: 'When dies', default: '', hint: 'Entity whose death (any cause) triggers it' },
       { key: 'speed', label: 'Speed', unit: 'px/s', min: 1, max: 200, step: 1, default: 32 },
@@ -129,8 +168,8 @@ export const BEHAVIOUR_TYPES = {
       { key: 'hops', label: 'Hops', unit: '', min: 0, max: 10, step: 1, default: 4, hint: 'Celebration hops on arrival' },
       { key: 'hopTime', label: 'Hop time', unit: 's', min: 0.1, max: 1, step: 0.05, default: 0.3 },
       { key: 'hopHeight', label: 'Hop height', unit: 'px', min: 0, max: 16, step: 1, default: 5 },
-      { kind: 'dialogue', key: 'dialogue', label: 'Dialogue', default: '', hint: 'Dialogue started on reaching the player the first time (hops still play)' },
-      { kind: 'dialogue', key: 'dialogueRepeat', label: 'Dialogue 2+', default: '', hint: 'Dialogue from the second trigger on (empty = repeat the first one)' },
+      { kind: 'sequence', key: 'sequence', label: 'Sequence', default: '', hint: 'Sequence started on reaching the player the first time (hops still play)' },
+      { kind: 'sequence', key: 'sequenceRepeat', label: 'Sequence 2+', default: '', hint: 'Sequence from the second trigger on (empty = repeat the first one)' },
     ],
   },
   firefly: {
@@ -152,11 +191,28 @@ export const BEHAVIOUR_TYPES = {
     description: 'Can be lifted (E) by an entity with Lift & Throw and thrown; it knocks out any creature it lands on.',
     params: [],
   },
-  triggerDialogue: {
-    label: 'Trigger Dialogue',
-    description: 'Starts the chosen dialogue when the player interacts (E) while facing this entity.',
+  onDie: {
+    label: 'On Die',
+    description: 'When this instance dies (punched or crushed by a thrown object): starts a sequence (deaths while another sequence plays queue up) or sets a game variable.',
     params: [
-      { kind: 'dialogue', key: 'dialogue', label: 'Dialogue', default: '', hint: 'Dialogue to start when interacted with (E)' },
+      {
+        kind: 'choice', key: 'action', label: 'Action', default: 'sequence', hint: 'What happens when it dies',
+        options: [{ value: 'sequence', label: 'Trigger sequence' }, { value: 'setVariable', label: 'Set variable' }],
+      },
+      { kind: 'sequence', key: 'sequence', label: 'Sequence', default: '', hint: 'Sequence to start when it dies', showIf: { key: 'action', value: 'sequence' } },
+      { kind: 'variable', key: 'variable', label: 'Variable', default: '', hint: 'Game variable it sets (Variables tab)', showIf: { key: 'action', value: 'setVariable' } },
+      {
+        kind: 'choice', key: 'op', label: 'Do', default: 'set', hint: 'Set it to the value, or add the value to it',
+        options: [{ value: 'set', label: 'Set to' }, { value: 'add', label: 'Add' }], showIf: { key: 'action', value: 'setVariable' },
+      },
+      { key: 'value', label: 'Value', min: -100, max: 100, step: 1, default: 1, showIf: { key: 'action', value: 'setVariable' } },
+    ],
+  },
+  triggerSequence: {
+    label: 'Trigger Sequence',
+    description: 'Starts the chosen sequence when the player interacts (E) while facing this entity.',
+    params: [
+      { kind: 'sequence', key: 'sequence', label: 'Sequence', default: '', hint: 'Sequence to start when interacted with (E)' },
     ],
   },
 } as const satisfies Record<string, BehaviourTypeDef>;
@@ -165,9 +221,9 @@ export type BehaviourType = keyof typeof BEHAVIOUR_TYPES;
 
 type ParamDefsOf<T extends BehaviourType> = (typeof BEHAVIOUR_TYPES)[T]['params'][number];
 
-/** Parameter values of a behaviour type, keyed by its schema keys (entity / dialogue references are ids). */
+/** Parameter values of a behaviour type, keyed by its schema keys (entity / sequence references are ids). */
 export type BehaviourParams<T extends BehaviourType> = {
-  [P in ParamDefsOf<T> as P['key']]: P extends { kind: 'entity' | 'dialogue' } ? string : number;
+  [P in ParamDefsOf<T> as P['key']]: P extends { kind: 'entity' | 'sequence' | 'variable' | 'choice' } ? string : number;
 };
 
 export type BehaviourParamValue = number | string;
@@ -199,6 +255,8 @@ export function normalizeBehaviours(raw: unknown): EntityBehaviour[] | undefined
   const out: EntityBehaviour[] = [];
   const seen = new Set<string>();
   for (const item of raw) {
+    // Dialogues were renamed to sequences: 'triggerDialogue' and its 'dialogue' / 'dialogueRepeat' params
+    if (item && typeof item === 'object' && item.type === 'triggerDialogue') item.type = 'triggerSequence';
     if (!item || typeof item !== 'object' || !isBehaviourType(item.type) || seen.has(item.type)) continue;
     seen.add(item.type);
     const src = (item.params && typeof item.params === 'object' ? item.params : {}) as Record<string, unknown>;
@@ -206,8 +264,15 @@ export function normalizeBehaviours(raw: unknown): EntityBehaviour[] | undefined
     if (item.type === 'seekPlayer' && src.whenDies === undefined && typeof src.whenCrushed === 'string') {
       src.whenDies = src.whenCrushed;
     }
+    if (src.sequence === undefined && typeof src.dialogue === 'string') src.sequence = src.dialogue;
+    if (src.sequenceRepeat === undefined && typeof src.dialogueRepeat === 'string') src.sequenceRepeat = src.dialogueRepeat;
     const params: Record<string, BehaviourParamValue> = {};
     for (const p of behaviourSchema(item.type).params) {
+      if (isChoiceParam(p)) {
+        const v = src[p.key];
+        params[p.key] = typeof v === 'string' && p.options.some((o) => o.value === v) ? v : p.default;
+        continue;
+      }
       if (isStringRefParam(p)) {
         params[p.key] = typeof src[p.key] === 'string' ? (src[p.key] as string) : p.default;
         continue;
