@@ -3,6 +3,9 @@
 // Visual layout:
 //   - Main text frame: `/library/medieval-fantasy/hud/medium-box.png` (32x32, 6px 9-slice), centered at the bottom.
 //     Responsive width: 2/3 of screen width at >= 16:9, adapting smoothly up to full screen width at 4:3 and clamping there.
+//     UI scale: below REF_UI_HEIGHT CSS px of screen height the frame, paddings, portrait and text all shrink with the
+//     screen; the box grows to fit its text (up to MAX_BOX_HEIGHT_FRAC of the screen) and shrinks further if it still
+//     doesn't fit, so long lines are never cut off.
 //   - Portrait frame: `/library/medieval-fantasy/hud/little-box.png` (16x16, 4px 9-slice), placed at the top-right of
 //     the main frame and protruding 1/3 above its top edge.
 //
@@ -62,6 +65,13 @@ const LITTLE_SLICE_PX = 4;
 
 const WIDE_ASPECT = 16 / 9;
 const NARROW_ASPECT = 4 / 3;
+
+/** Screen height (CSS px) the dialogue box is designed for: shorter screens scale the whole box and its text down. */
+const REF_UI_HEIGHT = 900;
+/** Smallest UI scale the dialogue box shrinks to (on tiny screens or very long text). */
+const MIN_UI_SCALE = 0.35;
+/** Tallest the dialogue box may grow, as a fraction of the screen height. */
+const MAX_BOX_HEIGHT_FRAC = 0.45;
 
 /** Characters revealed per second when the node's text style has no custom `intro` animation. */
 const TYPEWRITER_CPS = 38;
@@ -435,42 +445,103 @@ export class SequencePlayer {
     if (this.running.size > 0) this.advance();
   }
 
-  render(encoder: GPUCommandEncoder, view: GPUTextureView, screenW: number, screenH: number, dpr: number): void {
+  render(encoder: GPUCommandEncoder, view: GPUTextureView, screenW: number, screenH: number, deviceDpr: number): void {
     const node = this.currentNode;
     if (!this.active || !node || !this.mediumBoxTex) return;
 
     const style = this.resolveStyle(node.textStyle);
     const textRenderer = this.getTextRenderer(style.font || DEFAULT_TEXT_FONT)
       ?? this.getTextRenderer(DEFAULT_TEXT_FONT);
+    const r = textRenderer;
 
     // 1. Responsive width: 2/3 of screenW at >= 16:9, smoothly adapting to 100% of screenW at <= 4:3
     const aspect = screenW / Math.max(1, screenH);
     const narrowT = clamp01((WIDE_ASPECT - aspect) / (WIDE_ASPECT - NARROW_ASPECT));
     const widthFrac = (2 / 3) + (1 - 2 / 3) * narrowT;
     const boxW = Math.min(screenW, Math.round(screenW * widthFrac));
-
-    const uiScale = Math.max(2, Math.round(3 * dpr));
-    const mainBorderPx = MEDIUM_SLICE_PX * uiScale;
-    const padX = mainBorderPx + Math.round(12 * dpr);
-    const padY = mainBorderPx + Math.round(10 * dpr);
-
-    // Base box height scales gently with screen height and expands if a Decision node has many choices
-    const extraChoicesH = node.type === 'choice' ? Math.max(0, node.choices.length - 2) * Math.round(28 * dpr) : 0;
-    const boxH = Math.min(
-      Math.round(screenH * 0.45),
-      Math.round(Math.max(132 * dpr, Math.min(204 * dpr, screenH * 0.22))) + extraChoicesH,
-    );
-    const bottomMargin = Math.round(16 * dpr * (1 - narrowT));
     const boxX = Math.round((screenW - boxW) * 0.5);
-    const boxY = Math.round(screenH - boxH - bottomMargin);
+    const maxBoxH = Math.round(screenH * MAX_BOX_HEIGHT_FRAC);
 
-    // 2. Portrait frame (little-box.png): top-right of main frame, protruding 1/3 above its top edge
     const speaker = node.speakerId ? this.participants.get(node.speakerId) : undefined;
     const portraitTex = speaker?.portrait ? this.ensurePortrait(speaker.portrait) : null;
     const showPortraitBox = !!(this.littleBoxTex && portraitTex);
+    const speakerName = speaker?.name?.trim() ?? '';
+    const rawText = node.text.trim();
+    const choiceTexts = node.type === 'choice'
+      ? node.choices.map((c, i) => `${i === this.choiceIndex ? '> ' : '  '}${c.text}`)
+      : [];
 
-    const portSize = Math.round(Math.min(118 * dpr, Math.max(76 * dpr, boxH * 0.66)));
-    const portX = Math.round(boxX + boxW - portSize - mainBorderPx);
+    // 2. Layout at UI scale `k` (1 = designed size). Everything (frame border, paddings, portrait, text) scales with it.
+    const layout = (k: number) => {
+      const s = deviceDpr * k;
+      const uiScale = Math.max(1, Math.round(3 * s));
+      const mainBorderPx = MEDIUM_SLICE_PX * uiScale;
+      const padX = mainBorderPx + Math.round(12 * s);
+      const padY = mainBorderPx + Math.round(10 * s);
+      // Base box height scales gently with screen height; it grows (up to maxBoxH) when the text needs more room
+      const baseBoxH = Math.min(maxBoxH, Math.round(Math.max(132 * s, Math.min(204 * s, screenH * 0.22))));
+      const portSize = Math.round(Math.min(118 * s, Math.max(76 * s, baseBoxH * 0.66)));
+      const portX = Math.round(boxX + boxW - portSize - mainBorderPx);
+      const contentX = boxX + padX;
+      const contentRight = showPortraitBox ? portX - Math.round(12 * s) : boxX + boxW - padX;
+      const contentW = Math.max(64 * s, contentRight - contentX);
+
+      const bodyScale = r ? (style.size * s) / r.layout.fontPx : 1;
+      const nameScale = bodyScale * 0.78;
+      const choiceScale = bodyScale * 0.92;
+      const speakerShaped = r && speakerName
+        ? r.shape(speakerName, { letterSpacing: style.letterSpacing, align: 'left' })
+        : null;
+      const nameH = speakerShaped ? Math.round(speakerShaped.height * nameScale + 4 * s) : 0;
+      const wrappedBody = r && rawText
+        ? r.wrapText(rawText, contentW / Math.max(1e-4, bodyScale), style.letterSpacing)
+        : '';
+      const bodyShaped = r && wrappedBody
+        ? r.shape(wrappedBody, { ...toShapeOptions(style), align: 'left' })
+        : null;
+      const bodyH = bodyShaped ? Math.round(bodyShaped.height * bodyScale) : 0;
+
+      // Choice rows (measured even before they show, so the box doesn't jump when they appear)
+      const choiceRowGap = Math.round(4 * s);
+      const choiceRows: { shaped: ReturnType<TextRenderer['shape']>; dy: number; h: number }[] = [];
+      let choicesH = 0;
+      if (r && choiceTexts.length > 0) {
+        let dy = bodyShaped ? bodyH + Math.round(8 * s) : 0;
+        const startDy = dy;
+        for (const txt of choiceTexts) {
+          const lineTxt = r.wrapText(txt, contentW / Math.max(1e-4, choiceScale), style.letterSpacing);
+          const sh = r.shape(lineTxt, { letterSpacing: style.letterSpacing, lineSpacing: style.lineSpacing, align: 'left' });
+          const h = Math.max(Math.round(22 * s), Math.round(sh.height * choiceScale));
+          choiceRows.push({ shaped: sh, dy, h });
+          dy += h + choiceRowGap;
+        }
+        choicesH = dy - choiceRowGap - startDy + (bodyShaped ? Math.round(8 * s) : 0);
+      }
+
+      const neededH = padY * 2 + nameH + bodyH + choicesH;
+      const boxH = Math.min(maxBoxH, Math.max(baseBoxH, neededH));
+      return {
+        s, uiScale, mainBorderPx, padY, boxH, neededH, portSize, portX, contentX, contentW,
+        bodyScale, nameScale, choiceScale, speakerShaped, nameH, bodyShaped, choiceRows,
+      };
+    };
+
+    // The UI is designed for screens at least REF_UI_HEIGHT CSS px tall; shorter screens shrink it, and if the text
+    // still doesn't fit the tallest allowed box, it shrinks further until it does (never below MIN_UI_SCALE).
+    let k = Math.min(1, Math.max(MIN_UI_SCALE, screenH / Math.max(1e-4, deviceDpr) / REF_UI_HEIGHT));
+    let L = layout(k);
+    for (let i = 0; i < 4 && L.neededH > maxBoxH && k > MIN_UI_SCALE; i++) {
+      k = Math.max(MIN_UI_SCALE, k * (maxBoxH / L.neededH) * 0.97);
+      L = layout(k);
+    }
+    const dpr = L.s;
+    const { uiScale, mainBorderPx, boxH, portSize, portX, contentX, contentW } = L;
+    const { bodyScale, nameScale, choiceScale, speakerShaped, bodyShaped } = L;
+
+    const bottomMargin = Math.round(16 * dpr * (1 - narrowT));
+    const boxY = Math.round(screenH - boxH - bottomMargin);
+
+    // 3. Portrait frame (little-box.png): top-right of main frame, protruding 1/3 above its top edge
     const portY = Math.round(boxY - portSize / 3);
 
     // Queue UI quads (main frame -> portrait frame -> portrait sprite -> optional choice bar / continue pip)
@@ -489,36 +560,10 @@ export class SequencePlayer {
       this.ui.drawSprite(portraitTex, px, py, pw, ph);
     }
 
-    // Inner text bounds (kept clear of the portrait box on the right)
-    const contentX = boxX + padX;
-    const contentRight = showPortraitBox
-      ? portX - Math.round(12 * dpr)
-      : boxX + boxW - padX;
-    const contentW = Math.max(64 * dpr, contentRight - contentX);
-    let cursorY = boxY + padY;
+    const cursorY = boxY + L.padY;
+    const textTopY = cursorY + L.nameH;
 
     this.choiceHitRects = [];
-
-    // Pre-compute choice row geometry so highlight rect draws inside the UI quad pass underneath the text
-    const r = textRenderer;
-    const bodyScale = r ? (style.size * dpr) / r.layout.fontPx : 1;
-    const nameScale = bodyScale * 0.78;
-    const speakerName = speaker?.name?.trim() ?? '';
-
-    const speakerShaped = r && speakerName
-      ? r.shape(speakerName, { letterSpacing: style.letterSpacing, align: 'left' })
-      : null;
-    const textTopY = speakerShaped
-      ? cursorY + Math.round(speakerShaped.height * nameScale + 4 * dpr)
-      : cursorY;
-
-    const rawText = node.text.trim();
-    const wrappedBody = r && rawText
-      ? r.wrapText(rawText, contentW / Math.max(1e-4, bodyScale), style.letterSpacing)
-      : '';
-    const bodyShaped = r && wrappedBody
-      ? r.shape(wrappedBody, { ...toShapeOptions(style), align: 'left' })
-      : null;
 
     // Compute total reveal duration for the spoken/prompt text
     if (bodyShaped && bodyShaped.glyphs.length > 0 && r) {
@@ -535,26 +580,18 @@ export class SequencePlayer {
 
     const revealDone = this.isRevealComplete();
 
-    // Choice rows layout (if Decision node and prompt reveal is complete)
-    const choiceScale = bodyScale * 0.92;
-    const choiceRowGap = Math.round(4 * dpr);
+    // Choice rows (if Decision node and prompt reveal is complete); highlight drawn in the UI pass under the text
     const shapedChoices: { shaped: ReturnType<TextRenderer['shape']>; x: number; y: number; h: number }[] = [];
     if (r && node.type === 'choice' && revealDone) {
-      let cy = bodyShaped
-        ? textTopY + Math.round(bodyShaped.height * bodyScale + 8 * dpr)
-        : textTopY;
-      for (let i = 0; i < node.choices.length; i++) {
-        const prefix = i === this.choiceIndex ? '> ' : '  ';
-        const lineTxt = r.wrapText(`${prefix}${node.choices[i].text}`, contentW / Math.max(1e-4, choiceScale), style.letterSpacing);
-        const sh = r.shape(lineTxt, { letterSpacing: style.letterSpacing, lineSpacing: style.lineSpacing, align: 'left' });
-        const rowH = Math.max(Math.round(22 * dpr), Math.round(sh.height * choiceScale));
-        const hitRect = { x: contentX - Math.round(6 * dpr), y: cy - Math.round(2 * dpr), w: contentW + Math.round(12 * dpr), h: rowH + Math.round(4 * dpr) };
+      for (let i = 0; i < L.choiceRows.length; i++) {
+        const row = L.choiceRows[i];
+        const cy = textTopY + row.dy;
+        const hitRect = { x: contentX - Math.round(6 * dpr), y: cy - Math.round(2 * dpr), w: contentW + Math.round(12 * dpr), h: row.h + Math.round(4 * dpr) };
         this.choiceHitRects.push(hitRect);
         if (i === this.choiceIndex) {
           this.ui.drawRect(hitRect.x, hitRect.y, hitRect.w, hitRect.h, [1.0, 0.85, 0.55, 0.14]);
         }
-        shapedChoices.push({ shaped: sh, x: contentX, y: cy, h: rowH });
-        cy += rowH + choiceRowGap;
+        shapedChoices.push({ shaped: row.shaped, x: contentX, y: cy, h: row.h });
       }
     }
 
