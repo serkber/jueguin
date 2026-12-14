@@ -200,10 +200,10 @@ export class BaseEntityInspector {
       `<button id="${id}" class="dbg-btn mini${mode === m ? ' editing' : ''}" title="Paint it in the preview">${mode === m ? 'Done' : 'Edit grid'}</button>`;
     const flipped = isSpriteFlipped(def, this.dir);
     const flipTitle = def.sprite ? `Mirror the ${DIR_LABEL[this.dir]} view horizontally (each direction on its own)` : 'Mirror the sprite horizontally';
-    const flipBtn = `<button id="be-flip" class="dbg-btn mini${flipped ? ' active' : ''}" title="${flipTitle}">Flip H</button>`;
+    const flipBtn = `<button id="be-flip" class="dbg-btn mini${flipped ? ' active' : ''}" style="margin-left:auto" title="${flipTitle}">Flip H</button>`;
     const dirButtons = def.sprite
       ? `<div class="btn-row">${FACING_DIRS.map((d) => `<button class="dbg-btn mini${d === this.dir ? ' active' : ''}" data-be-dir="${d}"
-          title="Facing ${d}${isSpriteFlipped(def, d) ? ' (flipped)' : ''}">${DIR_LABEL[d]}${d !== 'down' && def.shadowByDir?.[d] ? '*' : ''}${isSpriteFlipped(def, d) ? ' &#8646;' : ''}</button>`).join('')}${flipBtn}</div>`
+          title="Facing ${d}${isSpriteFlipped(def, d) ? ' (flipped)' : ''}">${DIR_LABEL[d]}${d !== 'down' && def.shadowByDir?.[d] ? '*' : ''}</button>`).join('')}${flipBtn}</div>`
       : `<div class="btn-row">${flipBtn}</div>`;
 
     el.innerHTML = `
