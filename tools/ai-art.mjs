@@ -12,6 +12,12 @@
 //          [--pixel 8] [--colors 16] [--size 1024x1024] [--steps 8] [--cfg 1.5] [--lora 1.2]
 //          [--negative "..."] [--bg "plain flat magenta background"] [--tolerance 48] [--keep-bg] [--keep-islands] [--pad 1]
 //          [--style "pixel art, ..."] [--fit 2x3 (tiles)] [--process-only <file.png> [--out <file.png>]]
+//          [--style-ref <png|folder>[,<png|folder>...]] [--style-weight 0.8] [--style-mode style|full] [--hq]
+// --hq: full-quality sampling without the LCM LoRA (dpmpp_2m karras, default 30 steps, cfg 6): ~5x slower, more detail.
+// --style-ref: reference images whose look (palette, outline, proportions, detail) the result copies through
+//   IP-Adapter (ComfyUI_IPAdapter_plus + models/ipadapter/ip-adapter-plus_sdxl_vit-h.safetensors + CLIP ViT-H);
+//   the prompt still decides what is drawn. --style-mode style (default) only touches SDXL's style blocks,
+//   full also copies composition / subject.
 // ComfyUI must be running: E:\IA\start-comfyui.cmd (see AGENTS.md, "AI pixel art").
 
 import fs from 'node:fs';
@@ -20,7 +26,7 @@ import { PNG } from 'pngjs';
 
 // ---------- CLI arguments ----------
 const args = process.argv.slice(2);
-const flags = new Set(['keep-bg', 'keep-islands']);
+const flags = new Set(['keep-bg', 'keep-islands', 'hq']);
 const positional = [];
 const opts = {};
 for (let i = 0; i < args.length; i++) {
@@ -48,8 +54,9 @@ const SEED = Number(opt('seed', Math.floor(Math.random() * 2 ** 31)));
 const PIXEL = Math.max(1, Number(opt('pixel', 8)));
 const COLORS = Math.max(0, Number(opt('colors', 16)));
 const [W, H] = String(opt('size', '1024x1024')).split('x').map(Number);
-const STEPS = Number(opt('steps', 8));
-const CFG = Number(opt('cfg', 1.5));
+const HQ = !!opts.hq;
+const STEPS = Number(opt('steps', HQ ? 30 : 8));
+const CFG = Number(opt('cfg', HQ ? 6 : 1.5));
 const LORA = Number(opt('lora', 1.2));
 const STYLE = opt('style', 'pixel art, 16-bit top-down RPG game sprite, single object, centered, full view, crisp pixels');
 const BG = opt('bg', 'isolated on a plain flat solid magenta background, no shadow');
@@ -62,18 +69,78 @@ const KEEP_ISLANDS = !!opts['keep-islands'];
 const PAD = Number(opt('pad', 1));
 // --fit 2x3: final sprite exactly 2 x 3 tiles (32 x 48 px), scaled down to fit and anchored bottom-center
 const FIT = opts.fit ? String(opts.fit).split('x').map(Number) : null;
+const STYLE_REFS = opts['style-ref'] ? expandRefs(String(opts['style-ref'])) : [];
+const STYLE_WEIGHT = Number(opt('style-weight', 0.8));
+const STYLE_MODE = opt('style-mode', 'style');
 
 const ROOT = process.cwd();
 const RAW_DIR = path.join(ROOT, 'art_source', 'ai', NAME);
 const OUT_DIR = path.join(ROOT, 'public', 'assets', 'ai');
+
+/** Comma-separated PNG / JPG files or folders (every image inside) -> absolute file paths. */
+function expandRefs(list) {
+  const out = [];
+  for (const item of list.split(',').map((x) => x.trim()).filter(Boolean)) {
+    const abs = path.resolve(item);
+    if (!fs.existsSync(abs)) throw new Error(`Style reference not found: ${item}`);
+    if (fs.statSync(abs).isDirectory()) {
+      for (const f of fs.readdirSync(abs).sort()) if (/\.(png|jpe?g|webp)$/i.test(f)) out.push(path.join(abs, f));
+    } else out.push(abs);
+  }
+  if (out.length === 0) throw new Error('--style-ref matched no images');
+  return out;
+}
+
+/** Uploads the style references to ComfyUI's input folder; returns the names LoadImage takes. */
+async function uploadRefs(files) {
+  const names = [];
+  for (const file of files) {
+    const form = new FormData();
+    form.append('image', new Blob([fs.readFileSync(file)]), `${slug(path.basename(file, path.extname(file)))}${path.extname(file).toLowerCase()}`);
+    form.append('subfolder', 'jueguin-refs');
+    form.append('overwrite', 'true');
+    const res = await (await comfyFetch('/upload/image', { method: 'POST', body: form })).json();
+    names.push(res.subfolder ? `${res.subfolder}/${res.name}` : res.name);
+  }
+  return names;
+}
+
+/** Workflow nodes applying the uploaded style references to `modelRef` through IP-Adapter; returns the new model ref. */
+function addStyleNodes(wf, modelRef, refNames) {
+  wf.ipaLoader = { class_type: 'IPAdapterModelLoader', inputs: { ipadapter_file: 'ip-adapter-plus_sdxl_vit-h.safetensors' } };
+  wf.clipVision = { class_type: 'CLIPVisionLoader', inputs: { clip_name: 'CLIP-ViT-H-14-laion2B-s32B-b79K.safetensors' } };
+  let batch = null;
+  refNames.forEach((name, i) => {
+    wf[`ref${i}`] = { class_type: 'LoadImage', inputs: { image: name } };
+    // Pad (not crop) to the square CLIP input, so tall full-body sprites keep their head and feet
+    wf[`refPrep${i}`] = {
+      class_type: 'PrepImageForClipVision',
+      inputs: { image: [`ref${i}`, 0], interpolation: 'LANCZOS', crop_position: 'pad', sharpening: 0 },
+    };
+    if (!batch) batch = [`refPrep${i}`, 0];
+    else {
+      wf[`refBatch${i}`] = { class_type: 'ImageBatch', inputs: { image1: batch, image2: [`refPrep${i}`, 0] } };
+      batch = [`refBatch${i}`, 0];
+    }
+  });
+  wf.ipa = {
+    class_type: 'IPAdapterAdvanced',
+    inputs: {
+      model: modelRef, ipadapter: ['ipaLoader', 0], clip_vision: ['clipVision', 0], image: batch,
+      weight: STYLE_WEIGHT, weight_type: STYLE_MODE === 'full' ? 'linear' : 'style transfer',
+      combine_embeds: 'average', start_at: 0, end_at: 1, embeds_scaling: 'V only',
+    },
+  };
+  return ['ipa', 0];
+}
 
 function slug(s) {
   return String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'art';
 }
 
 // ---------- ComfyUI ----------
-function buildWorkflow(seed) {
-  return {
+function buildWorkflow(seed, refNames = []) {
+  const wf = {
     ckpt: { class_type: 'CheckpointLoaderSimple', inputs: { ckpt_name: 'sd_xl_base_1.0.safetensors' } },
     loraPixel: {
       class_type: 'LoraLoader',
@@ -97,6 +164,17 @@ function buildWorkflow(seed) {
     decode: { class_type: 'VAEDecode', inputs: { samples: ['sampler', 0], vae: ['vae', 0] } },
     save: { class_type: 'SaveImage', inputs: { images: ['decode', 0], filename_prefix: `jueguin/${NAME}` } },
   };
+  if (HQ) {
+    // No LCM: the pixel LoRA feeds the prompts and the sampler directly
+    delete wf.loraLcm;
+    wf.pos.inputs.clip = wf.neg.inputs.clip = ['loraPixel', 1];
+    wf.sampler.inputs.model = ['loraPixel', 0];
+    wf.sampler.inputs.sampler_name = 'dpmpp_2m';
+    wf.sampler.inputs.scheduler = 'karras';
+  }
+  const base = HQ ? ['loraPixel', 0] : ['loraLcm', 0];
+  if (refNames.length > 0) wf.sampler.inputs.model = addStyleNodes(wf, base, refNames);
+  return wf;
 }
 
 async function comfyFetch(route, init) {
@@ -110,11 +188,14 @@ async function comfyFetch(route, init) {
   return res;
 }
 
+let uploadedRefs = null;
+
 async function generate(seed) {
+  if (uploadedRefs === null) uploadedRefs = STYLE_REFS.length > 0 ? await uploadRefs(STYLE_REFS) : [];
   const queued = await (await comfyFetch('/prompt', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ prompt: buildWorkflow(seed), client_id: 'jueguin-ai-art' }),
+    body: JSON.stringify({ prompt: buildWorkflow(seed, uploadedRefs), client_id: 'jueguin-ai-art' }),
   })).json();
   const id = queued.prompt_id;
   const started = Date.now();
@@ -378,5 +459,7 @@ for (let n = 0; n < COUNT; n++) {
 }
 fs.writeFileSync(path.join(RAW_DIR, 'prompt.json'), JSON.stringify({
   prompt: PROMPT, style: STYLE, background: BG, negative: NEGATIVE, size: [W, H], steps: STEPS, cfg: CFG,
-  lora: LORA, pixel: PIXEL, colors: COLORS, results,
+  lora: LORA, pixel: PIXEL, colors: COLORS,
+  ...(STYLE_REFS.length > 0 ? { styleRefs: STYLE_REFS.map((f) => path.relative(ROOT, f)), styleWeight: STYLE_WEIGHT, styleMode: STYLE_MODE } : {}),
+  results,
 }, null, 2));
