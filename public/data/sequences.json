@@ -45,8 +45,8 @@
         {
           "id": "n2",
           "type": "choice",
-          "x": 348,
-          "y": 157,
+          "x": 358,
+          "y": 138,
           "speakerId": "hero",
           "text": "",
           "textStyle": "dialogue",
@@ -371,30 +371,31 @@
           "type": "line",
           "x": -266,
           "y": 107,
+          "group": "g1",
           "speakerId": "npc",
           "text": "¡Hola! He perdido un cerdo rojo. ¿Me ayudas a encontrarlo?",
           "textStyle": "dialogue",
           "next": ["n2"],
-          "choices": [],
-          "group": "g1"
+          "choices": []
         },
         {
           "id": "n2",
           "type": "line",
           "x": 87,
           "y": 73,
+          "group": "g1",
           "speakerId": "npc",
           "text": "Por favor...",
           "textStyle": "dialogue",
           "next": ["n3"],
-          "choices": [],
-          "group": "g1"
+          "choices": []
         },
         {
           "id": "n3",
           "type": "choice",
           "x": 405,
           "y": 96,
+          "group": "g1",
           "speakerId": "hero",
           "text": "",
           "textStyle": "dialogue",
@@ -402,58 +403,57 @@
           "choices": [
             { "id": "c1", "text": "Búscate la vida", "next": ["n5", "n4"] },
             { "id": "c2", "text": "No me interesa", "next": ["n5", "n4"] }
-          ],
-          "group": "g1"
+          ]
         },
         {
           "id": "n4",
           "type": "line",
           "x": 852,
           "y": 215,
+          "group": "g1",
           "speakerId": "npc",
           "text": "¡Qué bruto!",
           "textStyle": "dialogue",
           "next": ["n6"],
-          "choices": [],
-          "group": "g1"
+          "choices": []
         },
         {
           "id": "n5",
           "type": "jump",
           "x": 843,
           "y": 38,
+          "group": "g1",
           "speakerId": "",
           "text": "",
           "textStyle": "dialogue",
           "next": [],
           "choices": [],
-          "jump": { "entity": "new_entity-1", "hops": 1, "height": 5, "hopTime": 0.3, "wait": true },
-          "group": "g1"
+          "jump": { "entity": "new_entity-1", "hops": 1, "height": 5, "hopTime": 0.3, "wait": true }
         },
         {
           "id": "n6",
           "type": "moveTo",
           "x": 1226,
           "y": 241,
+          "group": "g1",
           "speakerId": "",
           "text": "",
           "textStyle": "dialogue",
           "next": ["n7"],
           "choices": [],
-          "moveTo": { "entity": "pig-3", "target": "new_entity-1", "speed": 3, "wait": true },
-          "group": "g1"
+          "moveTo": { "entity": "pig-3", "target": "new_entity-1", "speed": 3, "wait": true }
         },
         {
           "id": "n7",
           "type": "line",
           "x": 1542,
           "y": 288,
+          "group": "g1",
           "speakerId": "npc",
           "text": "¡Oh! Has vuelto. No necesito nada de ti, ninja malaje.",
           "textStyle": "dialogue",
           "next": ["n10"],
-          "choices": [],
-          "group": "g1"
+          "choices": []
         },
         {
           "id": "n8",
@@ -484,13 +484,13 @@
           "type": "setVariable",
           "x": 1922,
           "y": 343,
+          "group": "g1",
           "speakerId": "",
           "text": "",
           "textStyle": "dialogue",
           "next": [],
           "choices": [],
-          "setVariable": { "variable": "scene:piggyCameBack", "op": "set", "value": 1 },
-          "group": "g1"
+          "setVariable": { "variable": "scene:piggyCameBack", "op": "set", "value": 1 }
         }
       ],
       "groups": [{ "id": "g1", "name": "Primer Dialogo", "x": -228, "y": 46 }]
