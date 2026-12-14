@@ -61,14 +61,19 @@ async function fileAt(root: FileSystemDirectoryHandle, segments: string[]): Prom
 }
 
 async function serveFromFolder(request: Request, root: FileSystemDirectoryHandle, segments: string[]): Promise<Response> {
+  const authoritative = AUTHORITATIVE_DIRS.includes(segments[0]);
+  // The site's own copy lives under the base path
+  const fromSite = () => fetch(new URL(BASE + segments.map(encodeURIComponent).join('/'), sw.location.origin).href);
   if ((await folderPermission(root)) !== 'granted') {
+    // On a new visit the browser asks for the folder again, and the page's own code bundles (/<base>/assets/*.js,
+    // the same top folder as the project's public/assets) must still load to show that "Reconnect" screen.
+    if (!authoritative) return fromSite();
     return new Response('Project folder permission not granted. Reload the page and reconnect the folder.', { status: 503 });
   }
   const file = await fileAt(root, ['public', ...segments]);
   if (!file) {
-    if (AUTHORITATIVE_DIRS.includes(segments[0])) return new Response('Not found in the project folder.', { status: 404 });
-    // The site's own copy lives under the base path
-    return fetch(new URL(BASE + segments.map(encodeURIComponent).join('/'), sw.location.origin).href);
+    if (authoritative) return new Response('Not found in the project folder.', { status: 404 });
+    return fromSite();
   }
   const ext = segments[segments.length - 1].split('.').pop()?.toLowerCase() ?? '';
   return new Response(file, {
