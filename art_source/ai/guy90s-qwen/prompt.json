@@ -1,0 +1,23 @@
+{
+  "model": "qwen-image-edit-2511-Q4_K_M",
+  "prompt": "Create a new character drawn in exactly the same pixel art style as Picture 1, Picture 2 and Picture 3: same chunky stylized proportions, thick dark pixel outlines, limited muted palette and flat cel shading. The character is an ordinary man in his late twenties from the late 1990s: a red plaid flannel shirt worn open and unbuttoned with the sleeves rolled up, a plain white crew-neck t-shirt underneath, thin rectangular glasses, slightly messy tousled brown hair, a silver wristwatch on his left wrist, classic blue denim jeans and white sneakers. Full body, standing in a relaxed three-quarter pose, friendly tired expression. One single character, centered, on a plain flat light grey background. Do not copy the hats, beards or clothes of the reference characters.",
+  "negative": "hat, beard, cowboy hat, multiple characters, text, watermark, blurry, photo, 3d",
+  "refs": [
+    "art_source\\ai\\refs\\style-earthy\\1.png",
+    "art_source\\ai\\refs\\style-earthy\\2.png",
+    "art_source\\ai\\refs\\style-earthy\\3.png"
+  ],
+  "size": [
+    832,
+    1248
+  ],
+  "steps": 8,
+  "cfg": 1,
+  "lightning": true,
+  "results": [
+    {
+      "seed": 4242,
+      "file": "art_source\\ai\\guy90s-qwen\\guy90s-qwen_4242.png"
+    }
+  ]
+}

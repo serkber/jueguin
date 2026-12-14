@@ -1,0 +1,18 @@
+{
+  "model": "qwen-image-edit-2511-Q4_K_M",
+  "prompt": "Turn the character from Picture 1 into a game sprite sheet: the exact same man (same face, glasses, messy brown hair, red plaid flannel shirt open over a cream t-shirt, silver wristwatch, ripped blue jeans, white sneakers, same pixel art style, outlines and colors) shown four times in one horizontal row, evenly spaced, all the same size and standing on the same baseline: 1) facing down toward the viewer (front view), 2) facing left (left side profile), 3) facing right (right side profile), 4) facing up away from the viewer (back view, showing the back of his head and shirt). Neutral standing pose, arms relaxed at his sides, full body, top-down RPG game character turnaround. Plain flat light grey background, no text, no labels.",
+  "negative": "text, labels, numbers, different characters, extra people, cropped, blurry, 3d, photo",
+  "refs": [
+    "art_source/ai/guy90s-qwen2/guy90s-qwen2_778.png"
+  ],
+  "width": 1664,
+  "height": 832,
+  "steps": 8,
+  "cfg": 1,
+  "lightning": true,
+  "dequant": "float32",
+  "seeds": [
+    9100
+  ],
+  "note": "Rebuilt by hand: the run was stopped after its first image, before prompt.json was written."
+}
