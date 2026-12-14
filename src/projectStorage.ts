@@ -114,12 +114,22 @@ function installFolderApi(root: FileSystemDirectoryHandle): void {
   };
 }
 
+/** Start-up stage shown by the boot watchdog (vite.config.ts) if the page hangs; 'screen' = waiting for the user. */
+function bootStage(stage: string): void {
+  (window as unknown as { __jueguinBoot?: string }).__jueguinBoot = stage;
+}
+
 // --- Service worker -----------------------------------------------------------------------------------------
 
 /** Registers the folder service worker and waits until it controls this page. */
 async function ensureFolderWorker(): Promise<void> {
-  const reg = await navigator.serviceWorker.register(SW_URL, { type: 'module', scope: BASE });
+  bootStage('registering the folder service worker');
+  // updateViaCache 'none' + update(): pick up a new worker (and its imports) as soon as a new version is published
+  const reg = await navigator.serviceWorker.register(SW_URL, { type: 'module', scope: BASE, updateViaCache: 'none' });
+  reg.update().catch(() => {});
+  bootStage('waiting for the folder service worker to start');
   await navigator.serviceWorker.ready;
+  bootStage('waiting for the folder service worker to control the page');
   reg.active?.postMessage('jueguin-folder-changed');
   if (navigator.serviceWorker.controller) {
     sessionStorage.removeItem(RELOAD_GUARD_KEY);
@@ -228,6 +238,7 @@ function showStartScreen(title: string, html: string, actions: OverlayAction[]):
   if (document.body) attach();
   else document.addEventListener('DOMContentLoaded', attach, { once: true });
 
+  bootStage('screen');
   return new Promise((resolve) => {
     for (const action of actions) {
       const btn = document.createElement('button');
@@ -236,6 +247,7 @@ function showStartScreen(title: string, html: string, actions: OverlayAction[]):
       btn.addEventListener('click', () => {
         errorEl.textContent = '';
         action.run().then((result) => {
+          bootStage('opening the project folder');
           overlay.remove();
           style.remove();
           resolve(result);
@@ -279,6 +291,7 @@ export async function initProjectStorage(): Promise<void> {
       []);
     return;
   }
+  bootStage('reading the saved project folder');
   let handle = await getProjectFolder();
 
   if (!handle) {

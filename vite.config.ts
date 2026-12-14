@@ -114,13 +114,46 @@ function assetOpenPlugin(): Plugin {
   };
 }
 
+/**
+ * Editor builds only: a plain inline script in every page's <head>, outside the bundles and outside the folder
+ * service worker's reach. If the page hasn't reached the project-folder step after a few seconds (a stale service
+ * worker blocking the code, a start-up that hangs), it says where it stopped and offers to reset the service worker
+ * and reload. Stages come from `window.__jueguinBoot` (src/projectBoot.ts, src/projectStorage.ts).
+ */
+function bootWatchdogPlugin(isDebug: boolean): Plugin {
+  const script = `(() => {
+  setTimeout(() => {
+    const stage = window.__jueguinBoot;
+    if (stage === 'done' || stage === 'screen') return;
+    const box = document.createElement('div');
+    box.style.cssText = 'position:fixed;inset:0;z-index:2000;display:flex;align-items:center;justify-content:center;background:#111114;font:12px/1.5 system-ui,sans-serif;color:#e4e4e7';
+    box.innerHTML = '<div style="width:440px;max-width:calc(100vw - 32px);padding:20px 22px;background:#18181c;border:1px solid rgba(255,255,255,.1);border-radius:4px;user-select:text">'
+      + '<h1 style="margin:0 0 8px;font-size:14px">The editor did not start</h1>'
+      + '<p style="color:#a1a1aa;margin:0 0 12px">Stopped at: <code></code>. A service worker left by an older version of the editors can block it. Resetting it does not touch your project folder.</p>'
+      + '<button style="font:inherit;color:#d7ffe7;background:rgba(74,185,118,.24);border:1px solid rgba(96,214,142,.65);border-radius:3px;padding:5px 12px;cursor:pointer">Reset and reload</button></div>';
+    box.querySelector('code').textContent = stage ? String(stage) : 'loading the code (it never ran)';
+    box.querySelector('button').onclick = async () => {
+      if ('serviceWorker' in navigator) for (const reg of await navigator.serviceWorker.getRegistrations()) await reg.unregister();
+      location.reload();
+    };
+    document.body.appendChild(box);
+  }, 8000);
+})();`;
+  return {
+    name: 'jueguin-boot-watchdog',
+    transformIndexHtml(html) {
+      return isDebug ? html.replace('</head>', `<script>${script}</script>\n</head>`) : html;
+    },
+  };
+}
+
 export default defineConfig(({ mode }) => {
   // Compile-time debug directive: true in dev (or `vite build --mode debug`), false in production builds.
   // Rollup/esbuild dead-code eliminates every `if (__DEBUG__)` block and strips `#ifdef DEBUG` in WGSL!
   const isDebug = mode !== 'production';
 
   return {
-    plugins: [projectApiPlugin(), assetOpenPlugin()],
+    plugins: [projectApiPlugin(), assetOpenPlugin(), bootWatchdogPlugin(isDebug)],
     define: {
       __DEBUG__: JSON.stringify(isDebug),
     },
