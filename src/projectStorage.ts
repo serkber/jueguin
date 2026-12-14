@@ -268,7 +268,17 @@ const pickAction = (label: string): OverlayAction => ({
  * the page fetches any project data.
  */
 export async function initProjectStorage(): Promise<void> {
-  if (!folderSupported()) return;
+  if (!folderSupported()) {
+    serverAvailable = await hasDevServer();
+    if (serverAvailable) return;
+    // A static host (GitHub Pages) without the File System Access API (Firefox, Safari, Brave by default): the
+    // project's files can't be read, so say so instead of failing on the first texture.
+    await showStartScreen('This browser can\'t open project folders',
+      '<p>The editors read and save the project in a folder on your computer, and this browser doesn\'t let web ' +
+      'pages do that.</p><p>Open this page in <b>Chrome</b> or <b>Edge</b> on a computer.</p>',
+      []);
+    return;
+  }
   let handle = await getProjectFolder();
 
   if (!handle) {
