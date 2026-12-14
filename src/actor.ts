@@ -991,8 +991,9 @@ const FOLLOW_CLOSE_DIST = 10;
 const FOLLOW_STALL_TIME = 0.25;
 
 /**
- * Follows the nearest instance of an entity: once it is farther than Start distance, walks up to it as close as it
- * can get (not just back inside Start distance), stops there, and waits until it moves away again.
+ * Follows the nearest instance of an entity: once it is farther than Start distance, walks toward it until it is
+ * within Stop distance (0 = as close as it can get, not just back inside Start distance), stops there, and waits
+ * until it moves away again.
  */
 export class FollowEntity extends Behaviour<'followEntity'> {
   readonly type = 'followEntity';
@@ -1050,7 +1051,8 @@ export class FollowEntity extends Behaviour<'followEntity'> {
     this.lastX = a.x;
     this.lastY = a.y;
 
-    if (dist <= FOLLOW_CLOSE_DIST || this.stall >= FOLLOW_STALL_TIME) {
+    const stopDist = Math.max(FOLLOW_CLOSE_DIST, Math.min(p.stopDist, p.startDist) * TILE);
+    if (dist <= stopDist || this.stall >= FOLLOW_STALL_TIME) {
       this.arrive(t.x, t.y);
       return;
     }

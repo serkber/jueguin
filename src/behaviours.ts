@@ -290,11 +290,13 @@ export const BEHAVIOUR_TYPES = {
   followEntity: {
     label: 'Follow Entity',
     description:
-      'When the nearest instance of the chosen entity gets farther than Start distance, walks up to it as close as it ' +
-      'can, stops there, and waits until it moves away again. Moves with Locomotion if it has it.',
+      'When the nearest instance of the chosen entity gets farther than Start distance, walks toward it until it is ' +
+      'within Stop distance (or as close as it can get), stops there, and waits until it moves away again. Moves with ' +
+      'Locomotion if it has it.',
     params: [
       { kind: 'entity', key: 'target', label: 'Follow', default: 'player', hint: 'Entity to follow (its nearest instance)' },
       { key: 'startDist', label: 'Start distance', unit: 'tiles', min: 0.5, max: 20, step: 0.5, default: 3, hint: 'Starts following once the target is farther than this' },
+      { key: 'stopDist', label: 'Stop distance', unit: 'tiles', min: 0, max: 20, step: 0.25, default: 0, hint: 'Stops once the target is this close (0 = as close as it can get; capped at Start distance)' },
       { key: 'speed', label: 'Speed', unit: 'px/s', min: 1, max: 200, step: 1, default: 50 },
     ],
   },
