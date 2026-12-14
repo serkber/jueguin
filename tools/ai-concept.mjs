@@ -6,6 +6,7 @@
 //          [--size 832x1248] [--steps 8] [--cfg 1] [--negative "..."] [--no-lightning (40 steps, cfg 4)]
 //          [--dequant float32|float16|bfloat16|default] (GGUF weights' compute type; float32 is the safe one on RDNA2)
 //          [--te-device cpu|default] (text encoder placement, cpu frees ~8 GB of VRAM) [--unet <file.gguf in models/unet>]
+//          [--lora <Lightning LoRA file in models/loras>]
 // Needs in E:\IA\ComfyUI: custom node ComfyUI-GGUF, models/unet/qwen-image-edit-2511-Q4_K_M.gguf (unsloth),
 // models/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors, models/vae/qwen_image_vae.safetensors,
 // models/loras/Qwen-Image-Edit-2511-Lightning-8steps-V1.0-fp32.safetensors (lightx2v). See AGENTS.md "AI Pixel Art".
@@ -46,6 +47,8 @@ const DEQUANT = opt('dequant', 'float32');
 // machine starts swapping). On the GPU it is unloaded anyway before sampling.
 const TE_DEVICE = opt('te-device', 'default');
 const UNET = opt('unet', 'qwen-image-edit-2511-Q4_K_M.gguf');
+// Lightning LoRA file in models/loras (the bf16 variant works just as well and is half the size).
+const LORA_FILE = opt('lora', 'Qwen-Image-Edit-2511-Lightning-8steps-V1.0-fp32.safetensors');
 const REFS = opts.ref ? expandRefs(String(opts.ref)) : [];
 if (REFS.length > 3) {
   console.error(`Qwen-Image-Edit takes at most 3 reference images (got ${REFS.length}).`);
@@ -110,7 +113,7 @@ function buildWorkflow(seed, refNames) {
   if (LIGHTNING) {
     wf.lightning = {
       class_type: 'LoraLoaderModelOnly',
-      inputs: { model, lora_name: 'Qwen-Image-Edit-2511-Lightning-8steps-V1.0-fp32.safetensors', strength_model: 1 },
+      inputs: { model, lora_name: LORA_FILE, strength_model: 1 },
     };
     model = ['lightning', 0];
   }
