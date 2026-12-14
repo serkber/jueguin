@@ -7,7 +7,7 @@
 //          [--dequant float32|float16|bfloat16|default] (GGUF weights' compute type; float32 is the safe one on RDNA2)
 //          [--te-device cpu|default] (text encoder placement, cpu frees ~8 GB of VRAM) [--unet <file.gguf in models/unet>]
 //          [--lora <Lightning LoRA file in models/loras>]
-// Needs in E:\IA\ComfyUI: custom node ComfyUI-GGUF, models/unet/qwen-image-edit-2511-Q4_K_M.gguf (unsloth),
+// Needs in ComfyUI: custom node ComfyUI-GGUF, models/unet/qwen-image-edit-2511-Q4_K_M.gguf (unsloth),
 // models/text_encoders/qwen_2.5_vl_7b_fp8_scaled.safetensors, models/vae/qwen_image_vae.safetensors,
 // models/loras/Qwen-Image-Edit-2511-Lightning-8steps-V1.0-fp32.safetensors (lightx2v). See AGENTS.md "AI Pixel Art".
 
@@ -79,7 +79,7 @@ async function comfyFetch(route, init) {
   try {
     res = await fetch(`${COMFY}${route}`, init);
   } catch {
-    throw new Error(`ComfyUI is not reachable at ${COMFY}. Start it with E:\\IA\\start-comfyui.cmd.`);
+    throw new Error(`ComfyUI is not reachable at ${COMFY}. Start ComfyUI first (see AGENTS.md, "AI Pixel Art").`);
   }
   if (!res.ok) throw new Error(`ComfyUI ${route} -> HTTP ${res.status}: ${await res.text()}`);
   return res;

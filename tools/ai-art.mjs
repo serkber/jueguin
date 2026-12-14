@@ -18,7 +18,7 @@
 //   IP-Adapter (ComfyUI_IPAdapter_plus + models/ipadapter/ip-adapter-plus_sdxl_vit-h.safetensors + CLIP ViT-H);
 //   the prompt still decides what is drawn. --style-mode style (default) only touches SDXL's style blocks,
 //   full also copies composition / subject.
-// ComfyUI must be running: E:\IA\start-comfyui.cmd (see AGENTS.md, "AI pixel art").
+// ComfyUI must be running on this machine (see AGENTS.md, "AI Pixel Art").
 
 import fs from 'node:fs';
 import path from 'node:path';
@@ -182,7 +182,7 @@ async function comfyFetch(route, init) {
   try {
     res = await fetch(`${COMFY}${route}`, init);
   } catch {
-    throw new Error(`ComfyUI is not reachable at ${COMFY}. Start it with E:\\IA\\start-comfyui.cmd and wait for "To see the GUI go to".`);
+    throw new Error(`ComfyUI is not reachable at ${COMFY}. Start ComfyUI and wait for "To see the GUI go to" (see AGENTS.md, "AI Pixel Art").`);
   }
   if (!res.ok) throw new Error(`ComfyUI ${route} -> HTTP ${res.status}: ${await res.text()}`);
   return res;
