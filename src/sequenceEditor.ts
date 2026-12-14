@@ -9,7 +9,7 @@
 //     double-click opens one, ⬑ Up / Esc goes back. RMB on cards also copies / pastes (Ctrl+C / Ctrl+X / Ctrl+V).
 //   - Scene backdrop: a sequence tied to a scene (Inspector → Scene) shows it behind the graph, like Blender's
 //     compositor backdrop (src/sceneBackdrop.ts; middle-drag off the nodes or Alt + drag pans it, Alt + wheel zooms it, Alt+F frames it). Action
-//     nodes (Move entity) pick their entity / destination on it: the picker button, then a click on the map.
+//     nodes (Move to tile, Move to entity, Move in direction, Jump) pick their entity / destination on it: the picker button, then a click on the map.
 
 import './projectBoot';
 import {
@@ -18,6 +18,11 @@ import {
   createSequenceNode,
   DEFAULT_DIALOGUE_TEXT_STYLE,
   defaultMoveParams,
+  defaultMoveDirParams,
+  moveDirectionStep,
+  MOVE_DIRECTIONS,
+  type MoveDirection,
+  type SequenceMoveDirParams,
   defaultMoveToParams,
   defaultJumpParams,
   defaultSoundParams,
@@ -147,7 +152,7 @@ let issues: SequenceIssue[] = [];
 // Scene backdrop + map picking for action nodes
 let sceneIndex: SceneIndexEntry[] = [];
 /** Picking on the map: what for, and for which node. */
-/** What a map pick sets: `entity` (the entity that moves), `target` (Move entity: a tile), `targetEntity` (Move to
+/** What a map pick sets: `entity` (the entity that moves), `target` (Move to tile: a tile), `targetEntity` (Move to
  *  entity: the entity it walks up to). */
 type PickKind = 'entity' | 'target' | 'targetEntity';
 let picking: { kind: PickKind; nodeId: string } | null = null;
@@ -2461,6 +2466,7 @@ function renderNodeInspector(dlg: SequenceDef, node: SequenceNodeDef): void {
   if (ACTION_CARDS[node.type]) {
     if (node.type === 'move') renderMoveInspector(dlg, node, headSec);
     else if (node.type === 'moveTo') renderMoveToInspector(dlg, node, headSec);
+    else if (node.type === 'moveDir') renderMoveDirInspector(dlg, node, headSec);
     else if (node.type === 'jump') renderJumpInspector(dlg, node, headSec);
     else if (node.type === 'sound') renderSoundInspector(node, headSec);
     else if (node.type === 'setVariable' || node.type === 'ifVariable') renderVariableInspector(node, headSec);
@@ -2933,10 +2939,11 @@ function commitPick(w: { x: number; y: number }): void {
     endPick();
     return;
   }
-  if (node.type === 'jump') {
+  if (node.type === 'jump' || node.type === 'moveDir') {
     const e = backdrop.entityAt(w.x, w.y);
     if (!e) return;
-    jumpOf(node).entity = e.uid;
+    if (node.type === 'jump') jumpOf(node).entity = e.uid;
+    else moveDirOf(node).entity = e.uid;
     endPick(false);
     renderGraph();
     select({ kind: 'node', nodeId: node.id });
@@ -2991,6 +2998,19 @@ backdrop.overlay = (d: BackdropDraw) => {
   // The selected Move node: its entity, the path and the destination tile
   const sel = selection;
   const node = sel.kind === 'node' ? activeSequence?.nodes.find((n) => n.id === sel.nodeId) : undefined;
+  if (node?.type === 'moveDir' && node.moveDir?.entity) {
+    // Move in direction: the entity, the path and the tile it ends on (from where it stands now)
+    const md = node.moveDir;
+    const ent = backdrop.entity(md.entity);
+    if (!ent || picking?.kind === 'entity') return;
+    d.rect(ent.rect.x, ent.rect.y, ent.rect.w, ent.rect.h, BD_ENTITY);
+    const { dx, dy } = moveDirectionStep(md.dir);
+    const ex = ent.x + dx * md.distance * TILE;
+    const ey = ent.y + dy * md.distance * TILE;
+    tileRect(Math.floor(ex / TILE), Math.ceil(ey / TILE) - 1, BD_TARGET);
+    d.dots(ent.x, ent.y - TILE / 2, ex, ey - TILE / 2, BD_PATH);
+    return;
+  }
   if (node?.type === 'jump' && node.jump?.entity) {
     const ent = backdrop.entity(node.jump.entity);
     if (ent && picking?.kind !== 'entity') d.rect(ent.rect.x, ent.rect.y, ent.rect.w, ent.rect.h, BD_ENTITY);
@@ -3079,7 +3099,57 @@ stageEl.addEventListener('contextmenu', (e) => {
   openSpawnMenu(e.clientX, e.clientY, { link: null, links: null, worldX: w.x, worldY: w.y + 18 });
 });
 
-// ---------- Move Entity Node Inspector ----------
+// ---------- Move Nodes (Move to tile / Move to entity / Move in direction) ----------
+
+/** Walking speed row of the Move nodes: slider 0..10 + number, in tiles per second (0 = jump there). */
+function speedRow(parent: HTMLElement, value: number, onChange: (v: number) => void): void {
+  numberRow(parent, 'Speed', value, { min: 0, max: 10, step: 0.1, unit: 'tiles/s' }, (v) => onChange(Math.max(0, Math.round(v * 100) / 100)));
+}
+
+const MOVE_DIRECTION_LABELS: Record<MoveDirection, string> = {
+  up: '↑ Up', down: '↓ Down', left: '← Left', right: '→ Right',
+  'up-left': '↖ Up-left', 'up-right': '↗ Up-right', 'down-left': '↙ Down-left', 'down-right': '↘ Down-right',
+};
+
+function moveDirOf(node: SequenceNodeDef): SequenceMoveDirParams {
+  return (node.moveDir ??= defaultMoveDirParams());
+}
+
+function renderMoveDirInspector(dlg: SequenceDef, node: SequenceNodeDef, sec: HTMLElement): void {
+  const m = moveDirOf(node);
+  const canPick = !!dlg.scene && backdrop.loaded;
+  if (!dlg.scene) sec.append(el('div', 'note', 'Assign a scene to this sequence (select the sequence → Scene) to pick the entity on the map.'));
+  entityPickRow(sec, node, canPick, 'Entity', 'entity', m.entity, 'Pick the entity that walks on the scene backdrop');
+  if (m.entity && backdrop.loaded && !backdrop.entity(m.entity)) sec.append(el('div', 'note error', `Entity '${m.entity}' is not in scene '${dlg.scene}'.`));
+  const changed = () => {
+    updateMoveCard(node);
+    edited();
+  };
+  const dirSel = el('select');
+  for (const d of MOVE_DIRECTIONS) dirSel.append(new Option(MOVE_DIRECTION_LABELS[d], d));
+  dirSel.value = m.dir;
+  dirSel.style.flex = '1';
+  dirSel.addEventListener('change', () => {
+    m.dir = dirSel.value as MoveDirection;
+    changed();
+  });
+  makeRow(sec, 'Direction').append(dirSel);
+  numberRow(sec, 'Distance', m.distance, { min: 0, max: 20, step: 0.5, unit: 'tiles' }, (v) => { m.distance = Math.max(0, v); changed(); });
+  speedRow(sec, m.speed, (v) => { m.speed = v; changed(); });
+  waitCheckbox(sec, m.wait, 'Wait until it arrives', 'On: the sequence goes on when the entity arrives. Off: right away, while it walks.', (v) => { m.wait = v; changed(); });
+  sec.append(el('div', 'note', 'Walks from wherever the entity is when the node runs (diagonals: the distance along both axes). Walls don\'t stop it; the edge of the scene does.'));
+}
+
+function fillMoveDirCardBody(body: HTMLElement, node: SequenceNodeDef): void {
+  const m = moveDirOf(node);
+  body.append(
+    cardRow('Entity', m.entity ? entityLabel(m.entity) : 'Pick an entity', !m.entity),
+    cardRow('Go', `${MOVE_DIRECTION_LABELS[m.dir]} · ${m.distance} tiles`),
+    cardRow('Speed', `${m.speed} tiles/s${m.wait ? ' · wait' : ' · no wait'}`),
+  );
+}
+
+// ---------- Move to Tile Node Inspector ----------
 
 function renderMoveInspector(dlg: SequenceDef, node: SequenceNodeDef, sec: HTMLElement): void {
   const m = moveOf(node);
@@ -3108,33 +3178,11 @@ function renderMoveInspector(dlg: SequenceDef, node: SequenceNodeDef, sec: HTMLE
     sec.append(el('div', 'note error', `Entity '${m.entity}' is not in scene '${dlg.scene}'.`));
   }
 
-  // Duration: slider + number (seconds)
-  const durRow = makeRow(sec, 'Duration');
-  const range = el('input');
-  range.type = 'range';
-  range.min = '0';
-  range.max = '10';
-  range.step = '0.1';
-  range.style.flex = '1';
-  const numIn = el('input');
-  numIn.type = 'number';
-  numIn.min = '0';
-  numIn.step = '0.1';
-  numIn.style.width = '58px';
-  const setDur = (v: number, from?: HTMLInputElement) => {
-    m.duration = Math.max(0, Math.round(v * 100) / 100);
-    if (from !== range) range.value = String(Math.min(10, m.duration));
-    if (from !== numIn) numIn.value = String(m.duration);
+  speedRow(sec, m.speed, (v) => {
+    m.speed = v;
     updateMoveCard(node);
     edited();
-  };
-  range.value = String(Math.min(10, m.duration));
-  numIn.value = String(m.duration);
-  range.addEventListener('input', () => setDur(Number(range.value), range));
-  numIn.addEventListener('input', () => {
-    if (numIn.value !== '' && Number.isFinite(Number(numIn.value))) setDur(Number(numIn.value), numIn);
   });
-  durRow.append(range, numIn, el('span', 'note', 's'));
 
   const waitLbl = el('label', 'chk-row');
   const waitChk = el('input');
@@ -3255,6 +3303,7 @@ function fillChangeSceneCardBody(body: HTMLElement, node: SequenceNodeDef): void
 const ACTION_CARDS: Partial<Record<SequenceNodeType, { icon: string; cls: string; fill: (body: HTMLElement, node: SequenceNodeDef) => void }>> = {
   move: { icon: '➜', cls: 'move', fill: (b, n) => fillMoveCardBody(b, n) },
   moveTo: { icon: '➜', cls: 'move', fill: (b, n) => fillMoveToCardBody(b, n) },
+  moveDir: { icon: '➜', cls: 'move', fill: (b, n) => fillMoveDirCardBody(b, n) },
   jump: { icon: '⤒', cls: 'jump', fill: (b, n) => fillJumpCardBody(b, n) },
   sound: { icon: '♪', cls: 'sound', fill: (b, n) => fillSoundCardBody(b, n) },
   wait: { icon: '⏱', cls: 'wait', fill: (b, n) => fillWaitCardBody(b, n) },
@@ -3645,33 +3694,11 @@ function renderMoveToInspector(dlg: SequenceDef, node: SequenceNodeDef, sec: HTM
     if (uid && backdrop.loaded && !backdrop.entity(uid)) sec.append(el('div', 'note error', `Entity '${uid}' is not in scene '${dlg.scene}'.`));
   }
 
-  // Speed: slider + number (tiles per second)
-  const r = makeRow(sec, 'Speed');
-  const range = el('input');
-  range.type = 'range';
-  range.min = '0';
-  range.max = '10';
-  range.step = '0.1';
-  range.style.flex = '1';
-  const numIn = el('input');
-  numIn.type = 'number';
-  numIn.min = '0';
-  numIn.step = '0.1';
-  numIn.style.width = '58px';
-  const setSpeed = (v: number, from: HTMLInputElement) => {
-    m.speed = Math.max(0, Math.round(v * 100) / 100);
-    if (from !== range) range.value = String(Math.min(10, m.speed));
-    if (from !== numIn) numIn.value = String(m.speed);
+  speedRow(sec, m.speed, (v) => {
+    m.speed = v;
     updateMoveCard(node);
     edited();
-  };
-  range.value = String(Math.min(10, m.speed));
-  numIn.value = String(m.speed);
-  range.addEventListener('input', () => setSpeed(Number(range.value), range));
-  numIn.addEventListener('input', () => {
-    if (numIn.value !== '' && Number.isFinite(Number(numIn.value))) setSpeed(Number(numIn.value), numIn);
   });
-  r.append(range, numIn, el('span', 'note', 'tiles/s'));
 
   const waitLbl = el('label', 'chk-row');
   const waitChk = el('input');
@@ -3712,7 +3739,7 @@ function fillMoveCardBody(body: HTMLElement, node: SequenceNodeDef): void {
   body.append(
     row('Entity', m.entity ? entityLabel(m.entity) : 'Pick an entity', !m.entity),
     row('To', m.target ? targetLabel(m.target) : 'Pick a destination', !m.target),
-    row('Time', `${m.duration}s${m.wait ? ' · wait' : ' · no wait'}`, false),
+    row('Speed', `${m.speed} tiles/s${m.wait ? ' · wait' : ' · no wait'}`, false),
   );
 }
 
@@ -3882,7 +3909,10 @@ function clearSimHighlights(): void {
 function simNodeDuration(node: SequenceNodeDef): number | null {
   if (node.type === 'wait') return node.wait?.duration ?? 0;
   if (node.type === 'jump') return node.jump?.wait ? node.jump.hops * node.jump.hopTime : null;
-  if (node.type === 'move') return node.move?.wait ? node.move.duration : null;
+  if (node.type === 'moveDir' && node.moveDir?.wait && node.moveDir.speed > 0) {
+    const { dx, dy } = moveDirectionStep(node.moveDir.dir);
+    return (Math.hypot(dx, dy) * node.moveDir.distance) / node.moveDir.speed;
+  }
   return null;
 }
 

@@ -16,7 +16,7 @@
 //     Up / Down or W / S picks between choices on Decision nodes).
 //   - Parallel flow (see the rules in src/sequences.ts): every output may start several nodes at once; a node with
 //     several incoming links starts when no running / waiting node can still reach it (a bottleneck after a fork).
-//     Only one text node (line / choice) shows at a time; action nodes (Move entity) show no box and run through
+//     Only one text node (line / choice) shows at a time; action nodes (Move to tile, Jump...) show no box and run through
 //     `actions` (set by main.ts on the level). The sequence closes when nothing runs or waits any more.
 //   - Sequences with problems (validateSequence) don't start: the game logs them instead.
 //   - Variables (`variables`: global + scene stores, src/variables.ts): Set variable nodes write them, If variable nodes read them and go
@@ -79,7 +79,7 @@ const TYPEWRITER_CPS = 38;
 const GLYPH_FADE_SEC = 0.055;
 
 /**
- * Runs the action nodes that act on the scene (Move entity, Move to entity, Jump). Returns a "finished" check, or
+ * Runs the action nodes that act on the scene (Move to tile, Move to entity, Move in direction, Jump). Returns a "finished" check, or
  * null when there is nothing to wait for. Sound and Wait run in the player itself.
  */
 export interface SequenceActions {

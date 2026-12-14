@@ -16,7 +16,7 @@ import { COLLISION_BUILD, COLLISION_SOLID, TileCollisionGrid, type TileCell } fr
 import { clearCollisionReport, renderCollisionDebug } from './collisionDebug';
 import { FireflySystem } from './fireflies';
 import { GROUND_FLIP_H, GROUND_FLIP_V, GROUND_ROT_SHIFT, GROUND_TILE_MASK, type SceneData, type SceneDeco } from './scene';
-import type { SequenceNodeDef } from './sequences';
+import { moveDirectionStep, type SequenceNodeDef } from './sequences';
 import { applyVariable, GameVariables, type VariableStores } from './variables';
 import {
   cloneEntity,
@@ -332,7 +332,7 @@ export class VillageLevel implements ActorWorld {
   private nextPropId = 1;
   /** Instance uids handed out since the scene was loaded (never reused, so a deleted instance's uid stays dead). */
   private usedUids = new Set<string>();
-  /** Entities moved by a sequence (Move entity node): their behaviours pause until they arrive. */
+  /** Entities moved by a sequence (Move to tile / Move in direction nodes): their behaviours pause until they arrive. */
   private readonly scriptedMoves = new Map<PlacedProp, {
     fromX: number; fromY: number; toX: number; toY: number; duration: number; t: number;
     /** Point the entity turns to on arrival (Move to entity: the entity it walked up to). */
@@ -919,13 +919,15 @@ export class VillageLevel implements ActorWorld {
   }
 
   /**
-   * Sequence Move entity: walks instance `uid` to (x, y) (bottom-center px) in `duration` seconds, ignoring
+   * Sequence Move to tile / Move in direction: walks instance `uid` to (x, y) (bottom-center px) at `speed` px/s
+   * (0 = jump there), ignoring
    * collisions (its collision cells follow it). Its behaviours pause meanwhile; an Actor faces the way it goes and
    * plays its walk animation. Returns a check for "arrived", or null when the instance isn't in the scene.
    */
-  moveEntityTo(uid: string, x: number, y: number, duration: number, face?: { x: number; y: number }): (() => boolean) | null {
+  moveEntityTo(uid: string, x: number, y: number, speed: number, face?: { x: number; y: number }): (() => boolean) | null {
     const p = this.findPropByUid(uid);
     if (!p) return null;
+    const duration = speed > 0 ? Math.hypot(x - p.x, y - p.y) / speed : 0;
     if (duration <= 0 || (x === p.x && y === p.y)) {
       this.scriptedMoves.delete(p);
       this.setPropPosition(p, x, y);
@@ -935,6 +937,7 @@ export class VillageLevel implements ActorWorld {
       }
       return () => true;
     }
+    this.scriptedJumps.delete(p);
     this.scriptedMoves.set(p, { fromX: p.x, fromY: p.y, toX: x, toY: y, duration, t: 0, face });
     if (p.actor) p.actor.face(x - p.x, y - p.y);
     return () => !this.scriptedMoves.has(p);
@@ -1007,7 +1010,7 @@ export class VillageLevel implements ActorWorld {
   }
 
   /**
-   * Runs a sequence's Move entity / Move to entity / Jump node on this scene (game and Sequence editor simulation
+   * Runs a sequence's Move to tile / Move to entity / Move in direction / Jump node on this scene (game and Sequence editor simulation
    * share it).
    * Returns the arrival check (null: nothing to wait for, or `wait` off).
    */
@@ -1027,8 +1030,24 @@ export class VillageLevel implements ActorWorld {
     if (node.type === 'move') {
       const m = node.move;
       if (!m?.entity || !m.target) return null;
-      const arrived = this.moveEntityTo(m.entity, m.target.x, m.target.y, m.duration);
+      const arrived = this.moveEntityTo(m.entity, m.target.x, m.target.y, m.speed * TILE);
       if (!arrived) console.warn(`[Sequence] #${node.id}: entity '${m.entity}' is not in scene '${this.sceneId}'`);
+      return m.wait ? arrived : null;
+    }
+    if (node.type === 'moveDir') {
+      const m = node.moveDir;
+      if (!m?.entity) return null;
+      const p = this.findPropByUid(m.entity);
+      if (!p) {
+        console.warn(`[Sequence] #${node.id}: entity '${m.entity}' is not in scene '${this.sceneId}'`);
+        return null;
+      }
+      const { dx, dy } = moveDirectionStep(m.dir);
+      // Stays inside the world (a walk off the edge stops at it)
+      const x = Math.max(TILE / 2, Math.min(this.worldWidth - TILE / 2, p.x + dx * m.distance * TILE));
+      const y = Math.max(TILE, Math.min(this.worldHeight, p.y + dy * m.distance * TILE));
+      const arrived = this.moveEntityTo(m.entity, x, y, m.speed * TILE);
+      if (p.actor && (dx !== 0 || dy !== 0)) p.actor.face(dx, dy);
       return m.wait ? arrived : null;
     }
     if (node.type === 'moveTo') {

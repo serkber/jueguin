@@ -1,5 +1,5 @@
 // Sequence data model and normalization (public/data/sequences.json), authored in the Sequence editor (sequences.html).
-// Played in-game by src/sequencePlayer.ts. A sequence may be tied to a scene (`scene`): its action nodes (e.g. Move entity)
+// Played in-game by src/sequencePlayer.ts. A sequence may be tied to a scene (`scene`): its action nodes (e.g. Move to tile)
 // then act on that scene's entity instances, picked on the scene backdrop of the Sequence editor.
 
 import { TEXT_STYLE_ID_RE } from './textStyles';
@@ -29,7 +29,7 @@ export interface SequenceParticipantDef {
  * An output left unconnected ends its branch (the sequence closes once no branch is running): there is no separate
  * 'exit' node type. Older files' 'exit' nodes are dropped on load and links to them disappear.
  */
-export type SequenceNodeType = 'line' | 'choice' | 'move' | 'moveTo' | 'jump' | 'sound' | 'wait' | 'setVariable' | 'ifVariable' | 'changeScene';
+export type SequenceNodeType = 'line' | 'choice' | 'move' | 'moveTo' | 'moveDir' | 'jump' | 'sound' | 'wait' | 'setVariable' | 'ifVariable' | 'changeScene';
 
 export interface SequenceNodeTypeSpec {
   type: SequenceNodeType;
@@ -41,8 +41,9 @@ export interface SequenceNodeTypeSpec {
 export const SEQUENCE_NODE_SPECS: readonly SequenceNodeTypeSpec[] = [
   { type: 'line', label: 'Dialogue', description: 'Spoken line with participant & text style', badge: 'LINE' },
   { type: 'choice', label: 'Decision', description: 'Branching player / dialogue decisions (N outputs)', badge: 'CHOICE' },
-  { type: 'move', label: 'Move entity', description: "Moves one of the scene's entities to a tile", badge: 'MOVE' },
-  { type: 'moveTo', label: 'Move to entity', description: 'Walks an entity up to another one (next tile to it)', badge: 'MOVE TO' },
+  { type: 'move', label: 'Move to tile', description: 'Walks an entity to a tile of the scene', badge: 'TO TILE' },
+  { type: 'moveTo', label: 'Move to entity', description: 'Walks an entity up to another one (next tile to it)', badge: 'TO ENTITY' },
+  { type: 'moveDir', label: 'Move in direction', description: 'Walks an entity a number of tiles in a direction', badge: 'DIRECTION' },
   { type: 'jump', label: 'Jump', description: 'An entity hops in place a number of times', badge: 'JUMP' },
   { type: 'sound', label: 'Sound', description: 'Says a text with a synthesized voice', badge: 'SOUND' },
   { type: 'wait', label: 'Wait', description: 'Pauses this branch for some seconds', badge: 'WAIT' },
@@ -112,19 +113,65 @@ export function describeVariableNode(node: SequenceNodeDef): string {
   return '';
 }
 
-/** Parameters of a 'move' node. */
+/**
+ * Move nodes (all walk at a speed in tiles per second, 0 = jump there at once; none of them stops at walls):
+ *   - 'move'    (Move to tile):      to a tile picked on the map;
+ *   - 'moveTo'  (Move to entity):    up to the free tile next to another entity;
+ *   - 'moveDir' (Move in direction): a number of tiles up / down / left / right (or diagonally) from where it is.
+ */
+export const DEFAULT_MOVE_SPEED = 3;
+
+/** Parameters of a 'move' (Move to tile) node. */
 export interface SequenceMoveParams {
   /** Uid of the entity instance in the sequence's scene (SceneEntity.uid), or '' when not picked yet. */
   entity: string;
   /** Destination: bottom-center (feet) world position in px (a tile center when picked), or null. */
   target: { x: number; y: number } | null;
-  /** Seconds the move takes (0 = jump there). */
-  duration: number;
+  /** Walking speed in tiles per second (0 = jump there). Older files stored a `duration` instead. */
+  speed: number;
   /** The sequence waits for the move to finish before going on. */
   wait: boolean;
 }
 
-export const DEFAULT_MOVE_DURATION = 1;
+/** Directions of a Move in direction node (diagonals move `distance` tiles along both axes). */
+export const MOVE_DIRECTIONS = ['up', 'down', 'left', 'right', 'up-left', 'up-right', 'down-left', 'down-right'] as const;
+export type MoveDirection = (typeof MOVE_DIRECTIONS)[number];
+
+/** Unit step (in tiles, -1 / 0 / 1 per axis) of a direction. */
+export function moveDirectionStep(dir: MoveDirection): { dx: number; dy: number } {
+  return {
+    dx: dir.includes('left') ? -1 : dir.includes('right') ? 1 : 0,
+    dy: dir.startsWith('up') ? -1 : dir.startsWith('down') ? 1 : 0,
+  };
+}
+
+/** Parameters of a 'moveDir' (Move in direction) node: `entity` walks `distance` tiles toward `dir` from where it is. */
+export interface SequenceMoveDirParams {
+  entity: string;
+  dir: MoveDirection;
+  /** Tiles to walk (along each axis for diagonals). */
+  distance: number;
+  /** Walking speed in tiles per second (0 = jump there). */
+  speed: number;
+  /** The sequence waits for it to arrive before going on. */
+  wait: boolean;
+}
+
+export function defaultMoveDirParams(): SequenceMoveDirParams {
+  return { entity: '', dir: 'right', distance: 2, speed: DEFAULT_MOVE_SPEED, wait: true };
+}
+
+function normalizeMoveDirParams(raw: unknown): SequenceMoveDirParams {
+  const r = asObj(raw);
+  const d = defaultMoveDirParams();
+  return {
+    entity: str(r.entity, ''),
+    dir: MOVE_DIRECTIONS.includes(r.dir as MoveDirection) ? (r.dir as MoveDirection) : d.dir,
+    distance: Math.max(0, num(r.distance, d.distance)),
+    speed: Math.max(0, num(r.speed, d.speed)),
+    wait: typeof r.wait === 'boolean' ? r.wait : true,
+  };
+}
 
 /** Parameters of a 'moveTo' node: `entity` walks to the free tile next to `target` nearest to it, then faces it. */
 export interface SequenceMoveToParams {
@@ -138,7 +185,7 @@ export interface SequenceMoveToParams {
   wait: boolean;
 }
 
-export const DEFAULT_MOVE_TO_SPEED = 3;
+export const DEFAULT_MOVE_TO_SPEED = DEFAULT_MOVE_SPEED;
 
 /** Parameters of a 'jump' node: `entity` hops in place `hops` times (jump pose when its sheet has one). */
 export interface SequenceJumpParams {
@@ -187,7 +234,7 @@ export function defaultMoveToParams(): SequenceMoveToParams {
 }
 
 export function defaultMoveParams(): SequenceMoveParams {
-  return { entity: '', target: null, duration: DEFAULT_MOVE_DURATION, wait: true };
+  return { entity: '', target: null, speed: DEFAULT_MOVE_SPEED, wait: true };
 }
 
 const NODE_TYPE_SET = new Set<string>(SEQUENCE_NODE_SPECS.map((s) => s.type));
@@ -224,6 +271,8 @@ export interface SequenceNodeDef {
   move?: SequenceMoveParams;
   /** 'moveTo' nodes only. */
   moveTo?: SequenceMoveToParams;
+  /** 'moveDir' nodes only. */
+  moveDir?: SequenceMoveDirParams;
   /** 'jump' nodes only. */
   jump?: SequenceJumpParams;
   /** 'sound' nodes only. */
@@ -291,6 +340,7 @@ export function createSequenceNode(type: SequenceNodeType, id: string, x: number
       : [],
     ...(type === 'move' ? { move: defaultMoveParams() } : {}),
     ...(type === 'moveTo' ? { moveTo: defaultMoveToParams() } : {}),
+    ...(type === 'moveDir' ? { moveDir: defaultMoveDirParams() } : {}),
     ...(type === 'jump' ? { jump: defaultJumpParams() } : {}),
     ...(type === 'sound' ? { sound: defaultSoundParams() } : {}),
     ...(type === 'wait' ? { wait: { duration: DEFAULT_WAIT_DURATION } } : {}),
@@ -395,6 +445,7 @@ export function normalizeSequenceNode(raw: unknown, fallbackId: string): Sequenc
     choices: type === 'choice' ? choices : [],
     ...(type === 'move' ? { move: normalizeMoveParams(r.move) } : {}),
     ...(type === 'moveTo' ? { moveTo: normalizeMoveToParams(r.moveTo) } : {}),
+    ...(type === 'moveDir' ? { moveDir: normalizeMoveDirParams(r.moveDir) } : {}),
     ...(type === 'jump' ? { jump: normalizeJumpParams(r.jump) } : {}),
     ...(type === 'sound' ? { sound: normalizeSoundParams(r.sound) } : {}),
     ...(type === 'wait' ? { wait: { duration: Math.max(0, num(asObj(r.wait).duration, DEFAULT_WAIT_DURATION)) } } : {}),
@@ -446,7 +497,8 @@ function normalizeMoveParams(raw: unknown): SequenceMoveParams {
   return {
     entity: str(r.entity, ''),
     target: hasTarget ? { x: Math.round(t.x as number), y: Math.round(t.y as number) } : null,
-    duration: Math.max(0, num(r.duration, DEFAULT_MOVE_DURATION)),
+    // Older files: `duration` in seconds (the distance isn't known here: 0 stays "jump there", the rest walk at the default speed)
+    speed: typeof r.speed === 'number' ? Math.max(0, num(r.speed, DEFAULT_MOVE_SPEED)) : num(r.duration, 1) <= 0 ? 0 : DEFAULT_MOVE_SPEED,
     wait: typeof r.wait === 'boolean' ? r.wait : true,
   };
 }
@@ -611,6 +663,7 @@ export function nodeChannels(node: SequenceNodeDef): string[] {
   if (node.type === 'line' || node.type === 'choice') return ['text'];
   if (node.type === 'move' && node.move?.entity) return [`entity:${node.move.entity}`];
   if (node.type === 'moveTo' && node.moveTo?.entity) return [`entity:${node.moveTo.entity}`];
+  if (node.type === 'moveDir' && node.moveDir?.entity) return [`entity:${node.moveDir.entity}`];
   if (node.type === 'jump' && node.jump?.entity) return [`entity:${node.jump.entity}`];
   if (node.type === 'changeScene') return ['scene'];
   return [];
@@ -626,6 +679,7 @@ export function sequenceEntities(seq: SequenceDef): string[] {
     if (n.move?.entity) out.add(n.move.entity);
     if (n.moveTo?.entity) out.add(n.moveTo.entity);
     if (n.moveTo?.target) out.add(n.moveTo.target);
+    if (n.moveDir?.entity) out.add(n.moveDir.entity);
     if (n.jump?.entity) out.add(n.jump.entity);
   }
   return [...out];
@@ -689,7 +743,10 @@ export function validateSequence(dlg: SequenceDef, declaredVariables?: DeclaredV
   const issues: SequenceIssue[] = [];
 
   for (const n of dlg.nodes) {
-    if (n.type === 'jump') {
+    if (n.type === 'moveDir') {
+      if (!n.moveDir?.entity) issues.push({ nodeIds: [n.id], message: 'Move in direction: pick the entity that walks.' });
+      if (!dlg.scene) issues.push({ nodeIds: [n.id], message: 'Move in direction needs the sequence to have a scene (select the sequence → Scene).' });
+    } else if (n.type === 'jump') {
       if (!n.jump?.entity) issues.push({ nodeIds: [n.id], message: 'Jump: pick the entity that jumps.' });
       if (!dlg.scene) issues.push({ nodeIds: [n.id], message: 'Jump needs the sequence to have a scene (select the sequence → Scene).' });
     } else if (n.type === 'changeScene') {
@@ -721,9 +778,9 @@ export function validateSequence(dlg: SequenceDef, declaredVariables?: DeclaredV
   for (const n of dlg.nodes) {
     if (n.type !== 'move') continue;
     const m = n.move;
-    if (!m?.entity) issues.push({ nodeIds: [n.id], message: 'Move entity: pick the entity to move.' });
-    if (!m?.target) issues.push({ nodeIds: [n.id], message: 'Move entity: pick the destination tile.' });
-    if (!dlg.scene) issues.push({ nodeIds: [n.id], message: 'Move entity needs the sequence to have a scene (select the sequence → Scene).' });
+    if (!m?.entity) issues.push({ nodeIds: [n.id], message: 'Move to tile: pick the entity to move.' });
+    if (!m?.target) issues.push({ nodeIds: [n.id], message: 'Move to tile: pick the destination tile.' });
+    if (!dlg.scene) issues.push({ nodeIds: [n.id], message: 'Move to tile needs the sequence to have a scene (select the sequence → Scene).' });
   }
 
   const succ = successorMap(dlg);
