@@ -252,6 +252,8 @@ export class VillageLevel implements ActorWorld {
   flowFrozen = false;
   /** Editor (stopped): draw Scene Exit / Spawn Point markers, which are invisible while playing. */
   showTriggerMarkers = false;
+  /** __DEBUG__: arrows sheet (down, up, left, right) drawn over Spawn Points to show their Facing. */
+  private texFacingArrows: TextureInfo | null = null;
   /** Hook installed by the game flow (src/gameFlow.ts): a Scene Exit or Change scene node fired. */
   onTravelRequest: ((sceneId: string, spawnId: number) => void) | null = null;
   /** Hook installed by the game flow: the player ran out of hearts. */
@@ -729,7 +731,11 @@ export class VillageLevel implements ActorWorld {
         console.warn(`Entity '${def.id}': failed to load ${def.albedoUrl}, using the village tileset`, err);
       }
     }
-    return new VillageLevel(device, texVillage, texFloor, texHero, texShadow, texSmoke, entityDefs, entityTextures);
+    const level = new VillageLevel(device, texVillage, texFloor, texHero, texShadow, texSmoke, entityDefs, entityTextures);
+    if (__DEBUG__) {
+      level.texFacingArrows = await loadTextureInfo(device, FACING_ARROWS_URL, 'facing_arrows.png').catch(() => null);
+    }
+    return level;
   }
 
   /** Loads (once) a texture by URL into the shared cache; failures are logged and fall back to the village tileset. */
@@ -1640,6 +1646,29 @@ export class VillageLevel implements ActorWorld {
     }
   }
 
+  /** __DEBUG__ editor marker: an arrow over a Spawn Point showing the direction the player faces there (none for Keep). */
+  private submitFacingArrow(batcher: SpriteBatcher, p: PlacedProp): void {
+    const tex = this.texFacingArrows;
+    if (!tex) return;
+    const facing = getBehaviourParams(p.stamp, 'spawnPoint')?.facing;
+    const frame = FACING_ARROW_FRAMES.indexOf(facing as FacingDir);
+    if (frame < 0) return;
+    const frameU = 1 / FACING_ARROW_FRAMES.length;
+    batcher.submit({
+      texture: tex,
+      layer: 4,
+      layerName: '4 · Editor markers',
+      unlit: true,
+      x: p.x,
+      y: p.y - (p.stamp.h * TILE) / 2,
+      width: tex.width / FACING_ARROW_FRAMES.length,
+      height: tex.height,
+      pivotX: 0.5,
+      pivotY: 0.5,
+      uv: [frame * frameU, 0, (frame + 1) * frameU, 1],
+    });
+  }
+
   /**
    * Draws an instance that moves with Locomotion (the player) from its entity's sheet and behaviour state: walk cycle,
    * swing / throw pose, build celebration, and the object it carries. Does NOT receive vertical Sprite AO.
@@ -1846,6 +1875,7 @@ export class VillageLevel implements ActorWorld {
       // Scene exits / spawn points: invisible markers, shown only while editing
       if (isTriggerEntity(p.stamp) && !(__DEBUG__ && this.showTriggerMarkers)) continue;
       if (p.actor?.get(Health)?.blinkHidden) continue;
+      if (__DEBUG__ && this.showTriggerMarkers) this.submitFacingArrow(batcher, p);
       if (p.actor?.get(Locomotion)) {
         this.submitCharacter(batcher, p.actor, useYSort);
         continue;
@@ -2008,6 +2038,9 @@ function isTriggerEntity(def: EntityDef): boolean {
 }
 
 const TRIGGER_TINT: [number, number, number, number] = [0.6, 0.9, 1, 0.55];
+/** __DEBUG__ Spawn Point facing arrows: one 16×16 frame per direction, in this order. */
+const FACING_ARROWS_URL = '/assets/editor/facing_arrows.png';
+const FACING_ARROW_FRAMES: readonly FacingDir[] = ['down', 'up', 'left', 'right'];
 const HURT_TINT: [number, number, number, number] = [1, 0.35, 0.35, 1];
 const WINDUP_TINT: [number, number, number, number] = [1, 0.55, 0.45, 1];
 
