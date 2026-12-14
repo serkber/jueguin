@@ -238,6 +238,16 @@ export const BEHAVIOUR_TYPES = {
     description: 'Where the player appears when coming in through a Scene Exit (or Change scene node) with this Spawn id. Invisible in game.',
     params: [
       { key: 'spawnId', label: 'Spawn id', min: 1, max: 50, step: 1, default: 1 },
+      {
+        kind: 'choice', key: 'facing', label: 'Facing', default: 'keep', hint: 'Direction the player faces on appearing here (Keep = as it walked in)',
+        options: [
+          { value: 'keep', label: 'Keep' },
+          { value: 'down', label: 'Down' },
+          { value: 'up', label: 'Up' },
+          { value: 'left', label: 'Left' },
+          { value: 'right', label: 'Right' },
+        ],
+      },
     ],
   },
   carryThrow: {

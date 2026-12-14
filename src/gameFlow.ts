@@ -10,8 +10,9 @@
 
 import type { Camera2D } from './camera';
 import { Health } from './actor';
+import { getBehaviourParams } from './behaviours';
 import type { EntityDef } from './entities';
-import type { VillageLevel } from './level';
+import type { FacingDir, VillageLevel } from './level';
 import { normalizeLightingSettings } from './lightingPresets';
 import { loadSceneData } from './scene';
 import type { SpriteBatcher } from './spriteBatcher';
@@ -197,7 +198,10 @@ export class GameFlow {
     const cp = this.checkpoint;
     const x = spawn?.x ?? (cp && cp.sceneId === sceneId && spawnId === null ? cp.x : this.level.player?.x ?? this.level.worldWidth / 2);
     const y = spawn?.y ?? (cp && cp.sceneId === sceneId && spawnId === null ? cp.y : this.level.player?.y ?? this.level.worldHeight / 2);
-    const placed = def ? this.level.placePlayer(def, x, y, spawn ? dir : 'down') : this.level.player;
+    const facing = spawn ? getBehaviourParams(spawn.stamp, 'spawnPoint')?.facing : undefined;
+    const spawnDir: FacingDir =
+      facing === 'down' || facing === 'up' || facing === 'left' || facing === 'right' ? facing : dir;
+    const placed = def ? this.level.placePlayer(def, x, y, spawn ? spawnDir : 'down') : this.level.player;
     const h = placed?.get(Health);
     if (h) {
       if (fullHearts || hp === null) h.setHp(h.maxHp);
