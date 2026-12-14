@@ -287,6 +287,30 @@ export const BEHAVIOUR_TYPES = {
       { kind: 'sequence', key: 'sequenceRepeat', label: 'Sequence 2+', default: '', hint: 'Sequence from the second trigger on (empty = repeat the first one)' },
     ],
   },
+  followEntity: {
+    label: 'Follow Entity',
+    description:
+      'When the nearest instance of the chosen entity gets farther than Start distance, walks up to it as close as it ' +
+      'can, stops there, and waits until it moves away again. Moves with Locomotion if it has it.',
+    params: [
+      { kind: 'entity', key: 'target', label: 'Follow', default: 'player', hint: 'Entity to follow (its nearest instance)' },
+      { key: 'startDist', label: 'Start distance', unit: 'tiles', min: 0.5, max: 20, step: 0.5, default: 3, hint: 'Starts following once the target is farther than this' },
+      { key: 'speed', label: 'Speed', unit: 'px/s', min: 1, max: 200, step: 1, default: 50 },
+    ],
+  },
+  proximitySequence: {
+    label: 'Proximity Sequence',
+    description: 'Starts a sequence when an instance of the chosen entity comes within Distance of this one (waits if another sequence is playing).',
+    params: [
+      { kind: 'entity', key: 'entity', label: 'Entity', default: 'player', hint: 'Entity whose approach triggers it' },
+      { key: 'distance', label: 'Distance', unit: 'tiles', min: 0.5, max: 20, step: 0.5, default: 2, hint: 'Feet to feet distance' },
+      { kind: 'sequence', key: 'sequence', label: 'Sequence', default: '' },
+      {
+        kind: 'choice', key: 'repeat', label: 'Repeat', default: 'no', hint: 'Yes: again every time it comes back after leaving the area',
+        options: YES_NO,
+      },
+    ],
+  },
   firefly: {
     label: 'Firefly',
     description:

@@ -70,6 +70,26 @@ export interface ActorWorld {
   onPlayerDefeated(): void;
   /** Moves the player to spawn point `spawnId` of scene `sceneId` (fade out / in). */
   requestTravel(sceneId: string, spawnId: number): void;
+  /** Every scene instance (read only), e.g. to find instances of an entity. */
+  readonly placedProps: readonly PlacedProp[];
+}
+
+/** Instance of base entity `entityId` (other than `self`) whose feet are closest to (x, y), with its distance. */
+function nearestInstanceOf(
+  world: ActorWorld, entityId: string, self: PlacedProp, x: number, y: number,
+): { prop: PlacedProp; dist: number } | null {
+  if (!entityId) return null;
+  let best: PlacedProp | null = null;
+  let bestDist = Infinity;
+  for (const p of world.placedProps) {
+    if (p === self || p.baseId !== entityId || p.actor?.get(Health)?.dead) continue;
+    const d = Math.hypot(p.x - x, p.y - y);
+    if (d < bestDist) {
+      bestDist = d;
+      best = p;
+    }
+  }
+  return best ? { prop: best, dist: bestDist } : null;
 }
 
 export abstract class Behaviour<T extends BehaviourType = BehaviourType> {
@@ -413,7 +433,7 @@ export class Wander extends Behaviour<'wander'> {
   update(dt: number): void {
     const a = this.actor;
     const prop = a.prop;
-    if (!prop || a.get(SeekPlayer)?.busy || a.get(EnemyChase)?.busy) return;
+    if (!prop || a.get(SeekPlayer)?.busy || a.get(EnemyChase)?.busy || a.get(FollowEntity)?.busy) return;
     if (a.world.sequenceActive && a.world.sequenceSpeakerProp === prop) {
       this.walking = false;
       a.moving = false;
@@ -687,6 +707,44 @@ export class Health extends Behaviour<'health'> {
   }
 }
 
+/**
+ * Steers actor `a` toward (tx, ty) at `speed` px/s: through Locomotion when it has it, otherwise by moving its prop
+ * (sliding along one axis when the direct step is blocked). Returns false when it couldn't move at all.
+ */
+function steerActor(a: Actor, tx: number, ty: number, speed: number, dt: number): boolean {
+  const dx = tx - a.x;
+  const dy = ty - a.y;
+  const dist = Math.hypot(dx, dy);
+  const loco = a.get(Locomotion);
+  if (dist < 1) {
+    loco?.setInput(0, 0);
+    if (!loco) a.moving = false;
+    return false;
+  }
+  if (loco) {
+    loco.speedScale = speed / Math.max(1, loco.params.maxSpeed);
+    loco.setInput(dx, dy);
+    return true;
+  }
+  const step = Math.min(dist, speed * dt);
+  const ux = dx / dist;
+  const uy = dy / dist;
+  const w = a.world;
+  const moved = w.tryMoveProp(a.prop, a.x + ux * step, a.y + uy * step)
+    || (Math.abs(ux) > 0.01 && w.tryMoveProp(a.prop, a.x + Math.sign(ux) * step, a.y))
+    || (Math.abs(uy) > 0.01 && w.tryMoveProp(a.prop, a.x, a.y + Math.sign(uy) * step));
+  a.moving = moved;
+  if (moved) a.face(dx, dy);
+  return moved;
+}
+
+/** Stops steering (Locomotion brakes; a plain prop stops at once). */
+function stopActor(a: Actor): void {
+  const loco = a.get(Locomotion);
+  if (loco) loco.setInput(0, 0);
+  else a.moving = false;
+}
+
 type ChaseState = 'idle' | 'chase' | 'windup' | 'strike' | 'cooldown' | 'return';
 
 /** Seconds the strike (lunge + hit window) lasts. */
@@ -726,39 +784,12 @@ export class EnemyChase extends Behaviour<'enemyChase'> {
     return this.state === 'windup';
   }
 
-  /** Steers toward (tx, ty) at `speed`; returns false when it couldn't move at all. */
   private steer(tx: number, ty: number, speed: number, dt: number): boolean {
-    const a = this.actor;
-    const dx = tx - a.x;
-    const dy = ty - a.y;
-    const dist = Math.hypot(dx, dy);
-    const loco = a.get(Locomotion);
-    if (dist < 1) {
-      loco?.setInput(0, 0);
-      if (!loco) a.moving = false;
-      return false;
-    }
-    if (loco) {
-      loco.speedScale = speed / Math.max(1, loco.params.maxSpeed);
-      loco.setInput(dx, dy);
-      return true;
-    }
-    const step = Math.min(dist, speed * dt);
-    const ux = dx / dist;
-    const uy = dy / dist;
-    const w = a.world;
-    const moved = w.tryMoveProp(a.prop, a.x + ux * step, a.y + uy * step)
-      || (Math.abs(ux) > 0.01 && w.tryMoveProp(a.prop, a.x + Math.sign(ux) * step, a.y))
-      || (Math.abs(uy) > 0.01 && w.tryMoveProp(a.prop, a.x, a.y + Math.sign(uy) * step));
-    a.moving = moved;
-    if (moved) a.face(dx, dy);
-    return moved;
+    return steerActor(this.actor, tx, ty, speed, dt);
   }
 
   private stop(): void {
-    const a = this.actor;
-    a.get(Locomotion)?.setInput(0, 0);
-    if (!a.get(Locomotion)) a.moving = false;
+    stopActor(this.actor);
   }
 
   update(dt: number): void {
@@ -954,6 +985,106 @@ export class SceneExit extends Behaviour<'sceneExit'> {
   }
 }
 
+/** Feet distance (px) at which a follower counts as next to its target. */
+const FOLLOW_CLOSE_DIST = 10;
+/** Seconds without real progress (blocked by the target's footprint or a wall) after which a follower stops. */
+const FOLLOW_STALL_TIME = 0.25;
+
+/**
+ * Follows the nearest instance of an entity: once it is farther than Start distance, walks up to it as close as it
+ * can get (not just back inside Start distance), stops there, and waits until it moves away again.
+ */
+export class FollowEntity extends Behaviour<'followEntity'> {
+  readonly type = 'followEntity';
+  /** True while walking toward the target. */
+  following = false;
+  private stall = 0;
+  private lastX = 0;
+  private lastY = 0;
+
+  reset(): void {
+    this.following = false;
+    this.stall = 0;
+  }
+
+  /** Following: Wander waits meanwhile. */
+  get busy(): boolean {
+    return this.following;
+  }
+
+  private arrive(tx: number, ty: number): void {
+    const a = this.actor;
+    this.following = false;
+    stopActor(a);
+    a.face(tx - a.x, ty - a.y);
+    // Wander (if any) idles around the new spot instead of walking back to where it was placed
+    a.get(Wander)?.lingerAt(a.x, a.y, 1.5 + Math.random());
+  }
+
+  update(dt: number): void {
+    const a = this.actor;
+    const w = a.world;
+    const p = this.params;
+    const target = nearestInstanceOf(w, p.target, a.prop, a.x, a.y);
+    if (!target || (w.sequenceActive && w.sequenceSpeakerProp === a.prop)) {
+      if (this.following) {
+        this.following = false;
+        stopActor(a);
+      }
+      return;
+    }
+    const { prop: t, dist } = target;
+
+    if (!this.following) {
+      if (dist <= p.startDist * TILE) return;
+      this.following = true;
+      this.stall = 0;
+      this.lastX = a.x;
+      this.lastY = a.y;
+      a.animTime = 0;
+    }
+
+    // Progress since last frame (Locomotion moves after this behaviour, so compare frame to frame)
+    const progressed = Math.hypot(a.x - this.lastX, a.y - this.lastY);
+    this.stall = progressed < p.speed * dt * 0.2 ? this.stall + dt : 0;
+    this.lastX = a.x;
+    this.lastY = a.y;
+
+    if (dist <= FOLLOW_CLOSE_DIST || this.stall >= FOLLOW_STALL_TIME) {
+      this.arrive(t.x, t.y);
+      return;
+    }
+    steerActor(a, t.x, t.y, p.speed, dt);
+  }
+}
+
+/** Starts a sequence when an instance of an entity comes within Distance (once, or every time it comes back). */
+export class ProximitySequence extends Behaviour<'proximitySequence'> {
+  readonly type = 'proximitySequence';
+  private armed = true;
+
+  reset(): void {
+    this.armed = true;
+  }
+
+  update(): void {
+    const a = this.actor;
+    const w = a.world;
+    const p = this.params;
+    if (!p.sequence) return;
+    const near = nearestInstanceOf(w, p.entity, a.prop, a.x, a.y);
+    const inside = !!near && near.dist <= p.distance * TILE;
+    if (!inside) {
+      if (p.repeat === 'yes') this.armed = true;
+      return;
+    }
+    // Inside: fire once armed and nothing else is playing (stays armed meanwhile, so it fires right after)
+    if (!this.armed || w.sequenceActive || w.playerLocked) return;
+    this.armed = false;
+    w.startSequence(p.sequence, a.prop);
+  }
+}
+
 /** "O!" voiced at the start of each hop, slightly higher every hop. */
 function sayHop(hop: number): void {
   playVowelO(110 * (1 + hop * 0.06));
@@ -971,7 +1102,9 @@ const BEHAVIOUR_CLASSES: readonly [BehaviourType, BehaviourClass][] = [
   ['attack', Attack],
   ['carryThrow', CarryThrow],
   ['seekPlayer', SeekPlayer],
+  ['followEntity', FollowEntity],
   ['wander', Wander],
+  ['proximitySequence', ProximitySequence],
   ['firefly', Firefly],
   ['pickup', Pickup],
   ['gate', Gate],
