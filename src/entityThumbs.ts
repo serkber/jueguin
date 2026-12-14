@@ -1,6 +1,6 @@
 // Small pixel-art thumbnails of entities (the build-mode hotbar and the Scene editor's entity browser).
 
-import { ENTITY_TILE, type EntityDef } from './entities';
+import { ENTITY_TILE, isSpriteFlipped, type EntityDef } from './entities';
 
 /** One <img> per spritesheet URL (village tileset, animal sheets, ...), shared by every thumbnail. */
 const images = new Map<string, HTMLImageElement>();
@@ -35,6 +35,8 @@ export function createEntityThumb(def: EntityDef, sheetUrl = def.albedoUrl): HTM
     const ctx = cv.getContext('2d')!;
     ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    if (isSpriteFlipped(def, 'down')) ctx.setTransform(-1, 0, 0, 1, cv.width, 0);
     if (s) {
       ctx.drawImage(img, s.idle.cols.down * s.frameW, s.idle.row * s.frameH, s.frameW, s.frameH, 0, 0, cv.width, cv.height);
     } else {

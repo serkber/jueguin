@@ -24,6 +24,8 @@ import {
   ENTITY_SUBDIV,
   ENTITY_TILE,
   getDirShadow,
+  isCollisionFlipped,
+  isSpriteFlipped,
   resolveEntityLight,
   loadEntityMapAsync,
   shadowBaseFromMask,
@@ -894,16 +896,18 @@ export class VillageLevel implements ActorWorld {
   getEntityStaticSprite(def: EntityDef): { tex: TextureInfo; uv: [number, number, number, number]; width: number; height: number; offsetY: number } {
     const tex = this.getEntityTexture(def);
     const s = def.sprite;
+    const flipped = isSpriteFlipped(def, 'down');
     if (s) {
       return {
         tex,
-        uv: frameUv(tex, s.idle.cols.down, s.idle.row, s.frameW, s.frameH),
+        uv: this.mirrorUvIf(frameUv(tex, s.idle.cols.down, s.idle.row, s.frameW, s.frameH), flipped),
         width: s.frameW,
         height: s.frameH,
         offsetY: s.footOffset ?? 0,
       };
     }
-    return { tex, uv: uvFromTiles(tex, def.col, def.row, def.w, def.h), width: def.w * TILE, height: def.h * TILE, offsetY: 0 };
+    const uv = this.mirrorUvIf(uvFromTiles(tex, def.col, def.row, def.w, def.h), flipped);
+    return { tex, uv, width: def.w * TILE, height: def.h * TILE, offsetY: 0 };
   }
 
   /** A new instance uid `<baseId>-<n>` (smallest unused n). */
@@ -1190,10 +1194,11 @@ export class VillageLevel implements ActorWorld {
     const leftCell = Math.round((p.x - (s.w * TILE) * 0.5) / COLLISION_CELL);
     const topCell = Math.round((p.y + footOffsetOf(s) - s.h * TILE) / COLLISION_CELL);
     const cells: TileCell[] = [];
+    const flipped = isCollisionFlipped(s);
 
     for (let r = 0; r < gh; r++) {
       for (let c = 0; c < gw; c++) {
-        if (s.collisionCells[r * gw + c]) {
+        if (s.collisionCells[r * gw + (flipped ? gw - 1 - c : c)]) {
           cells.push({ col: leftCell + c, row: topCell + r });
         }
       }
@@ -1608,7 +1613,7 @@ export class VillageLevel implements ActorWorld {
     const rect = s
       ? { x: p.x - s.frameW * 0.5, y: p.y + (s.footOffset ?? 0) - s.frameH, w: s.frameW, h: s.frameH }
       : { x: p.x - nativeW * 0.5, y: p.y - nativeH, w: nativeW, h: nativeH };
-    const mirrored = s?.mirrorRight === true && p.actor?.faceRight === true;
+    const mirrored = (s?.mirrorRight === true && p.actor?.faceRight === true) !== isSpriteFlipped(stamp, p.actor?.dir ?? 'down');
     const lights = stamp.lights!;
     for (let li = 0; li < lights.length; li++) {
       const l = lights[li];
@@ -1721,7 +1726,7 @@ export class VillageLevel implements ActorWorld {
       pivotX: 0.5,
       pivotY: 1.0,
       tint: combatTint(pl),
-      uv: frameUv(ptex, heroCol, heroRow, fw, fh),
+      uv: this.mirrorUvIf(frameUv(ptex, heroCol, heroRow, fw, fh), isSpriteFlipped(pdef, pl.dir)),
     });
 
     // Lifted object held over the player's head (sorted just in front of the player)
@@ -1760,7 +1765,7 @@ export class VillageLevel implements ActorWorld {
     const a = p.actor;
     const dir = a?.dir ?? 'down';
     const shadow = getDirShadow(p.stamp, dir); // per-facing footprint (falls back to the base one)
-    const mirrored = s.mirrorRight === true && a?.faceRight === true;
+    const mirrored = (s.mirrorRight === true && a?.faceRight === true) !== isSpriteFlipped(p.stamp, dir);
     let col = s.idle.cols[dir];
     let row = s.idle.row;
     let lift = 0; // px the sprite is raised off the ground (hops)
@@ -1885,6 +1890,7 @@ export class VillageLevel implements ActorWorld {
         this.submitAnimatedProp(batcher, p, s, useYSort, time);
         continue;
       }
+      const flipped = isSpriteFlipped(p.stamp);
       batcher.submit({
         texture: this.getEntityTexture(p.stamp),
         layer: 3,
@@ -1896,7 +1902,7 @@ export class VillageLevel implements ActorWorld {
         volumeShape: p.stamp.shadowShape,
         volumeDepth: p.stamp.shadowDepth,
         shadowBase: shadowBaseFromMask(p.stamp.shadowCells, p.stamp.w, p.stamp.h),
-        shadowSpanX: shadowSpanXFromMask(p.stamp.shadowCells, p.stamp.w, p.stamp.h),
+        shadowSpanX: mirrorSpanIf(shadowSpanXFromMask(p.stamp.shadowCells, p.stamp.w, p.stamp.h), flipped),
         ySort: useYSort,
         sortY: p.y,
         x: p.x,
@@ -1906,7 +1912,7 @@ export class VillageLevel implements ActorWorld {
         pivotX: 0.5,
         pivotY: 1.0,
         tint: isTriggerEntity(p.stamp) ? TRIGGER_TINT : p.actor ? combatTint(p.actor) : undefined,
-        uv: uvFromTiles(this.getEntityTexture(p.stamp), p.stamp.col, p.stamp.row, p.stamp.w, p.stamp.h),
+        uv: this.mirrorUvIf(uvFromTiles(this.getEntityTexture(p.stamp), p.stamp.col, p.stamp.row, p.stamp.w, p.stamp.h), flipped),
       });
     }
 

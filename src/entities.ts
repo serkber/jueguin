@@ -78,6 +78,12 @@ export interface EntityDef {
    */
   shadowByDir?: Partial<Record<FacingDir, DirShadow>>;
   /**
+   * Horizontal flip per view: each facing direction of a directional spritesheet (`sprite` set) is mirrored on its
+   * own; static entities have a single view, stored as `down`. Masks and lights stay authored on the unflipped frame
+   * and are mirrored with it (static entities' collision too; directional entities share one unmirrored collision).
+   */
+  flipH?: Partial<Record<FacingDir, boolean>>;
+  /**
    * Draw the whole sprite unlit (albedo only: no ambient, lights, shadows or AO), e.g. fire. A per-pixel emissive
    * mask may replace this later.
    */
@@ -292,6 +298,32 @@ export function staticFrameRect(def: EntityDef, dir: FacingDir = 'down'): { x: n
   return { x: def.col * ENTITY_TILE, y: def.row * ENTITY_TILE, w: def.w * ENTITY_TILE, h: def.h * ENTITY_TILE };
 }
 
+/** The view `dir` maps to for flipping: its own direction on directional spritesheets, `down` for static entities. */
+export function flipView(def: EntityDef, dir: FacingDir): FacingDir {
+  return def.sprite ? dir : 'down';
+}
+
+/** True when the sprite's view facing `dir` is flipped horizontally (Inspector `Flip H`). */
+export function isSpriteFlipped(def: EntityDef, dir: FacingDir = 'down'): boolean {
+  return def.flipH?.[flipView(def, dir)] === true;
+}
+
+/** Sets the horizontal flip of the view facing `dir` (only stored while set). */
+export function setSpriteFlipped(def: EntityDef, dir: FacingDir, on: boolean): void {
+  const v = flipView(def, dir);
+  if (on) {
+    def.flipH = { ...def.flipH, [v]: true };
+  } else if (def.flipH) {
+    delete def.flipH[v];
+    if (Object.keys(def.flipH).length === 0) delete def.flipH;
+  }
+}
+
+/** Static entities mirror their collision mask with the flipped sprite; directional ones share one unmirrored mask. */
+export function isCollisionFlipped(def: EntityDef): boolean {
+  return !def.sprite && isSpriteFlipped(def, 'down');
+}
+
 /** Animation clips an entity's spritesheet offers (preview in the Scene Inspector). */
 export type EntityAnimId = 'static' | 'idle' | 'loop' | 'walk' | 'jump';
 
@@ -322,7 +354,7 @@ export function entityAnimFrameRect(
   i: number,
 ): { x: number; y: number; w: number; h: number; mirror: boolean } {
   const s = def.sprite;
-  if (!s || anim === 'static') return { ...staticFrameRect(def, dir), mirror: false };
+  if (!s || anim === 'static') return { ...staticFrameRect(def, dir), mirror: isSpriteFlipped(def, dir) };
   let col = s.idle.cols[dir];
   let row = s.idle.row;
   if (anim === 'walk' && s.walk) {
@@ -342,7 +374,8 @@ export function entityAnimFrameRect(
     if (s.loop.axis === 'col') row += f;
     else col += f;
   }
-  return { x: col * s.frameW, y: row * s.frameH, w: s.frameW, h: s.frameH, mirror: s.mirrorRight === true && dir === 'right' };
+  const mirror = (s.mirrorRight === true && dir === 'right') !== isSpriteFlipped(def, dir);
+  return { x: col * s.frameW, y: row * s.frameH, w: s.frameW, h: s.frameH, mirror };
 }
 
 const ENTITIES_JSON_URL = '/data/entities.json';
@@ -706,6 +739,7 @@ export function cloneEntity(e: EntityDef): EntityDef {
       if (s) out.shadowByDir[d] = { cells: [...s.cells], depth: s.depth };
     }
   }
+  if (e.flipH) out.flipH = { ...e.flipH };
   return out;
 }
 
@@ -734,6 +768,7 @@ function normalizeEntities(parsed: unknown): EntityDef[] {
         ? item.collisionCells.map((v: number) => (v ? 1 : 0))
         : resizeMask(base.collisionCells, base.w, base.h, w, h),
       shadowByDir: normalizeShadowByDir(item.shadowByDir, expectedLen),
+      flipH: normalizeFlipH(item.flipH),
       lights: normalizeLights(item.lights),
       behaviours: item.behaviours !== undefined ? normalizeBehaviours(item.behaviours) : base.behaviours,
     });
@@ -782,6 +817,15 @@ export function upgradeEntityDef(def: EntityDef): EntityDef {
   if (normalized) def.behaviours = normalized;
   else delete def.behaviours;
   return def;
+}
+
+/** Keeps only the flipped views (`true`) of a loaded `flipH`. */
+function normalizeFlipH(raw: unknown): EntityDef['flipH'] {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const src = raw as Record<string, unknown>;
+  const out: NonNullable<EntityDef['flipH']> = {};
+  for (const d of FACING_DIRS) if (src[d] === true) out[d] = true;
+  return Object.keys(out).length > 0 ? out : undefined;
 }
 
 /** Keeps only well-formed per-direction shadow overrides (mask length must match the entity's grid). */

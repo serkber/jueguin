@@ -26,6 +26,7 @@ import {
   FACING_DIRS,
   getDirShadow,
   hasOwnDirShadow,
+  isSpriteFlipped,
   makeDefaultLight,
   ownDirShadowCells,
   resetDirShadowToDown,
@@ -34,6 +35,7 @@ import {
   sheetAnimLayout,
   setDirShadow,
   setDirShadowDepth,
+  setSpriteFlipped,
   shadowEditDir,
   staticFrameRect,
   type EntityAnimId,
@@ -196,10 +198,13 @@ export class BaseEntityInspector {
     const mode = this.editMode;
     const editBtn = (m: PreviewEditMode, id: string) =>
       `<button id="${id}" class="dbg-btn mini${mode === m ? ' editing' : ''}" title="Paint it in the preview">${mode === m ? 'Done' : 'Edit grid'}</button>`;
+    const flipped = isSpriteFlipped(def, this.dir);
+    const flipTitle = def.sprite ? `Mirror the ${DIR_LABEL[this.dir]} view horizontally (each direction on its own)` : 'Mirror the sprite horizontally';
+    const flipBtn = `<button id="be-flip" class="dbg-btn mini${flipped ? ' active' : ''}" title="${flipTitle}">Flip H</button>`;
     const dirButtons = def.sprite
       ? `<div class="btn-row">${FACING_DIRS.map((d) => `<button class="dbg-btn mini${d === this.dir ? ' active' : ''}" data-be-dir="${d}"
-          title="Facing ${d}">${DIR_LABEL[d]}${d !== 'down' && def.shadowByDir?.[d] ? '*' : ''}</button>`).join('')}</div>`
-      : '';
+          title="Facing ${d}${isSpriteFlipped(def, d) ? ' (flipped)' : ''}">${DIR_LABEL[d]}${d !== 'down' && def.shadowByDir?.[d] ? '*' : ''}${isSpriteFlipped(def, d) ? ' &#8646;' : ''}</button>`).join('')}${flipBtn}</div>`
+      : `<div class="btn-row">${flipBtn}</div>`;
 
     el.innerHTML = `
       <div class="dbg-sec">
@@ -443,6 +448,12 @@ export class BaseEntityInspector {
         this.render();
       });
     }
+    q('be-flip').addEventListener('click', () => {
+      setSpriteFlipped(def, this.dir, !isSpriteFlipped(def, this.dir));
+      this.edited(true); // the collision grid moves for static entities
+      this.hooks.changed();
+      this.render();
+    });
 
     // Rendering
     q<HTMLInputElement>('be-unlit').addEventListener('change', (e) => {

@@ -20,6 +20,7 @@ import {
   ENTITY_TILE,
   entityAnimFrameRect,
   getDirShadow,
+  isCollisionFlipped,
   hasOwnDirShadow,
   LIGHT_Z_TO_Y,
   ownDirShadowCells,
@@ -403,9 +404,10 @@ export class EntityPreviewViewport {
     const ch = rect.h / gh;
     const mask = this.mask(st);
     const on = st.mode === 'collision' ? CELL_COLLISION : CELL_SHADOW;
+    const flip = this.gridMirrored(st);
     for (let r = 0; r < gh; r++) {
       for (let c = 0; c < gw; c++) {
-        if (mask[r * gw + c]) this.rect(rect.x + c * cw, rect.y + r * ch, cw, ch, on);
+        if (mask[r * gw + (flip ? gw - 1 - c : c)]) this.rect(rect.x + c * cw, rect.y + r * ch, cw, ch, on);
       }
     }
     // Thin grid lines (a quad that thin is all border, so it is drawn opaque)
@@ -467,7 +469,17 @@ export class EntityPreviewViewport {
     const gh = st.def.h * ENTITY_SUBDIV;
     const c = Math.floor(((w.x - rect.x) / rect.w) * gw);
     const r = Math.floor(((w.y - rect.y) / rect.h) * gh);
-    return c < 0 || c >= gw || r < 0 || r >= gh ? -1 : r * gw + c;
+    if (c < 0 || c >= gw || r < 0 || r >= gh) return -1;
+    return r * gw + (this.gridMirrored(st) ? gw - 1 - c : c);
+  }
+
+  /**
+   * The mask being edited is mirrored on screen like the game draws it: the shadow footprint with the shown frame,
+   * the collision only for static entities (directional ones share one unmirrored collision mask).
+   */
+  private gridMirrored(st: PreviewState): boolean {
+    if (st.mode === 'collision') return isCollisionFlipped(st.def);
+    return entityAnimFrameRect(st.def, st.anim, st.dir, st.frame).mirror;
   }
 
   private wireMouse(signal?: AbortSignal): void {
