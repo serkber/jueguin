@@ -2135,9 +2135,16 @@
           0.5529411764705883,
           0.3607843137254902
         ],
-        "intensity": 0.75,
+        "intensity": 1.2,
         "radius": 63,
         "castShadow": true,
+        "fogShadow": {
+          "enabled": true,
+          "erase": 1,
+          "length": 84,
+          "align": "shadow",
+          "angle": 0
+        },
         "shadowColor": [
           0.06,
           0.08,
@@ -2431,6 +2438,13 @@
         "intensity": 0.9,
         "radius": 29,
         "castShadow": true,
+        "fogShadow": {
+          "enabled": false,
+          "erase": 1,
+          "length": 96,
+          "align": "shadow",
+          "angle": 0
+        },
         "shadowColor": [
           0.06,
           0.08,
