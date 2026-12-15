@@ -1,0 +1,27 @@
+{
+  "model": "qwen-image-edit-2511-Q4_K_M.gguf",
+  "teDevice": "default",
+  "dequant": "default",
+  "prompt": "16-bit Super Nintendo JRPG walking animation frames: the exact same chibi man from Picture 1 (same big head, messy brown hair, black rectangular glasses, red plaid flannel shirt open over a cream t-shirt, ripped blue jeans, white sneakers, same pixel art style, outline, colors and size), shown three times in one horizontal row, evenly spaced, all the same size, standing on the same baseline, every figure facing up away from the viewer (back view, like the fourth figure in Picture 1). The three figures are consecutive frames of a classic SNES RPG walk cycle: 1) mid-step with the left foot forward and the right arm swinging forward, 2) the neutral standing pose with both feet together and arms at his sides, 3) mid-step with the right foot forward and the left arm swinging forward. Small simple steps, the head stays at the same height. Plain flat light grey background, no text, no labels.",
+  "negative": "text, labels, numbers, different characters, extra people, cropped, blurry, 3d, photo, realistic proportions, tall, motion lines, ground shadow, different views",
+  "refs": [
+    "art_source\\ai\\lap-snes2\\lap-snes2_5202.png"
+  ],
+  "size": [
+    1248,
+    832
+  ],
+  "steps": 8,
+  "cfg": 1,
+  "lightning": true,
+  "results": [
+    {
+      "seed": 6300,
+      "file": "art_source\\ai\\lap-walk-up\\lap-walk-up_6300.png"
+    },
+    {
+      "seed": 6301,
+      "file": "art_source\\ai\\lap-walk-up\\lap-walk-up_6301.png"
+    }
+  ]
+}

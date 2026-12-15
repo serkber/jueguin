@@ -1,0 +1,36 @@
+{
+  "model": "qwen-image-edit-2511-Q4_K_M.gguf",
+  "teDevice": "default",
+  "dequant": "default",
+  "prompt": "Draw a new character in exactly the same pixel art style as Picture 1 and Picture 2. Picture 2 is the main style reference: match its look closely, the same chunky stylized proportions with a slightly large head and hands, thick dark brown pixel outlines, muted desaturated earthy palette, soft two-tone cel shading with subtle highlights, same pixel size and same level of detail. The character is an angry construction worker from the late 1990s: a stocky middle-aged man with a scuffed yellow hard hat, a faded orange high-visibility safety vest over a dirty grey t-shirt, work gloves, worn brown work trousers with a tool belt (hammer, tape measure) and heavy brown work boots. He is furious: furrowed brows, gritted teeth, red face, clenched fists, leaning forward. Full body, standing in a three-quarter pose like Picture 2. One single character, centered, on a plain flat light grey background. Do not copy the face, glasses, hair or clothes of Picture 2.",
+  "negative": "glasses, multiple characters, saturated colors, neon, text, watermark, blurry, photo, 3d",
+  "refs": [
+    "art_source\\ai\\worker-angry\\style-sheet.png",
+    "art_source\\ai\\guy90s-qwen2\\guy90s-qwen2_778.png"
+  ],
+  "size": [
+    640,
+    960
+  ],
+  "steps": 8,
+  "cfg": 1,
+  "lightning": true,
+  "results": [
+    {
+      "seed": 7780,
+      "file": "art_source\\ai\\worker-angry\\worker-angry_7780.png"
+    },
+    {
+      "seed": 7781,
+      "file": "art_source\\ai\\worker-angry\\worker-angry_7781.png"
+    },
+    {
+      "seed": 7782,
+      "file": "art_source\\ai\\worker-angry\\worker-angry_7782.png"
+    },
+    {
+      "seed": 7783,
+      "file": "art_source\\ai\\worker-angry\\worker-angry_7783.png"
+    }
+  ]
+}

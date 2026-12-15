@@ -1,0 +1,36 @@
+{
+  "model": "qwen-image-edit-2511-Q4_K_M.gguf",
+  "teDevice": "default",
+  "dequant": "default",
+  "prompt": "Picture 2 is a character sprite sheet from our 1990s Super Nintendo top-down JRPG. Draw the construction worker from Picture 1 as a new character for the same game, matching Picture 2 exactly in style: the same chibi proportions (about 2 heads tall, the head as big as the whole body, short stubby arms and legs), the same size on screen, the same chunky square pixel size, the same clean dark 1-pixel outline, flat colors with one shadow tone, simple face. Seen like an SNES RPG overworld sprite: from slightly above, so the top of the hard hat is visible and the feet are short. Keep his identity from Picture 1: grumpy frowning face with heavy brows, yellow hard hat, orange high-visibility safety vest with grey reflective stripes over a grey t-shirt, tan work gloves, tool belt with a hammer, brown work trousers, brown work boots, a stocky body with a small round belly. Clean clothes, muted palette. Show only three views of him in one horizontal row, evenly spaced, all the same size, standing on the same baseline: 1) front view facing the viewer, 2) exact side profile facing right (head, body and feet all pointing right, only one eye visible), 3) back view facing away. Neutral standing pose, arms at his sides. Plain flat light grey background, no text, no labels, no ground shadow.",
+  "negative": "glasses, plaid shirt, jeans, sneakers, brown messy hair, four views, three-quarter view, realistic proportions, tall, long legs, high resolution, detailed shading, gradients, anti-aliasing, text, labels, numbers, extra people, cropped, blurry, 3d, photo, saturated colors, dirt, stains",
+  "refs": [
+    "art_source\\ai\\worker-paunchy\\worker-paunchy_7803.png",
+    "art_source\\ai\\lap-snes2\\lap-snes2_5202.png"
+  ],
+  "size": [
+    1280,
+    640
+  ],
+  "steps": 8,
+  "cfg": 1,
+  "lightning": true,
+  "results": [
+    {
+      "seed": 7820,
+      "file": "art_source\\ai\\worker-snes\\worker-snes_7820.png"
+    },
+    {
+      "seed": 7821,
+      "file": "art_source\\ai\\worker-snes\\worker-snes_7821.png"
+    },
+    {
+      "seed": 7822,
+      "file": "art_source\\ai\\worker-snes\\worker-snes_7822.png"
+    },
+    {
+      "seed": 7823,
+      "file": "art_source\\ai\\worker-snes\\worker-snes_7823.png"
+    }
+  ]
+}

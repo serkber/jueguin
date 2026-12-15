@@ -1,0 +1,27 @@
+{
+  "model": "qwen-image-edit-2511-Q4_K_M.gguf",
+  "teDevice": "default",
+  "dequant": "default",
+  "prompt": "Create a pixel art spritesheet of the character in the image. Keep the appearance the same. The spritesheet is a grid of 6 columns and 4 rows. Row 1 is the character facing down, row 2 facing left, row 3 facing right, row 4 back view facing up. Each row has 3 walking frames, then 2 frames of an arm swing attack, then 1 hurt frame.",
+  "negative": "",
+  "refs": [
+    "art_source\\ai\\poses\\ref-front-7203.png"
+  ],
+  "size": [
+    768,
+    768
+  ],
+  "steps": 8,
+  "cfg": 1,
+  "lightning": true,
+  "results": [
+    {
+      "seed": 9300,
+      "file": "art_source\\ai\\lap-lora-front\\lap-lora-front_9300.png"
+    },
+    {
+      "seed": 9301,
+      "file": "art_source\\ai\\lap-lora-front\\lap-lora-front_9301.png"
+    }
+  ]
+}

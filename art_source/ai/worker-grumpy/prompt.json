@@ -1,0 +1,35 @@
+{
+  "model": "qwen-image-edit-2511-Q4_K_M.gguf",
+  "teDevice": "default",
+  "dequant": "default",
+  "prompt": "Edit Picture 1: keep exactly the same construction worker, same pose, same body, same pixel art style, outlines, pixel size, palette and framing, on the same plain flat light grey background. Only change two things: 1) his expression is no longer furious, now just grumpy and in a bad mood: a slight frown, mouth closed in a flat displeased line, no visible teeth, normal skin color with no red cheeks; 2) everything is clean: the yellow hard hat, orange safety vest, grey t-shirt, gloves, brown trousers and boots are clean and tidy, with no dirt, stains, scuffs, patches or tears, only the soft two-tone cel shading.",
+  "negative": "angry, shouting, teeth, red face, dirt, stains, mud, torn clothes, patches, multiple characters, text, watermark, blurry, photo, 3d",
+  "refs": [
+    "art_source\\ai\\worker-angry\\worker-angry_7783.png"
+  ],
+  "size": [
+    640,
+    960
+  ],
+  "steps": 8,
+  "cfg": 1,
+  "lightning": true,
+  "results": [
+    {
+      "seed": 7790,
+      "file": "art_source\\ai\\worker-grumpy\\worker-grumpy_7790.png"
+    },
+    {
+      "seed": 7791,
+      "file": "art_source\\ai\\worker-grumpy\\worker-grumpy_7791.png"
+    },
+    {
+      "seed": 7792,
+      "file": "art_source\\ai\\worker-grumpy\\worker-grumpy_7792.png"
+    },
+    {
+      "seed": 7793,
+      "file": "art_source\\ai\\worker-grumpy\\worker-grumpy_7793.png"
+    }
+  ]
+}

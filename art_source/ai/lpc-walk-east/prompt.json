@@ -1,0 +1,17 @@
+{
+  "input": "art_source/ai/lpc/bases/walk_east_4x2.png",
+  "prompt": "TASK_DRESS_WALK_SHEET: Dress the female LPC character in all 8 east-facing walking frames with messy brown hair, black rectangular glasses, a red plaid flannel shirt worn open over a cream t-shirt, a wristwatch, ripped faded blue jeans, and white sneakers. Preserve every pose, frame order, 4 by 2 layout and pure white background.",
+  "negative": "random composition, low quality, scattered, dynamic movement, out of position",
+  "size": [
+    2048,
+    1024
+  ],
+  "steps": 11,
+  "cfg": 3.5,
+  "pag": 1.5,
+  "strength": 1.2,
+  "denoise": 0.9,
+  "seed": 981958406821486,
+  "count": 1,
+  "unet": "flux-2-klein-base-9b-Q8_0.gguf"
+}

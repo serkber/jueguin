@@ -1,0 +1,25 @@
+{
+  "model": "qwen-image-edit-2511-Q4_K_M.gguf",
+  "teDevice": "default",
+  "dequant": "default",
+  "prompt": "Draw a new character in exactly the same pixel art style as Picture 1, Picture 2 and Picture 3. Match their look closely: chunky stylized proportions with a slightly large head and hands, thick dark brown pixel outlines, a muted desaturated earthy palette (dusty reds, faded blues, warm skin tones), soft two-tone cel shading with subtle highlights, same pixel size. The character is an ordinary man in his late twenties from the late 1990s: a dusty red plaid flannel shirt worn open and unbuttoned with the sleeves rolled up, a plain off-white crew-neck t-shirt underneath, thin rectangular glasses, slightly messy tousled brown hair, a silver wristwatch on his left wrist, faded blue denim jeans and worn white sneakers. Full body, standing in a relaxed three-quarter pose, friendly tired expression. One single character, centered, on a plain flat light grey background. Do not copy the hats, beards or clothes of the reference characters.",
+  "negative": "hat, beard, saturated colors, neon, multiple characters, text, watermark, blurry, photo, 3d",
+  "refs": [
+    "art_source\\ai\\refs\\style-earthy\\1.png",
+    "art_source\\ai\\refs\\style-earthy\\2.png",
+    "art_source\\ai\\refs\\style-earthy\\3.png"
+  ],
+  "size": [
+    832,
+    1248
+  ],
+  "steps": 8,
+  "cfg": 1,
+  "lightning": true,
+  "results": [
+    {
+      "seed": 778,
+      "file": "art_source\\ai\\lap-concept\\lap-concept_778.png"
+    }
+  ]
+}

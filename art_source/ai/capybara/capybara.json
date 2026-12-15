@@ -1,0 +1,31 @@
+{
+  "cell": 48,
+  "directions": [
+    "south",
+    "south-east",
+    "east",
+    "north-east",
+    "north",
+    "north-west",
+    "west",
+    "south-west"
+  ],
+  "animations": {
+    "walk": {
+      "file": "capybara_walk.png",
+      "frames": 8
+    },
+    "sleep_start": {
+      "file": "capybara_sleep_start.png",
+      "frames": 8
+    },
+    "sleep_loop": {
+      "file": "capybara_sleep_loop.png",
+      "frames": 9
+    },
+    "pee": {
+      "file": "capybara_pee.png",
+      "frames": 9
+    }
+  }
+}

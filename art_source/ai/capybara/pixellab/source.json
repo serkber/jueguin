@@ -1,0 +1,13 @@
+{
+  "tool": "PixelLab (api.pixellab.ai MCP)",
+  "character_id": "b8a888ec-8821-4beb-bf40-b995fca9ce15",
+  "create": { "tool": "create_character_pro_flash", "template_id": "bear", "size": "32x32", "view": "low top-down",
+    "description": "cute capybara, chubby barrel-shaped body, short stubby legs, blunt square snout, small round ears, warm brown fur, standing on all four legs" },
+  "animations": {
+    "walk": "template walk-8-frames (skeleton-v3), 8 directions",
+    "sleep_start": "template going-to-sleep (skeleton-v3), 8 directions",
+    "sleep_loop": "v3 custom, start frame = last going-to-sleep frame per direction: sleeping while lying down on its belly, eyes closed, body slowly rising and falling with calm breathing, a seamless loop",
+    "pee": "pixminimax custom: lowers its rear end into a squat; urine comes out from under its tail, between the two back legs ... forming a small yellow puddle behind it; then it stands back up"
+  },
+  "sheets": "rows = south, south-east, east, north-east, north, north-west, west, south-west; 48x48 cells, frames centred"
+}

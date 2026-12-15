@@ -1,0 +1,36 @@
+{
+  "model": "qwen-image-edit-2511-Q4_K_M.gguf",
+  "teDevice": "default",
+  "dequant": "default",
+  "prompt": "Redraw the man from Picture 1 as a 16-bit Super Nintendo JRPG overworld character sprite sheet, using the four-view layout of Picture 2. Same man: messy brown hair, black rectangular glasses, red plaid flannel shirt worn open over a cream t-shirt, silver wristwatch, blue jeans, white sneakers. Classic 1990s SNES RPG sprite style: chibi proportions about 2.5 heads tall, big head, short body and legs, very low resolution pixel art with big chunky square pixels, about 16 colors, muted desaturated palette, flat shading with one shadow tone, clean 1-pixel dark outline, simple dot eyes behind the glasses. Four views in one horizontal row, evenly spaced, all the same size and standing on the same baseline: 1) facing down toward the viewer (front view), 2) facing left (left side profile), 3) facing right (right side profile), 4) facing up away from the viewer (back view). Neutral standing pose, arms at his sides, full body. Plain flat light grey background, no text, no labels, no shadows on the ground.",
+  "negative": "text, labels, numbers, different characters, extra people, cropped, blurry, 3d, photo, realistic proportions, tall, detailed shading, gradients, anti-aliasing, saturated colors",
+  "refs": [
+    "art_source\\ai\\guy90s-qwen2\\guy90s-qwen2_778.png",
+    "art_source\\ai\\lap-dirs\\lap-dirs_9100.png"
+  ],
+  "size": [
+    1664,
+    832
+  ],
+  "steps": 8,
+  "cfg": 1,
+  "lightning": true,
+  "results": [
+    {
+      "seed": 5100,
+      "file": "art_source\\ai\\lap-snes\\lap-snes_5100.png"
+    },
+    {
+      "seed": 5101,
+      "file": "art_source\\ai\\lap-snes\\lap-snes_5101.png"
+    },
+    {
+      "seed": 5102,
+      "file": "art_source\\ai\\lap-snes\\lap-snes_5102.png"
+    },
+    {
+      "seed": 5103,
+      "file": "art_source\\ai\\lap-snes\\lap-snes_5103.png"
+    }
+  ]
+}

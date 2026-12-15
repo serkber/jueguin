@@ -1,0 +1,24 @@
+{
+  "model": "qwen-image-edit-2511-Q4_K_M.gguf",
+  "teDevice": "default",
+  "dequant": "default",
+  "prompt": "Repaint Picture 1 as clean, detailed 16-bit pixel art of the same character, keeping EXACTLY the same pose, silhouette, size and position on the canvas: the same chibi man walking, facing left in side profile, with his legs exactly where they are in Picture 1. Pose: walking mid-stride: the leg NEARER to the viewer is stepping forward and the leg FARTHER from the viewer is behind. Redraw the legs properly: faded blue jeans with soft folds, light knee rips and rolled cuffs, and chunky white sneakers with a sole and laces, shaded like the character in Picture 2. Keep his head, glasses, hair and red plaid flannel shirt as they are. Same chunky square pixels, muted palette, no black outline. Plain flat light grey background, no shadow, no text.",
+  "negative": "different pose, moved legs, extra legs, different character, outline, black lines, blurry, 3d, photo, text, shadow",
+  "refs": [
+    "art_source\\ai\\lap-refine\\templates\\left_2.png",
+    "art_source\\ai\\lap-snes2\\lap-snes2_5202.png"
+  ],
+  "size": [
+    512,
+    768
+  ],
+  "steps": 8,
+  "cfg": 1,
+  "lightning": true,
+  "results": [
+    {
+      "seed": 8200,
+      "file": "art_source\\ai\\lap-refine-left-2\\lap-refine-left-2_8200.png"
+    }
+  ]
+}

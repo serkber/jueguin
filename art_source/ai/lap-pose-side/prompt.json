@@ -1,0 +1,33 @@
+{
+  "model": "qwen-image-edit-2511-Q4_K_M.gguf",
+  "teDevice": "default",
+  "dequant": "default",
+  "prompt": "Draw the character from Picture 1 four times in a row, as a walk cycle animation sprite sheet: each of the four figures takes EXACTLY the body pose of the OpenPose skeleton at the same position in Picture 3 (legs, knees, feet and arms where the skeleton has them), side view facing left. Picture 2 shows the same character from other angles. Same chibi proportions, face, glasses, messy brown hair, red plaid flannel shirt open over a cream tee, faded ripped blue jeans and white sneakers as Picture 1, same clean 16-bit pixel art style, all four figures the same size and on the same ground line. Plain flat light grey background, no shadow, no text, no skeleton lines.",
+  "negative": "skeleton, stick figure, colored lines, dots, different character, front view, extra limbs, blurry, 3d, photo, text, shadow",
+  "refs": [
+    "art_source\\ai\\lap-refine\\renders\\left_0\\left_0_8100.png",
+    "art_source\\ai\\lap-snes-noline\\lap-snes-noline_7203.png",
+    "art_source\\ai\\poses\\walk-side.png"
+  ],
+  "size": [
+    1664,
+    832
+  ],
+  "steps": 8,
+  "cfg": 1,
+  "lightning": true,
+  "results": [
+    {
+      "seed": 8300,
+      "file": "art_source\\ai\\lap-pose-side\\lap-pose-side_8300.png"
+    },
+    {
+      "seed": 8301,
+      "file": "art_source\\ai\\lap-pose-side\\lap-pose-side_8301.png"
+    },
+    {
+      "seed": 8302,
+      "file": "art_source\\ai\\lap-pose-side\\lap-pose-side_8302.png"
+    }
+  ]
+}

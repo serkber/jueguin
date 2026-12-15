@@ -1,0 +1,33 @@
+{
+  "model": "qwen-image-edit-2511-Q4_K_M.gguf",
+  "teDevice": "default",
+  "dequant": "default",
+  "prompt": "Draw the character from Picture 1, seen FROM BEHIND exactly like Picture 1 (back of the head and hair, back of the red plaid shirt, no face, no glasses visible), four times in a row as a walk cycle animation sprite sheet. Every figure is a back view walking away from the viewer. Each figure takes EXACTLY the leg and arm pose of the OpenPose skeleton at the same position in Picture 3: one foot steps while the other stays. Picture 2 is the same walk cycle seen from the front: draw the matching back view of it. Same chibi proportions, same clean 16-bit pixel art style, all four figures the same size and on the same ground line. Plain flat light grey background, no shadow, no text, no skeleton lines.",
+  "negative": "face, eyes, glasses, front view, side view, profile, turning head, skeleton, stick figure, colored lines, dots, different character, blurry, 3d, photo, text, shadow",
+  "refs": [
+    "art_source\\ai\\poses\\ref-back-7203.png",
+    "art_source\\ai\\lap-pose-front\\lap-pose-front_8400.png",
+    "art_source\\ai\\poses\\walk-back.png"
+  ],
+  "size": [
+    1664,
+    832
+  ],
+  "steps": 8,
+  "cfg": 1,
+  "lightning": true,
+  "results": [
+    {
+      "seed": 8500,
+      "file": "art_source\\ai\\lap-pose-back2\\lap-pose-back2_8500.png"
+    },
+    {
+      "seed": 8501,
+      "file": "art_source\\ai\\lap-pose-back2\\lap-pose-back2_8501.png"
+    },
+    {
+      "seed": 8502,
+      "file": "art_source\\ai\\lap-pose-back2\\lap-pose-back2_8502.png"
+    }
+  ]
+}

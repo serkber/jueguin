@@ -1,0 +1,18 @@
+[
+  { "name": "outline", "hex": "#22130e" },
+  { "name": "hair dark", "hex": "#3e1a0b" },
+  { "name": "hair", "hex": "#6b3418" },
+  { "name": "hair light", "hex": "#9a6440" },
+  { "name": "skin deep", "hex": "#b4523a" },
+  { "name": "skin shade", "hex": "#ec8158" },
+  { "name": "skin", "hex": "#ffc398" },
+  { "name": "plaid dark", "hex": "#3c0d0b" },
+  { "name": "plaid", "hex": "#7a1f1f" },
+  { "name": "plaid light", "hex": "#b8281f" },
+  { "name": "cream", "hex": "#f8f4e2" },
+  { "name": "cream shade", "hex": "#cdb898" },
+  { "name": "sole", "hex": "#8f7259" },
+  { "name": "jeans dark", "hex": "#0b2d4b" },
+  { "name": "jeans", "hex": "#345c7d" },
+  { "name": "jeans light", "hex": "#6a8aa3" }
+]

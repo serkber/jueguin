@@ -1,0 +1,35 @@
+{
+  "model": "qwen-image-edit-2511-Q4_K_M.gguf",
+  "teDevice": "default",
+  "dequant": "default",
+  "prompt": "Edit Picture 1: keep exactly the same construction worker, same grumpy face and expression, same yellow hard hat, orange safety vest, grey t-shirt, gloves, tool belt, brown trousers and boots, same pose, same pixel art style, outlines, pixel size, palette and framing, on the same plain flat light grey background. Only change his build: he is not strong or muscular anymore, an ordinary out-of-shape middle-aged man, softer thinner arms with no visible muscles, narrower shoulders, and a bit pudgy with a small round beer belly that pushes the vest forward slightly over the belt. Clothes stay clean.",
+  "negative": "muscular, muscles, bodybuilder, broad shoulders, obese, very fat, angry, teeth, dirt, stains, multiple characters, text, watermark, blurry, photo, 3d",
+  "refs": [
+    "art_source\\ai\\worker-grumpy\\worker-grumpy_7792.png"
+  ],
+  "size": [
+    640,
+    960
+  ],
+  "steps": 8,
+  "cfg": 1,
+  "lightning": true,
+  "results": [
+    {
+      "seed": 7800,
+      "file": "art_source\\ai\\worker-paunchy\\worker-paunchy_7800.png"
+    },
+    {
+      "seed": 7801,
+      "file": "art_source\\ai\\worker-paunchy\\worker-paunchy_7801.png"
+    },
+    {
+      "seed": 7802,
+      "file": "art_source\\ai\\worker-paunchy\\worker-paunchy_7802.png"
+    },
+    {
+      "seed": 7803,
+      "file": "art_source\\ai\\worker-paunchy\\worker-paunchy_7803.png"
+    }
+  ]
+}

@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Catálogo: walk cycles con IA</title>
+<meta name="claude:search" content="Catálogo de modelos, LoRAs y workflows de IA para generar spritesheets y ciclos de andar en pixel art, con muestras de resultados, fecha, modelo base, licencia y requisitos. Tarjetas con imágenes y animaciones de ejemplo y una valoración de cada opción.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Silkscreen:wght@400;700&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f1ea,#12170f);--ink:light-dark(#17140f,#ecefe6);--mute:light-dark(#5d5a52,#a6ad9c);--card:light-dark(#fffdf8,#1b2217);--line:light-dark(#ddd6c8,#2c3626);--acc:light-dark(#c2410c,#ff8a4c);--field:light-dark(#2f5d34,#2f5d34)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+img{image-rendering:pixelated;max-width:100%;display:block}
+h1,h2,h3{font-family:Silkscreen,Inter,monospace;font-weight:700;line-height:1.05;margin:0}
+a{color:var(--acc)}
+.hero{background:var(--field);color:#f3f6ee}
+.hero .in{max-width:1240px;margin:auto;padding:32px 16px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr);gap:28px;align-items:center}
+.hero h1{font-size:clamp(30px,5vw,48px)}
+.hero p{max-width:60ch;color:#dfe8d6}
+.hero figure{margin:0;background:#232a33;border-radius:8px;padding:12px}
+.hero figcaption{font-size:13px;color:#c6d0bb;margin-top:8px}
+.verdict{display:grid;gap:8px;margin-top:16px}
+.verdict div{background:rgba(255,255,255,.08);border-radius:6px;padding:10px 12px}
+.verdict b{color:#ffd0b0}
+main{max-width:1240px;margin:auto;padding:24px 16px 48px}
+.nav{display:flex;gap:8px;flex-wrap:wrap;margin:0 0 20px}
+.nav button{font:600 14px Inter,sans-serif;min-height:44px;padding:0 16px;border-radius:22px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+.nav button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:#fff}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,360px),1fr));gap:18px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:10px;overflow:hidden;display:flex;flex-direction:column}
+.shots{display:flex;gap:8px;overflow-x:auto;scroll-snap-type:x mandatory;background:light-dark(#e9e4d8,#0d110b);padding:10px}
+.shots figure{margin:0;flex:0 0 100%;scroll-snap-align:start}
+.shots img{margin:auto;max-height:300px;width:auto;object-fit:contain;background:#fff}
+.shots figcaption{font-size:13px;color:var(--mute);text-align:center;margin-top:6px}
+.none{padding:40px 16px;text-align:center;color:var(--mute);font-size:14px}
+.body{padding:14px 16px 16px;display:flex;flex-direction:column;gap:8px;flex:1}
+.card h3{font-size:19px}
+.tags{display:flex;flex-wrap:wrap;gap:6px}
+.tags span{font-size:13px;padding:2px 8px;border-radius:10px;background:light-dark(#efe9dc,#263021);color:var(--mute)}
+.tags .fit{background:#2f5d34;color:#e6f4dc}
+.tags .no{background:light-dark(#f6dcd2,#4a231a);color:light-dark(#8a2b10,#ffc2a8)}
+dl{display:grid;grid-template-columns:7.5em minmax(0,1fr);gap:2px 10px;margin:0;font-size:14px}
+dt{color:var(--mute)}dd{margin:0}
+.take{border-left:3px solid var(--acc);padding-left:10px;font-size:15px}
+.foot{font-size:13px;color:var(--mute);margin-top:28px;max-width:80ch}
+@media(max-width:760px){.hero .in{grid-template-columns:minmax(0,1fr)}}
+</style>
+</head>
+<body>
+<header class="hero"><div class="in">
+<div>
+<h1>Walk cycles con IA: qué hay en diciembre de 2026</h1>
+<p>12 modelos, LoRAs y workflows para sacar spritesheets de andar en pixel art a partir de un personaje. Las muestras son las que publican sus autores; la valoración es mía, pensando en el chico de los 90 y en el portátil (RTX 5070 Ti, 12 GB).</p>
+<div class="verdict">
+<div><b>Lo más prometedor:</b> comfy-sprite-lab. Qwen-Image para el diseño y Wan 2.2 (vídeo) para el ciclo de andar, hecho en una GPU de 12 GB. Es el único que anima de verdad en 4 direcciones.</div>
+<div><b>Probando ahora:</b> la LoRA de svntax-dev para Qwen-Image-Edit-2511, la que acabamos de descargar.</div>
+</div>
+</div>
+<figure><img src="samples/mara-walk.gif" alt="Personaje pelirroja con gorra verde andando en 4 direcciones" style="width:100%"><figcaption>comfy-sprite-lab: el ciclo de andar de su ejemplo, generado con Wan 2.2 y reducido ÷8.</figcaption></figure>
+</div></header>
+<main>
+<div class="nav" id="nav"></div>
+<div class="grid" id="grid"></div>
+<p class="foot">Fechas sacadas de las APIs de Hugging Face y GitHub. Las muestras se copiaron de cada página el 14/12/2026. No se pudieron leer las páginas de Civitai (bloquean el acceso automático) ni el repo pixel-sprite-lab (ya no existe).</p>
+</main>
+<script>
+{
+const items = [
+ {id:'csl', cat:'video', fit:true, name:'comfy-sprite-lab', url:'https://github.com/themessie/comfy-sprite-lab', kind:'Workflow ComfyUI + scripts', base:'Qwen-Image + Wan 2.2 I2V A14B (GGUF)', out:'48×64 (también 64×96 y 32×48), 4 direcciones × 4 frames, más idle / run / wave, hasta 8 direcciones', date:'nov. 2026 (último cambio 17/11)', lic:'Código MIT; Qwen y Wan Apache 2.0', hw:'Hecho en una GPU de 12 GB, unos 3 min por dirección', shots:[['mara-walk.gif','Andar en 4 direcciones'],['mara-8dir.gif','8 direcciones'],['mara-sheet.png','La hoja final (48×64)']], take:'El que mejor anima con diferencia: el vídeo da el movimiento real y luego se reduce sin pérdida. El autor dice que frente y espalda necesitaron elegir semilla y que queda algo de parpadeo en la ropa. Encaja con nuestro hardware y con Qwen.'},
+ {id:'svc', cat:'lora', fit:true, name:'pixel_spritesheet_4walk_combat_32x48', url:'https://huggingface.co/svntax-dev/pixel_spritesheet_4walk_combat_32x48_v1', kind:'LoRA', base:'Qwen-Image-Edit-2511', out:'Hoja 6×4 de 32×48: por dirección 3 frames de andar, 2 de ataque y 1 de golpe recibido', date:'18 mar. 2026', lic:'Apache 2.0', hw:'590 MB; misma base que usamos', shots:[['svntax-combat-knight.png','Caballero'],['svntax-combat-witch.png','Bruja']], take:'Frames coherentes entre sí y un andar de 3 frames que funciona. Resolución baja (32×48) y estilo propio de la LoRA, que puede tapar el de nuestro personaje.'},
+ {id:'svs', cat:'lora', fit:false, name:'pixel_spritesheet_4walk_small', url:'https://huggingface.co/svntax-dev/pixel_spritesheet_4walk_small_lora_v1', kind:'LoRA', base:'FLUX.2 Klein base 4B', out:'Hoja 4×4 de 32×32: 3 frames de andar por dirección + un extra (brazos arriba, salto, tumbado)', date:'1 feb. 2026', lic:'Apache 2.0 (plantilla de entrenamiento CC BY 4.0)', hw:'186 MB + FLUX.2 Klein base 4B', shots:[['svntax-small-werewolf.png','Hombre lobo'],['svntax-small-knight.png','Caballero']], take:'El mismo autor, en pequeño. El propio autor avisa de que la fila de espalda pierde detalles (el lobo pierde la bufanda). Demasiado pequeño para lo que buscamos.'},
+ {id:'lpc', cat:'lora', fit:false, name:'LPC FourDirection Walk', url:'https://huggingface.co/Baragi-AI/LPC-FourDirection-Walk-Flux-Klein-9B', kind:'LoRA + workflow + GUI', base:'FLUX.2 Klein base 9B', out:'64×64, 8 frames de andar por dirección, 4 direcciones; exporta GIF', date:'26 jul. 2026', lic:'No comercial (FLUX); datos LPC', hw:'≈255 MB + FLUX.2 Klein 9B fp8', shots:[['lpc-01.gif','Andando hacia abajo'],['lpc-03.gif','Andando hacia arriba']], take:'Ciclos de 8 frames de verdad, pero solo para personajes femeninos con el estilo LPC. El autor lo llama experimental y reconoce frames incoherentes.'},
+ {id:'sf', cat:'lora', fit:false, name:'SpriteForge', url:'https://tantk.github.io/spriteforge-pipeline', kind:'LoRA de intercambio de personaje', base:'Qwen-Image-Edit-2511', out:'Hoja 4×4 de 256×256 a partir de una plantilla: mete tu personaje en las poses de otra hoja', date:'mar. 2026', lic:'Sin licencia en el repo; pesos en ModelScope', hw:'La página habla de 40 GB (modelo completo); con GGUF Q4 cabría en 12 GB', shots:[['spriteforge-9chars.gif','9 personajes con la misma patada'],['spriteforge-boxer.gif','Boxeadora']], take:'Idea muy buena: las poses vienen de una plantilla, el modelo solo cambia el personaje. Está pensado para lucha de perfil, no para andar en 4 direcciones, pero el método vale con cualquier hoja de andar que tengamos como plantilla.'},
+ {id:'wpa', cat:'video', fit:true, name:'Wan2.2 pixel-animate', url:'https://huggingface.co/styly-agents/Wan2-2-pixel-animate', kind:'LoRA de vídeo', base:'Wan 2.2 I2V 14B', out:'Vídeo de animaciones pixel art (idle, andar, ataques, efectos), 8 a 45 frames', date:'10 dic. 2025', lic:'Apache 2.0 (y la de Wan 2.2)', hw:'2,3 GB + Wan 2.2 14B', shots:[], take:'Entrenada con 226 animaciones de sprites. No publica muestras, así que no se puede juzgar. Sería el complemento natural de comfy-sprite-lab.'},
+ {id:'hub', cat:'cloud', fit:false, name:'Single Image to Animated Sprite Sheet', url:'https://comfy.org/hub/workflows/single-image-to-animated-sprite-sheet-5cef286d4c51/', kind:'Plantilla de Comfy Cloud', base:'Nano Banana 2 (API de pago)', out:'Hoja 4×2 de 8 frames a 1K/2K/4K, GIF/WebM', date:'Sin fecha', lic:'No indicada', hw:'En la nube, con créditos', shots:[['comfyhub-out.png','Oso de musgo saltando y saludando']], take:'Pide la rejilla con texto a un modelo general. El ejemplo es bonito pero los frames no forman una animación continua. De pago y fuera de casa.'},
+ {id:'asf', cat:'cloud', fit:false, name:'agent-sprite-forge (video2dsprite)', url:'https://github.com/0x0funky/agent-sprite-forge', kind:'Skill para agentes + scripts', base:'Vídeo por API: Grok Imagine, Seedance, Kling 3, Veo 3.1, Wan 3.0…', out:'Frames por acción (idle, andar, correr, atacar…) con fondo quitado; acabado pixel opcional (≤32 colores)', date:'Sin fecha', lic:'No indicada', hw:'Sin GPU: claves de API de pago', shots:[], take:'Misma idea que comfy-sprite-lab (vídeo → frames) pero con modelos comerciales en la nube. Sin muestras publicadas.'},
+ {id:'lim', cat:'lora', fit:false, name:'Pixel Art Sprite LoRA', url:'https://huggingface.co/Limbicnation/pixel-art-lora', kind:'LoRA', base:'FLUX.2 Klein 4B', out:'Un sprite suelto de 512×512 con fondo transparente', date:'may. 2026', lic:'Apache 2.0 (datos CC0)', hw:'FLUX.2 Klein 4B', shots:[['limbic-knight.png','Caballero']], take:'Solo hace sprites sueltos, no animación. Útil como estilo, no para el ciclo.'},
+ {id:'mys', cat:'lora', fit:false, name:'flux-lora-spritesheet', url:'https://huggingface.co/Mystic07/flux-lora-spritesheet', kind:'LoRA (palabra clave gmsspritesheet)', base:'FLUX.2 Klein base 9B', out:'"4 direction sprite sheet, walk cycle" estilo LPC; sin rejilla definida', date:'27 abr. 2026', lic:'No comercial (FLUX)', hw:'≈170 MB por checkpoint + Klein 9B', shots:[], take:'Sin muestras ("coming soon"). No se puede valorar.'},
+ {id:'fal', cat:'lora', fit:false, name:'spritesheet FLUX.2 Klein 4B (fal)', url:'https://huggingface.co/xocialize/spritesheet-FLUX.2-klein-4B-lora', kind:'LoRA de edición', base:'FLUX.2 Klein 4B', out:'Hoja 2×2 de un objeto desde 4 ángulos', date:'jul. 2026 (copia del original de fal)', lic:'Apache 2.0', hw:'76 MB + Klein 4B', shots:[], take:'Hace giros de cámara de un objeto, no animación. No sirve para andar.'},
+ {id:'ssd', cat:'paper', fit:false, name:'Sprite Sheet Diffusion', url:'https://arxiv.org/abs/2412.03685', kind:'Artículo (CMU)', base:'Animate Anyone afinado (SD)', out:'De un personaje y una secuencia de poses, 3 a 8 frames por acción', date:'mar. 2025 (v2)', lic:'CC BY 4.0 (el artículo)', hw:'30+ GB para entrenar', shots:[], take:'Investigación de hace casi dos años. Sin código ni pesos claros, y los propios autores reconocen que pierde coherencia.'},
+ {id:'own', cat:'ours', fit:true, name:'Lo nuestro: Qwen + esqueletos de pose', url:'https://claude.ai/artifact/XwmxHJegJ3LDf9KfAvTcSJ', kind:'tools/ai-pose.mjs + ai-concept + ai-sheet', base:'Qwen-Image-Edit-2511 (GGUF Q4 + Lightning)', out:'64×96, 4 frames por dirección, paleta de 16 colores', date:'14 dic. 2026', lic:'Propio', hw:'RTX 5070 Ti, ~110 s por tira de 4 frames', shots:[['ours-pose.png','La hoja actual']], take:'Perfil y frente andan; la espalda es un apaño con espejos. Para comparar con lo de arriba.'},
+];
+const cats = [['all','Todo'],['fit','Recomendados'],['video','Vídeo → frames'],['lora','LoRAs'],['cloud','En la nube'],['paper','Investigación'],['ours','Lo nuestro']];
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const nav = document.getElementById('nav'), grid = document.getElementById('grid');
+let cur = 'all';
+try { cur = localStorage.getItem('cat-filter') || 'all'; } catch (e) {}
+function render() {
+  nav.innerHTML = cats.map(([k, l]) => `<button data-k="${k}" aria-pressed="${k === cur}">${l}</button>`).join('');
+  const list = items.filter(i => cur === 'all' || (cur === 'fit' ? i.fit : i.cat === cur));
+  grid.innerHTML = list.map(i => `<article class="card">
+    ${i.shots.length ? `<div class="shots">${i.shots.map(([f, c]) => `<figure><img loading="lazy" src="samples/${esc(f)}" alt="${esc(c)}"><figcaption>${esc(c)}${i.shots.length > 1 ? ' · desliza' : ''}</figcaption></figure>`).join('')}</div>` : `<div class="shots"><p class="none">El autor no publica muestras</p></div>`}
+    <div class="body">
+      <h3><a href="${esc(i.url)}">${esc(i.name)}</a></h3>
+      <div class="tags"><span>${esc(i.kind)}</span>${i.fit ? '<span class="fit">Recomendado</span>' : ''}${/pago|API/.test(i.hw) ? '<span class="no">De pago</span>' : ''}</div>
+      <dl><dt>Modelo base</dt><dd>${esc(i.base)}</dd><dt>Qué saca</dt><dd>${esc(i.out)}</dd><dt>Fecha</dt><dd>${esc(i.date)}</dd><dt>Licencia</dt><dd>${esc(i.lic)}</dd><dt>Requisitos</dt><dd>${esc(i.hw)}</dd></dl>
+      <p class="take">${esc(i.take)}</p>
+    </div></article>`).join('');
+}
+nav.addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  cur = b.dataset.k; try { localStorage.setItem('cat-filter', cur); } catch (e) {}
+  render();
+});
+render();
+}
+</script>
+</body>
+</html>

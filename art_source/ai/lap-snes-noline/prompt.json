@@ -1,0 +1,35 @@
+{
+  "model": "qwen-image-edit-2511-Q4_K_M.gguf",
+  "teDevice": "default",
+  "dequant": "default",
+  "prompt": "Turn the man from Picture 1 into a tiny super-deformed chibi character for a 1990s Super Nintendo JRPG, like an overworld walking sprite. Chibi proportions: the head is as big as the whole body, the character is only about 2 heads tall, short stubby arms and legs, small round body. Keep his identity: messy brown hair, black rectangular glasses, red plaid flannel shirt worn open over a cream t-shirt, blue jeans, white sneakers. Very low resolution 16-bit pixel art: each character is about 32 pixels tall, drawn with big square pixels, about 16 colors, flat colors with one shadow tone. Lineless pixel art: NO black outline and no dark contour lines around the character or between body parts; shapes are separated only by color and shading, the darkest pixels are the shadow tones of each color. Simple face with two dot eyes behind the glasses. Show him four times in one horizontal row, evenly spaced, all the same size, standing on the same baseline: 1) front view facing the viewer, 2) facing left in side profile, 3) facing right in side profile, 4) back view facing away. Neutral standing pose, arms at his sides. Plain flat light grey background, no text, no labels, no ground shadow.",
+  "negative": "black outline, dark outline, contour lines, line art, ink lines, realistic proportions, tall, long legs, high resolution, detailed shading, gradients, anti-aliasing, text, labels, numbers, different characters, extra people, cropped, blurry, 3d, photo, saturated colors",
+  "refs": [
+    "art_source\\ai\\guy90s-qwen2\\guy90s-qwen2_778.png"
+  ],
+  "size": [
+    1664,
+    832
+  ],
+  "steps": 8,
+  "cfg": 1,
+  "lightning": true,
+  "results": [
+    {
+      "seed": 7200,
+      "file": "art_source\\ai\\lap-snes-noline\\lap-snes-noline_7200.png"
+    },
+    {
+      "seed": 7201,
+      "file": "art_source\\ai\\lap-snes-noline\\lap-snes-noline_7201.png"
+    },
+    {
+      "seed": 7202,
+      "file": "art_source\\ai\\lap-snes-noline\\lap-snes-noline_7202.png"
+    },
+    {
+      "seed": 7203,
+      "file": "art_source\\ai\\lap-snes-noline\\lap-snes-noline_7203.png"
+    }
+  ]
+}

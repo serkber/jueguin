@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Walk cycle — chico de los 90</title>
+<meta name="claude:search" content="An animated preview of a 16-bit pixel art character walk cycle in four directions. The character walks around a small tiled floor; a direction pad, speed control and zoom let you inspect each direction and frame. Looks like a Super Nintendo JRPG overworld sprite viewer.">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#e9e4d8,#16151a);--ink:light-dark(#1d1b20,#ece8e0);--panel:light-dark(#d8d1c1,#232129);--acc:#c23b2e}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Silkscreen","Courier New",monospace;overflow-x:clip}
+main{max-width:720px;margin:0 auto;padding:16px}
+h1{font-size:26px;line-height:1.1;margin:4px 0 12px}
+p{margin:0 0 12px;font-family:system-ui,sans-serif;font-size:15px}
+canvas{display:block;width:100%;image-rendering:pixelated;border-radius:6px;background:#5d8a4a;touch-action:none}
+.row{display:flex;flex-wrap:wrap;gap:12px;align-items:center;margin:14px 0}
+.pad{display:grid;grid-template-columns:repeat(3,52px);grid-template-rows:repeat(3,52px);gap:4px}
+button{font:inherit;font-size:15px;min-height:44px;min-width:44px;border:0;border-radius:6px;background:var(--panel);color:var(--ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--acc);color:#fff}
+button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.ctl{display:flex;flex-direction:column;gap:10px;flex:1 1 200px}
+label{display:flex;gap:10px;align-items:center;font-family:system-ui,sans-serif;font-size:15px}
+input[type=range]{flex:1;accent-color:var(--acc);height:44px}
+.frames{display:flex;gap:6px;flex-wrap:wrap}
+.frames canvas{width:auto;height:96px;background:var(--panel)}
+small{font-family:system-ui,sans-serif;opacity:.75}
+@media (prefers-reduced-motion:reduce){canvas{transition:none}}
+</style>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Silkscreen&display=swap">
+</head>
+<body>
+<main>
+<h1 id="ttl">Walk cycle</h1>
+<p>Ciclo de 3 frames por dirección (paso, neutro, paso, neutro). Toca el pad o desliza sobre la escena para guiarle; sin tocar, pasea solo.</p>
+<canvas id="scene" width="192" height="128"></canvas>
+<div class="row">
+  <div class="pad" role="group" aria-label="Dirección">
+    <span></span><button data-d="up" aria-label="Arriba">▲</button><span></span>
+    <button data-d="left" aria-label="Izquierda">◀</button><button id="auto" aria-pressed="true" aria-label="Paseo automático">A</button><button data-d="right" aria-label="Derecha">▶</button>
+    <span></span><button data-d="down" aria-label="Abajo">▼</button><span></span>
+  </div>
+  <div class="ctl">
+    <label>Velocidad <input id="fps" type="range" min="2" max="12" value="6"></label>
+    <label>Zoom <input id="zoom" type="range" min="1" max="3" value="2"></label>
+    <button id="walk" aria-pressed="true">Andando</button>
+  </div>
+</div>
+<p>Frames por dirección:</p>
+<div class="frames" id="frames"></div>
+<small id="info"></small>
+</main>
+<script>
+{
+const SHEET = "__SHEET__";
+let FW = 32, FH = 48, K = 1;
+const DIRS = ["down", "left", "right", "up"];
+const COLS = Number("__COLS__") || 3; // frames per row; 4 = full cycle, 3 = step, neutral, step
+const SEQ = COLS === 3 ? [0, 1, 2, 1] : [...Array(COLS).keys()];
+const scene = document.getElementById("scene"), ctx = scene.getContext("2d");
+const img = new Image();
+let dir = "down", auto = true, walking = true, fps = 6, zoom = 2, x = 80, y = 70, f = 0, acc = 0, last = 0, leg = 0, legLeft = 0;
+let route = [];
+const V = { up: [0, -1], down: [0, 1], left: [-1, 0], right: [1, 0] };
+const btns = [...document.querySelectorAll("[data-d]")];
+function setDir(d, manual) {
+  dir = d;
+  if (manual) { auto = false; document.getElementById("auto").setAttribute("aria-pressed", "false"); }
+  btns.forEach(b => b.setAttribute("aria-pressed", String(!auto && b.dataset.d === d)));
+}
+function resize() {
+  const w = Math.round(scene.clientWidth / zoom / 2 * K) || 192 * K;
+  scene.width = w; scene.height = Math.round(w * 2 / 3);
+}
+function ground() {
+  for (let ty = 0; ty < scene.height; ty += 16 * K) for (let tx = 0; tx < scene.width; tx += 16 * K) {
+    ctx.fillStyle = ((tx + ty) / (16 * K)) % 2 ? "#5d8a4a" : "#668f51";
+    ctx.fillRect(tx, ty, 16 * K, 16 * K);
+  }
+}
+function tick(t) {
+  const dt = Math.min(0.1, (t - last) / 1000); last = t;
+  if (walking) {
+    acc += dt * fps;
+    while (acc >= 1) { acc--; f = (f + 1) % SEQ.length; }
+    const speed = fps * 4 * K;
+    if (auto) {
+      if (legLeft <= 0) { leg = (leg + 1) % route.length; legLeft = route[leg][1]; setDir(route[leg][0]); }
+      legLeft -= speed * dt;
+    }
+    x += V[dir][0] * speed * dt; y += V[dir][1] * speed * dt;
+    x = Math.max(0, Math.min(scene.width - FW, x)); y = Math.max(0, Math.min(scene.height - FH, y));
+  } else f = 1;
+  ctx.imageSmoothingEnabled = false;
+  ground();
+  ctx.fillStyle = "rgba(0,0,0,.25)";
+  ctx.beginPath(); ctx.ellipse(Math.round(x) + FW / 2, Math.round(y) + FH - 2 * K, 9 * K, 3 * K, 0, 0, 7); ctx.fill();
+  const col = walking ? SEQ[f] : 1;
+  ctx.drawImage(img, col * FW, DIRS.indexOf(dir) * FH, FW, FH, Math.round(x), Math.round(y), FW, FH);
+  requestAnimationFrame(tick);
+}
+img.onload = () => {
+  FW = img.width / COLS; FH = img.height / 4; K = FW / 32;
+  const box = document.getElementById("frames");
+  DIRS.forEach((d, r) => {
+    const c = document.createElement("canvas"); c.width = FW * COLS; c.height = FH;
+    const g = c.getContext("2d"); g.imageSmoothingEnabled = false;
+    g.drawImage(img, 0, r * FH, FW * COLS, FH, 0, 0, FW * COLS, FH);
+    c.setAttribute("aria-label", d); box.appendChild(c);
+  });
+  document.getElementById("info").textContent = `Sheet ${img.width}×${img.height}: filas abajo, izquierda, derecha, arriba; columnas paso, neutro, paso.`;
+  route = [["right", 72 * K], ["down", 24 * K], ["left", 72 * K], ["up", 24 * K]];
+  document.getElementById("ttl").textContent = `Walk cycle, ${FW}×${FH}`;
+  resize(); x = 8 * K; y = 16 * K; legLeft = route[0][1]; setDir("right");
+  requestAnimationFrame(t => { last = t; tick(t); });
+};
+img.src = SHEET;
+btns.forEach(b => b.addEventListener("click", () => { setDir(b.dataset.d, true); walking = true; document.getElementById("walk").setAttribute("aria-pressed", "true"); document.getElementById("walk").textContent = "Andando"; }));
+document.getElementById("auto").addEventListener("click", e => { auto = true; e.currentTarget.setAttribute("aria-pressed", "true"); legLeft = 0; setDir(dir); });
+document.getElementById("walk").addEventListener("click", e => { walking = !walking; e.currentTarget.setAttribute("aria-pressed", String(walking)); e.currentTarget.textContent = walking ? "Andando" : "Quieto"; });
+document.getElementById("fps").addEventListener("input", e => fps = +e.target.value);
+document.getElementById("zoom").addEventListener("input", e => { zoom = +e.target.value; resize(); });
+addEventListener("resize", resize);
+addEventListener("keydown", e => { const m = { ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right" }[e.key]; if (m) { e.preventDefault(); setDir(m, true); } });
+let sx = 0, sy = 0;
+scene.addEventListener("pointerdown", e => { sx = e.clientX; sy = e.clientY; });
+scene.addEventListener("pointerup", e => {
+  const dx = e.clientX - sx, dy = e.clientY - sy;
+  if (Math.max(Math.abs(dx), Math.abs(dy)) < 20) return;
+  setDir(Math.abs(dx) > Math.abs(dy) ? (dx > 0 ? "right" : "left") : (dy > 0 ? "down" : "up"), true);
+});
+}
+</script>
+</body>
+</html>
