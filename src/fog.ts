@@ -3,9 +3,10 @@
  * fog shadows.
  *
  * - Fog (`LightingSettings.fog`, Inspector → Lighting → Fog): on / off, color, opacity, blur and the noise (flat 3D
- *   value noise in screen space, z = time: `noise` = how patchy, `noiseSpeed` shape change in cells/s, `noiseSize`
+ *   value noise in world space, z = time: `noise` = how patchy, `noiseSpeed` shape change in cells/s, `noiseSize`
  *   cell width in world px, `noiseAspect` vertical squish into horizontal streaks, `noiseScroll` drift in px/s).
- *   Alpha-blended over the frame.
+ *   Blended over the frame with `blend` (`alpha` / `additive` / `screen` / `multiply`; older files' god ray
+ *   `godrayBlend` is read when `blend` is missing).
  * - Light: every light tints and brightens the fog in its range (the sun everywhere, point lights with the same
  *   falloff as their lighting), on top of the scene ambient. Always on, nothing to set.
  * - Fog shadows (`FogShadow`, per light, in its shadow settings: `LightingSettings.fogShadow` for the scene light,
@@ -16,16 +17,23 @@
 
 export type FogShadowAlign = 'shadow' | 'ray';
 
+/** How the fog is blended over the frame (one composite pipeline each in spriteBatcher.ts). */
+export type FogBlend = 'alpha' | 'additive' | 'screen' | 'multiply';
+export const FOG_BLENDS: readonly FogBlend[] = ['alpha', 'additive', 'screen', 'multiply'];
+
+const isFogBlend = (v: unknown): v is FogBlend => FOG_BLENDS.includes(v as FogBlend);
+
 export interface FogSettings {
   enabled: boolean;
   color: [number, number, number];  // RGB [0..1], lit by the lights
   opacity: number;                  // 0..1 where the fog is densest
+  blend: FogBlend;                  // how it is blended over the frame
   blur: number;                     // final softening, world px
   noise: number;                    // 0 = even fog .. 1 = patchy
   noiseSpeed: number;               // noise shape change, cells per second (0 = frozen)
   noiseSize: number;                // noise cell width, world px
   noiseAspect: number;              // vertical squish: the cell is noiseSize / noiseAspect tall (1 = round clumps)
-  noiseScroll: [number, number];    // drift, px/s (screen x / y)
+  noiseScroll: [number, number];    // drift, px/s (world x / y)
 }
 
 export interface FogShadow {
@@ -40,6 +48,7 @@ export const DEFAULT_FOG: FogSettings = {
   enabled: false,
   color: [0.86, 0.9, 1],
   opacity: 0.35,
+  blend: 'alpha',
   blur: 2,
   noise: 0.6,
   noiseSpeed: 0.3,
@@ -87,6 +96,7 @@ const pct = (n: number) => `${Math.round(n * 100)}%`;
 
 const FOG_FIELDS: readonly Field[] = [
   { key: 'color', kind: 'color', label: 'Color', title: 'Fog color, tinted and brightened by the lights' },
+  { key: 'blend', kind: 'select', label: 'Blend', title: 'How the fog is blended over the frame. Alpha = covers it, Additive = adds light, Screen = brightens without blowing out, Multiply = darkens / tints toward the fog color', options: [['alpha', 'Alpha'], ['additive', 'Additive'], ['screen', 'Screen'], ['multiply', 'Multiply']] },
   { key: 'opacity', kind: 'range', label: 'Opacity', min: 0, max: 1, step: 0.01, fmt: pct, title: 'Opacity where the fog is densest' },
   { key: 'blur', kind: 'range', label: 'Blur', min: 0, max: 16, step: 0.5, fmt: (n) => `${n}px`, title: 'Final softening (also softens the fog shadows\' edges)' },
   { key: 'noise', kind: 'range', label: 'Noise', min: 0, max: 1, step: 0.05, fmt: (n) => n.toFixed(2), title: 'How patchy the fog is (0 = even)' },
@@ -238,10 +248,13 @@ export function normalizeFog(raw: unknown, legacy?: Obj): FogSettings {
     const old = legacy ?? {};
     out.enabled = old.godraysEnabled === true;
     if (Number.isFinite(Number(old.godrayBlur))) out.blur = Math.min(16, Math.max(0, Number(old.godrayBlur)));
+    if (isFogBlend(old.godrayBlend)) out.blend = old.godrayBlend;
     return out;
   }
   const r = raw as Obj;
   out.enabled = r.enabled === true;
+  if (isFogBlend(r.blend)) out.blend = r.blend;
+  else if (legacy && isFogBlend(legacy.godrayBlend)) out.blend = legacy.godrayBlend;
   out.color = rgbOr(r.color, out.color);
   readFields(FOG_FIELDS, r, out as unknown as Obj);
   return out;
@@ -259,7 +272,7 @@ export function normalizeFogShadow(raw: unknown, fallback: FogShadow = DEFAULT_F
 
 // --- GPU (godrays.wgsl) ---
 
-/** Floats of `FogParams` (binding 5): color.rgb, opacity, noise, speed, size, aspect, scroll.xy, blur, pad. */
+/** Floats of `FogParams` (binding 5): color.rgb, opacity, noise, speed, size, aspect, scroll.xy, blur, blend. */
 export const FOG_PARAM_FLOATS = 12;
 
 export function writeFogParams(out: Float32Array, f: FogSettings): void {
@@ -274,7 +287,7 @@ export function writeFogParams(out: Float32Array, f: FogSettings): void {
   out[8] = f.noiseScroll[0];
   out[9] = f.noiseScroll[1];
   out[10] = Math.max(0, f.blur);
-  out[11] = 0;
+  out[11] = FOG_BLENDS.indexOf(f.blend); // fs_composite: 3 = multiply
 }
 
 /** Floats per light of `FogShadowGpu` (binding 7): on, erase, length, align, angle (rad), 3 pad. */

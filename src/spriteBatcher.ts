@@ -8,7 +8,7 @@ import type { TextureInfo } from './gpu';
 import { reportError } from './errorOverlay';
 import { preprocessWgsl } from './wgslPreprocessor';
 import { cloneLightingSettings, DEFAULT_LIGHTING_SETTINGS } from './lightingPresets';
-import { FOG_PARAM_FLOATS, FOG_SHADOW_FLOATS, writeFogParams, writeFogShadow, type FogSettings, type FogShadow } from './fog';
+import { FOG_BLENDS, FOG_PARAM_FLOATS, FOG_SHADOW_FLOATS, writeFogParams, writeFogShadow, type FogBlend, type FogSettings, type FogShadow } from './fog';
 
 export type BlendMode = 'alpha' | 'additive' | 'max' | 'replace';
 export type DepthMode = 'none' | 'read-write' | 'read-only' | 'always';
@@ -112,8 +112,6 @@ export interface LightingSettings {
   fogShadow: FogShadow;         // the scene light's fog shadows (entity lights carry their own)
 }
 
-export type GodrayBlend = 'alpha' | 'additive' | 'screen' | 'multiply';
-export const GODRAY_BLENDS: readonly GodrayBlend[] = ['alpha', 'additive', 'screen', 'multiply'];
 
 export interface DrawCallRecord {
   index: number;
@@ -214,7 +212,7 @@ interface GodrayResources {
   group0Layout: GPUBindGroupLayout;
   group1Layout: GPUBindGroupLayout;
   raysPipeline: GPURenderPipeline;
-  compositePipelines: Record<GodrayBlend, GPURenderPipeline>;
+  compositePipelines: Record<FogBlend, GPURenderPipeline>;
   paramsBuffer: GPUBuffer;
   paramsData: Float32Array<ArrayBuffer>;
   lightMaskBuffer: GPUBuffer;         // per light fog shadow (fog.ts writeFogShadow)
@@ -633,14 +631,14 @@ export class SpriteBatcher {
       bindGroupLayouts: [group0Layout, group1Layout],
     });
     const keepAlpha: GPUBlendComponent = { srcFactor: 'zero', dstFactor: 'one', operation: 'add' };
-    const blendColor: Record<GodrayBlend, GPUBlendComponent> = {
+    const blendColor: Record<FogBlend, GPUBlendComponent> = {
       alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
       additive: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
       screen: { srcFactor: 'one', dstFactor: 'one-minus-src', operation: 'add' },
       multiply: { srcFactor: 'dst', dstFactor: 'zero', operation: 'add' },
     };
-    const compositePipelines = {} as Record<GodrayBlend, GPURenderPipeline>;
-    for (const blend of GODRAY_BLENDS) {
+    const compositePipelines = {} as Record<FogBlend, GPURenderPipeline>;
+    for (const blend of FOG_BLENDS) {
       compositePipelines[blend] = device.createRenderPipeline({
         label: `pipeline:godrays-composite-${blend}`,
         layout: compositeLayout,
@@ -1644,13 +1642,13 @@ export class SpriteBatcher {
     }
     pass3.end();
 
-    // 10. Fog composite: blurred upscale of the half-res fog, alpha-blended over the frame
+    // 10. Fog composite: blurred upscale of the half-res fog, blended over the frame with lt.fog.blend
     if (godrays) {
       const compositePass = encoder.beginRenderPass({
         label: 'godrays-composite',
         colorAttachments: [{ view: mainTargetView, loadOp: 'load', storeOp: 'store' }],
       });
-      compositePass.setPipeline(godrays.compositePipelines.alpha); // fog: alpha blend for now
+      compositePass.setPipeline(godrays.compositePipelines[lt.fog.blend] ?? godrays.compositePipelines.alpha);
       compositePass.setBindGroup(0, godrays.group0!);
       compositePass.setBindGroup(1, godrays.group1!);
       compositePass.draw(3);

@@ -1,12 +1,13 @@
 // Fog (fog.ts): a scene-wide layer of drifting noise over the image, lit by the lights and erased by fog shadows.
 //   godray_silhouette.wgsl draws the shadow casters' screen silhouettes into a half-res mask (silhouetteTex).
-//   fs_rays:      per half-res pixel: fog density = flat 3D value noise in screen space (z = time; grp noise*),
+//   fs_rays:      per half-res pixel: fog density = flat 3D value noise in world space (z = time; grp noise*),
 //                 times opacity; color = fog color * (scene ambient + every light's color * intensity * falloff),
 //                 so each light tints and brightens the fog in its range. Lights with fog shadows (fogShadows[i].on)
 //                 smear the silhouettes along themselves over their length (max along the way with a fading tail,
 //                 so each silhouette stays whole and sharp) and remove `erase` of the fog under the smear (point
 //                 lights only within their range). Output premultiplied: (color * a, a), rgba16float.
-//   fs_composite: bilinear upscale + disc blur (grp.blur), alpha-blended (premultiplied) onto the finished frame.
+//   fs_composite: bilinear upscale + disc blur (grp.blur), blended onto the finished frame with grp.blend (alpha /
+//                 additive / screen: premultiplied; multiply: the factor itself).
 
 struct Globals {
   screenSize       : vec2f,
@@ -46,9 +47,9 @@ struct FogParams {
   noiseSpeed  : f32,   // noise shape change, cells per second
   noiseSize   : f32,   // noise cell width, world px
   noiseAspect : f32,   // vertical squish (cell is noiseSize / noiseAspect tall)
-  noiseScroll : vec2f, // drift, px/s (screen x / y)
+  noiseScroll : vec2f, // drift, px/s (world x / y)
   blur        : f32,   // composite disc blur radius, world px
-  _pad        : f32,
+  blend       : f32,   // 0 alpha, 1 additive, 2 screen, 3 multiply (one composite pipeline each)
 };
 
 // Per light (fog.ts writeFogShadow), 32 bytes
@@ -106,16 +107,13 @@ fn valueNoise3(p : vec3f) -> f32 {
   return mix(mix(x00, x10, u.y), mix(x01, x11, u.y), u.z);
 }
 
-/// Dust density at world point W for one light (GodrayLight dust*): flat two-octave value noise in screen space (world px
-/// from the screen center, so it doesn't move with the camera and isn't warped by the light), squished vertically by
-/// dustAspect, drifting by dustScroll px/s and changing shape at dustSpeed cells/s. 1 = clear air everywhere when dust = 0.
-/// Fog density 0..1 at world point W: flat two-octave value noise in screen space (world px from the screen center,
-/// so it doesn't move with the camera), squished vertically by noiseAspect, drifting by noiseScroll px/s and changing
+/// Fog density 0..1 at world point W: flat two-octave value noise in world space (pinned to the ground, so it slides
+/// with the scene when the camera moves), squished vertically by noiseAspect, drifting by noiseScroll px/s and changing
 /// shape at noiseSpeed cells/s; noise = 0 gives even fog.
-fn fogDensity(W : vec2f, cam : vec2f) -> f32 {
+fn fogDensity(W : vec2f) -> f32 {
   let t = g.time;
   let z = t * grp.noiseSpeed;
-  let p = (W - cam) - grp.noiseScroll * t;
+  let p = W - grp.noiseScroll * t;
   let c = vec2f(p.x, p.y * grp.noiseAspect) / grp.noiseSize;
   let n = valueNoise3(vec3f(c, z)) * 0.65
         + valueNoise3(vec3f(c * 2.0 + vec2f(17.0, 5.0), z * 1.7 + 3.1)) * 0.35;
@@ -197,7 +195,7 @@ fn fs_rays(in : VsOut) -> @location(0) vec4f {
   let cam = snappedCam();
   let W = cam + (in.uv - vec2f(0.5)) * g.screenSize / g.zoom;
 
-  var a = grp.color.a * fogDensity(W, cam);
+  var a = grp.color.a * fogDensity(W);
   // Light on the fog: scene ambient + every light in its range (unlit fog color when lighting is off)
   var light = vec3f(1.0);
   if (g.lightingEnabled > 0.5) {
@@ -235,5 +233,11 @@ fn fs_composite(in : VsOut) -> @location(0) vec4f {
     }
     fog = acc / f32(TAPS + 1u);
   }
-  return vec4f(fog.rgb, clamp(fog.a, 0.0, 1.0));
+  let a = clamp(fog.a, 0.0, 1.0);
+  if (grp.blend > 2.5) {
+    // Multiply (blend: dst * src): white (no change) where there is no fog, fog color where it is densest
+    return vec4f(vec3f(1.0 - a) + fog.rgb, 1.0);
+  }
+  // Alpha / additive / screen: premultiplied (the blend state does the rest)
+  return vec4f(fog.rgb, a);
 }
