@@ -3,7 +3,11 @@
 //
 // Usage: put `<header id="app-topbar"></header>` (optionally with `.tb-center` / `.tb-right` children holding
 // the page's own controls) at the top of <body>, then call `mountTopbar('<page>')`.
+//
+// Pages with unsaved changes show in bold with a `*`: the open page through setTopbarDirty(), the others through the
+// drafts they left in this browser tab (src/editorDrafts.ts).
 
+import { hasDraft, onDraftsChanged, type DraftKey } from './editorDrafts';
 import { createStorageBadge, STORAGE_BADGE_CSS } from './projectStorage';
 
 export type TopbarPage = 'scene' | 'catalog' | 'text' | 'sequences';
@@ -16,6 +20,14 @@ const NAV: { page: TopbarPage; label: string; href: string }[] = [
   { page: 'text', label: 'Text', href: `${BASE}texts.html` },
   { page: 'sequences', label: 'Sequences', href: `${BASE}sequences.html` },
 ];
+
+/** The drafts each page restores on load (base entities are edited by the Scene and the Sequence editor). */
+const PAGE_DRAFTS: Record<TopbarPage, DraftKey[]> = {
+  scene: ['scene', 'entities'],
+  catalog: ['catalog'],
+  text: ['text'],
+  sequences: ['sequences', 'entities'],
+};
 
 export const TOPBAR_HEIGHT = 40;
 
@@ -37,6 +49,8 @@ const TOPBAR_CSS = `
 }
 #app-topbar .tb-nav:hover { color: #e4e4e7; background: #2a2a30; }
 #app-topbar .tb-nav.active { color: #fff; background: #2c2c33; border-color: rgba(255, 255, 255, 0.18); }
+#app-topbar .tb-nav.unsaved { font-weight: 700; color: #e4e4e7; }
+#app-topbar .tb-nav.active.unsaved { color: #fff; }
 /* Shared page actions (Undo / Redo, status pill, Save / Discard): Save turns green while there are unsaved changes */
 #app-topbar .tb-btn, #app-topbar select {
   font: inherit; font-size: 11px; color: #e4e4e7; background: #1f1f23;
@@ -79,7 +93,7 @@ export function mountTopbar(active: TopbarPage): TopbarSlots {
   left.className = 'tb-left';
   left.innerHTML =
     `<span class="tb-brand">Jueguin</span>` +
-    NAV.map((n) => `<a class="tb-nav${n.page === active ? ' active' : ''}" href="${n.href}">${n.label}</a>`).join('');
+    NAV.map((n) => `<a class="tb-nav${n.page === active ? ' active' : ''}" data-page="${n.page}" href="${n.href}">${n.label}</a>`).join('');
   // Where files are saved (dev server or project folder), see src/projectStorage.ts
   const badge = __DEBUG__ ? createStorageBadge() : null;
   if (badge) left.appendChild(badge);
@@ -94,5 +108,35 @@ export function mountTopbar(active: TopbarPage): TopbarSlots {
   }
   // Fixed order: left, center, right (grid columns)
   root.append(left, center, right);
+  activePage = active;
+  if (__DEBUG__) {
+    if (!marksWatched) {
+      marksWatched = true;
+      onDraftsChanged(syncUnsavedMarks);
+    }
+    syncUnsavedMarks();
+  }
   return { root, center, right };
+}
+
+let activePage: TopbarPage | null = null;
+let activeDirty = false;
+let marksWatched = false;
+
+/** The open page has unsaved changes: its nav link turns bold with a `*`. */
+export function setTopbarDirty(dirty: boolean): void {
+  if (dirty === activeDirty) return;
+  activeDirty = dirty;
+  syncUnsavedMarks();
+}
+
+function syncUnsavedMarks(): void {
+  for (const n of NAV) {
+    const link = document.querySelector<HTMLAnchorElement>(`#app-topbar .tb-nav[data-page="${n.page}"]`);
+    if (!link) continue;
+    const unsaved = n.page === activePage ? activeDirty : PAGE_DRAFTS[n.page].some(hasDraft);
+    link.classList.toggle('unsaved', unsaved);
+    link.textContent = unsaved ? `${n.label} *` : n.label;
+    link.title = unsaved ? `${n.label}: unsaved changes (kept while this browser tab stays open)` : '';
+  }
 }

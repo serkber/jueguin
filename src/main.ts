@@ -16,6 +16,7 @@ import { SequencePlayer } from './sequencePlayer';
 import { loadVariablesFile, loadVariablesForEditor } from './variables';
 import { loadSceneData, loadSceneIndex } from './scene';
 import { SceneSession } from './sceneSession';
+import { readViewState } from './editorDrafts';
 import { initLightingPresets, normalizeLightingSettings } from './lightingPresets';
 import { mountTopbar } from './topbar';
 import { GameFlow } from './gameFlow';
@@ -79,7 +80,10 @@ async function main() {
   const [level, sceneIndex] = await Promise.all([VillageLevel.load(gpu.device), loadSceneIndex()]);
   if (disposed) return;
   const requestedScene = new URLSearchParams(location.search).get('scene');
-  const startSceneId = sceneIndex.find((s) => s.id === requestedScene)?.id ?? sceneIndex[0].id;
+  // Editor: with no ?scene=, the scene this browser tab had open last (coming back from another editor page)
+  const lastScene = __DEBUG__ ? readViewState('scene') : null;
+  const startSceneId = sceneIndex.find((s) => s.id === requestedScene)?.id
+    ?? sceneIndex.find((s) => s.id === lastScene)?.id ?? sceneIndex[0].id;
   if (__DEBUG__) setBehaviourSceneOptions(sceneIndex.map((s) => ({ id: s.id, name: s.name })));
 
   const camera = new Camera2D();
@@ -268,7 +272,7 @@ async function main() {
       isEditing: () => s.isEditing,
     }, abortController.signal);
     s.panel = debugPanel;
-    await s.open(startSceneId);
+    await s.start(startSceneId);
   } else {
     const scene = await loadSceneData(startSceneId);
     level.loadScene(scene);

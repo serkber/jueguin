@@ -7,7 +7,8 @@ import './projectBoot';
 import { installDockResizers } from './dockResize';
 import { initGpu, resizeCanvasToDisplay, type Gpu } from './gpu';
 import { installGlobalErrorHandlers, reportError } from './errorOverlay';
-import { mountTopbar } from './topbar';
+import { mountTopbar, setTopbarDirty } from './topbar';
+import { installDraftGuard, readDraft, writeDraft } from './editorDrafts';
 import { UndoHistory, isTextEditing } from './undoHistory';
 import { TextAnimationEditor } from './textAnimationEditor';
 import { TextRenderer } from './textRenderer';
@@ -124,11 +125,14 @@ function uniqueId(base: string): string {
   return id;
 }
 
-async function loadStyles(): Promise<void> {
+/** Loads the text styles from disk; with `restoreDraft` (page load), puts back this tab's unsaved ones. */
+async function loadStyles(restoreDraft = false): Promise<void> {
   const [stylesResp, fontsResp] = await Promise.all([fetch('/__api/text-styles'), fetch('/__api/font-atlases')]);
   if (!stylesResp.ok) throw new Error(`GET /__api/text-styles failed (HTTP ${stylesResp.status}).`);
   styles = parseTextStylesFile(await stylesResp.json());
   savedJson = serialize();
+  const draft = restoreDraft ? readDraft<unknown>('text') : null;
+  if (draft) styles = parseTextStylesFile(draft);
   if (fontsResp.ok) {
     const names = (await fontsResp.json()).names as string[] | undefined;
     if (names?.length) fonts = names;
@@ -136,8 +140,20 @@ async function loadStyles(): Promise<void> {
   const wanted = selected?.id ?? localStorage.getItem(SELECTED_KEY);
   select(styles.find((s) => s.id === wanted) ?? styles[0] ?? null);
   cancelCommit();
-  history = new UndoHistory(captureEntry());
-  setDirty(false);
+  // Undo goes back to the file from restored changes
+  const current = captureEntry();
+  history = new UndoHistory(current.json === savedJson ? current : { ...current, json: savedJson });
+  if (current.json !== savedJson) history.push(current);
+  const dirty = isDirty();
+  setDirty(dirty, dirty ? 'Unsaved changes restored *' : undefined);
+}
+
+/** Writes the unsaved text styles as this page's draft (src/editorDrafts.ts), or removes it. */
+function storeDraft(): boolean {
+  // Not loaded yet: the draft on storage is still to be restored
+  if (!history) return true;
+  const json = serialize();
+  return writeDraft('text', json !== savedJson ? JSON.parse(json) : null);
 }
 
 async function save(): Promise<void> {
@@ -266,6 +282,8 @@ function setDirty(dirty: boolean, msg?: string): void {
   btnSave.classList.toggle('dirty', dirty);
   statusEl.textContent = msg ?? (dirty ? 'Unsaved *' : 'Saved');
   syncToolbar();
+  setTopbarDirty(dirty);
+  storeDraft();
 }
 
 function syncToolbar(): void {
@@ -390,9 +408,8 @@ window.addEventListener('keydown', (e) => {
     else undo();
   }
 });
-window.addEventListener('beforeunload', (e) => {
-  if (isDirty()) e.preventDefault();
-});
+// Unsaved changes are kept for the other editor pages and reloads of this tab (src/editorDrafts.ts)
+installDraftGuard({ isDirty, store: storeDraft });
 
 // ---------- Right dock: Inspector ----------
 
@@ -670,7 +687,7 @@ async function start(): Promise<void> {
   installGlobalErrorHandlers();
   renderStageBar();
   const gpu = await initGpu(canvas);
-  await loadStyles();
+  await loadStyles(true);
   let lastInfo = '';
   let lastFrameMs = performance.now();
 

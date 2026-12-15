@@ -7,7 +7,18 @@ import { projectStorageMode } from './projectStorage';
 import { AssetBrowser, type AssetBg } from './assetBrowser';
 import { loadAssetCatalog, type AssetItem, type CatalogOverrides, type GridHint } from './assetCatalog';
 import { installDockResizers } from './dockResize';
-import { mountTopbar } from './topbar';
+import { mountTopbar, setTopbarDirty } from './topbar';
+import { installDraftGuard, readDraft, readViewState, writeDraft, writeViewState } from './editorDrafts';
+
+/** Unsaved frame settings of the selected asset, kept for the other editor pages (src/editorDrafts.ts). */
+interface CatalogDraft {
+  version: 1;
+  itemId: string;
+  frameW: string;
+  frameH: string;
+  axis: string;
+  frameCount: string;
+}
 
 interface Assignment {
   role: string;
@@ -133,6 +144,8 @@ async function main() {
   let pinnedCell: { col: number; row: number } | null = null;
   let animPlaying = true;
   let framesDirty = false;
+  /** The selection / draft of this browser tab was restored (before that, nothing may overwrite them). */
+  let restored = false;
 
   // Unified audio playback state: inspAudio is the SINGLE audio player so the Inspector control and the grid card
   // buttons are always in sync.
@@ -410,8 +423,24 @@ async function main() {
     setFramesDirty(false);
   }
 
+  /** Writes the selected asset's unsaved frame settings as this page's draft, or removes it. */
+  function storeDraft(): boolean {
+    if (!restored) return true;
+    const item = selectedItem;
+    return writeDraft('catalog', framesDirty && item ? {
+      version: 1,
+      itemId: item.id,
+      frameW: gridWEl.value,
+      frameH: gridHEl.value,
+      axis: animAxisEl.value,
+      frameCount: animFramesEl.value,
+    } satisfies CatalogDraft : null);
+  }
+
   function setFramesDirty(dirty: boolean): void {
     framesDirty = dirty;
+    setTopbarDirty(dirty);
+    storeDraft();
     framesStatusEl.textContent = dirty ? 'Unsaved *' : 'Saved';
     framesStatusEl.classList.toggle('dirty', dirty);
     btnFramesSave.disabled = !dirty;
@@ -459,6 +488,7 @@ async function main() {
 
   function closeInspector(): void {
     selectedItem = null;
+    if (restored) writeViewState('catalog', null);
     activeImage = null;
     stopAudio();
     inspContent.style.display = 'none';
@@ -474,6 +504,7 @@ async function main() {
     }
     if (!selectedItem || selectedItem.id !== item.id) setFramesDirty(false);
     selectedItem = item;
+    if (restored) writeViewState('catalog', item.id);
     pinnedCell = null;
     inspEmpty.style.display = 'none';
     inspContent.style.display = '';
@@ -633,9 +664,8 @@ async function main() {
       void saveFrames();
     }
   });
-  window.addEventListener('beforeunload', (e) => {
-    if (framesDirty) e.preventDefault();
-  });
+  // Unsaved frame settings are kept for the other editor pages and reloads of this tab (src/editorDrafts.ts)
+  installDraftGuard({ isDirty: () => framesDirty, store: storeDraft });
 
   document.querySelector('#btn-copy-brief')!.addEventListener('click', () => {
     const entries = Object.entries(assignments);
@@ -706,6 +736,25 @@ async function main() {
     btnAnimToggle.textContent = animPlaying ? 'Pause' : 'Play';
     btnAnimToggle.classList.toggle('active', animPlaying);
   });
+
+  // Back from another editor page (or a reload): the asset this tab had selected, with its unsaved frame settings
+  const draft = readDraft<CatalogDraft>('catalog');
+  const restoreId = draft?.itemId ?? readViewState('catalog');
+  const restoreItem = restoreId ? catalog.items.find((i) => i.id === restoreId) : undefined;
+  if (restoreItem) {
+    browser.setSelected(restoreItem);
+    openInspector(restoreItem);
+    if (draft && draft.itemId === restoreItem.id && restoreItem.type === 'image') {
+      gridWEl.value = draft.frameW;
+      gridHEl.value = draft.frameH;
+      animAxisEl.value = draft.axis;
+      animFramesEl.value = draft.frameCount;
+      drawSheetCanvas();
+      setFramesDirty(true);
+    }
+  }
+  restored = true;
+  storeDraft();
 }
 
 main().catch((err) => {

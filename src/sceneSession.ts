@@ -18,10 +18,23 @@
 // the open scene, the player in the middle) and index.json, then opens it. Rename Current Scene renames it on disk
 // right away (index.json + the file's `name`), so the name is not part of undo / dirty tracking.
 //
+// Unsaved changes are never dropped by moving around: switching scenes (picker, Create New Scene) keeps the open
+// scene's changes as its draft (` *` in the picker, back when it is opened again; base entity and variable edits
+// carry on), and going to another editor page or reloading keeps them all (src/editorDrafts.ts). Save writes the open
+// scene (+ entities / variables); Discard drops the open scene's, the base entities' and the variables' changes.
+//
 // Shortcuts: Ctrl+P play / stop, Ctrl+Shift+P pause, Ctrl+S save, Ctrl+Z undo, Ctrl+Y / Ctrl+Shift+Z redo.
 
 import type { Camera2D } from './camera';
 import type { DebugPanel } from './debugPanel';
+import {
+  applyEntitiesDraft,
+  installDraftGuard,
+  readDraft,
+  writeDraft,
+  writeEntitiesDraft,
+  writeViewState,
+} from './editorDrafts';
 import {
   cloneEntity,
   entityBaseline,
@@ -46,7 +59,7 @@ import {
   type SceneIndexEntry,
 } from './scene';
 import type { SpriteBatcher } from './spriteBatcher';
-import type { TopbarSlots } from './topbar';
+import { setTopbarDirty, type TopbarSlots } from './topbar';
 import { UndoHistory, isTextEditing } from './undoHistory';
 import { loadVariablesForEditor, saveVariablesFile, type VariableDef } from './variables';
 
@@ -62,6 +75,15 @@ interface HistoryEntry {
   entitiesKey: string;
   variablesKey: string;
   sel: number;
+}
+
+/** This page's draft (src/editorDrafts.ts); the base entities have their own, shared with the Sequence editor. */
+interface SceneDraft {
+  version: 1;
+  /** Unsaved scenes by id. */
+  scenes: Record<string, SceneData>;
+  /** Declared global variables, when changed. */
+  variables?: VariableDef[];
 }
 
 function sameState(a: HistoryEntry, b: HistoryEntry): boolean {
@@ -111,6 +133,8 @@ export class SceneSession {
   /** Each base entity as loaded / last saved: Save keeps other pages' edits to the rest (mergeEntityDefs). */
   private entitiesBaseline = new Map<string, string>();
   private savedVariablesKey = '';
+  /** Unsaved changes of scenes other than the open one, by id (kept when switching scenes). */
+  private readonly sceneDrafts = new Map<string, SceneData>();
   private commitTimer = 0;
   /** An edit happened since the last undo step. */
   private commitPending = false;
@@ -146,9 +170,10 @@ export class SceneSession {
     this.installShortcuts(signal);
     // Base entities saved by another page (the Sequence editor edits participants) are picked up on focus
     window.addEventListener('focus', () => { void this.refreshEntitiesFromDisk(); }, { signal });
-    window.addEventListener('beforeunload', (e) => {
-      if (this.dirty) e.preventDefault();
-    }, { signal });
+    // Unsaved changes are kept for the other editor pages and reloads of this tab (src/editorDrafts.ts)
+    installDraftGuard({ isDirty: () => this.dirty || this.sceneDrafts.size > 0, store: () => this.storeDraft(), signal });
+    // HMR re-runs main.ts: the new session picks up the drafts
+    signal.addEventListener('abort', () => { this.storeDraft(); });
     // Edits made while a mouse button is held (drags, sliders) become one undo step on release
     window.addEventListener('pointerdown', () => { this.pointerHeld = true; }, { capture: true, signal });
     const release = () => {
@@ -171,19 +196,31 @@ export class SceneSession {
     return this.mode === 'play';
   }
 
-  /** Loads a scene file from disk and opens it in edit mode. */
+  /**
+   * First open on page load: takes the base entities and variables the level loaded from disk as saved, then puts back
+   * what this browser tab left unsaved (src/editorDrafts.ts: other scenes, base entities, variables) and opens `id`.
+   */
+  async start(id: string): Promise<void> {
+    this.markSharedSaved();
+    const draft = readDraft<SceneDraft>('scene');
+    for (const [sid, data] of Object.entries(draft?.scenes ?? {})) this.sceneDrafts.set(sid, data);
+    const entities = applyEntitiesDraft(this.level.getEntityDefs());
+    if (entities) this.level.replaceEntityDefs(entities);
+    if (Array.isArray(draft?.variables)) this.level.variables.setDefs(draft.variables);
+    await this.open(id);
+  }
+
+  /**
+   * Opens a scene in edit mode: its file from disk, plus its unsaved draft when it has one (left by a scene switch or
+   * another visit to this page; undo goes back to the file). Base entities and variables stay as they are.
+   */
   async open(id: string): Promise<void> {
     const data = await loadSceneData(id);
-    // Unsaved base entity edits are dropped too (scene switch / Discard confirmed losing them)
-    const entities = this.savedEntitiesKey && this.entitiesKey() !== this.savedEntitiesKey ? await loadEntitiesAsync() : null;
-    // Same for unsaved variable edits
-    const variables = this.savedVariablesKey && this.variablesKey() !== this.savedVariablesKey ? await loadVariablesForEditor() : null;
+    const draft = this.sceneDrafts.get(id);
     if (this.mode !== 'edit') this.hooks.onPlayStopped();
     this.sceneId = id;
     this.mode = 'edit';
     this.snapshot = null;
-    if (entities) this.level.replaceEntityDefs(entities);
-    if (variables) this.level.variables.setDefs(variables);
     this.level.variables.reset();
     this.apply(data);
     this.watchSelection();
@@ -191,20 +228,74 @@ export class SceneSession {
     const entry = this.captureEntry();
     this.history = new UndoHistory(entry);
     this.savedSceneKey = entry.sceneKey;
-    this.savedEntitiesKey = entry.entitiesKey;
-    this.entitiesBaseline = entityBaseline(entry.entities);
-    this.savedVariablesKey = entry.variablesKey;
+    if (draft) {
+      this.sceneDrafts.delete(id);
+      this.apply(cloneSceneData(draft));
+      // Renamed on disk right away, never part of a draft
+      this.level.sceneName = data.name;
+      const restored = this.captureEntry();
+      if (!sameState(restored, entry)) this.history.push(restored);
+    }
     this.panel?.variables.refresh();
     this.camera.followPlayer = false;
     const pl = this.level.player;
     this.camera.snapImmediate(pl ? pl.x : this.level.worldWidth * 0.5, pl ? pl.y - 6 : this.level.worldHeight * 0.5);
     this.panel?.setFollowPlayer(false);
-    this.setDirty(false, 'Loaded');
+    const dirty = this.isDirty(this.history.present);
+    this.setDirty(dirty, dirty ? 'Unsaved changes restored *' : 'Loaded');
     const url = new URL(location.href);
     url.searchParams.set('scene', id);
     history.replaceState(null, '', url);
+    writeViewState('scene', id);
     this.elScene.value = id;
     this.syncToolbar();
+  }
+
+  /** Base entities and variables as they are in the level now are the ones on disk. */
+  private markSharedSaved(): void {
+    this.savedEntitiesKey = this.entitiesKey();
+    this.entitiesBaseline = entityBaseline(this.level.getEntityDefs());
+    this.savedVariablesKey = this.variablesKey();
+  }
+
+  /** Switches to another scene, keeping the open one's unsaved changes as its draft. */
+  private async switchScene(id: string): Promise<void> {
+    const prev = this.sceneId;
+    this.stashScene();
+    try {
+      await this.open(id);
+    } catch (err) {
+      // open() failed before replacing anything: the scene stays open with its changes
+      this.sceneDrafts.delete(prev);
+      throw err;
+    }
+  }
+
+  /** The open scene's unsaved changes become its draft (it is about to be replaced by another scene). */
+  private stashScene(): void {
+    if (this.mode !== 'edit' || !this.history) return;
+    this.flushCommit();
+    const data = this.history.present.data;
+    if (this.sceneKey(data) !== this.savedSceneKey) this.sceneDrafts.set(this.sceneId, cloneSceneData(data));
+  }
+
+  /**
+   * Writes this page's drafts (src/editorDrafts.ts): unsaved scenes (the open one as it is in edit mode; while playing,
+   * as it was when Play started) and variables, and the shared base entity draft. False if they couldn't be stored.
+   */
+  storeDraft(): boolean {
+    // Not loaded yet: the drafts on storage are still to be restored
+    if (!this.history) return true;
+    const current = this.mode === 'edit' ? cloneSceneData(this.serialize()) : this.snapshot;
+    const scenes: Record<string, SceneData> = Object.fromEntries(this.sceneDrafts);
+    if (current && this.sceneKey(current) !== this.savedSceneKey) scenes[this.sceneId] = current;
+    const variablesDirty = this.variablesKey() !== this.savedVariablesKey;
+    const scene: SceneDraft | null = Object.keys(scenes).length > 0 || variablesDirty
+      ? { version: 1, scenes, ...(variablesDirty ? { variables: this.level.variables.defs } : {}) }
+      : null;
+    const okScene = writeDraft('scene', scene);
+    const okEntities = writeEntitiesDraft(this.entitiesKey() !== this.savedEntitiesKey, this.level.getEntityDefs(), this.entitiesBaseline);
+    return okScene && okEntities;
   }
 
   /**
@@ -362,14 +453,22 @@ export class SceneSession {
 
   async discard(): Promise<void> {
     if (this.mode !== 'edit' || !this.dirty) return;
-    if (!window.confirm('Discard unsaved changes (scene, base entities and variables) and reload them from disk?')) return;
+    if (!window.confirm('Discard unsaved changes (this scene, base entities and variables) and reload them from disk?')) return;
+    const entities = this.entitiesKey() !== this.savedEntitiesKey ? await loadEntitiesAsync() : null;
+    const variables = this.variablesKey() !== this.savedVariablesKey ? await loadVariablesForEditor() : null;
+    if (entities) this.level.replaceEntityDefs(entities);
+    if (variables) this.level.variables.setDefs(variables);
+    this.markSharedSaved();
+    if (entities) {
+      this.panel?.entities.changed();
+      this.panel?.entities.render();
+    }
     await this.open(this.sceneId);
   }
 
   /** Create New Scene: asks for a name and a size, writes the scene file + index.json, then opens it. */
   async createScene(): Promise<void> {
     if (this.mode !== 'edit') return;
-    if (this.dirty && !window.confirm('There are unsaved changes (scene, base entities or variables). Create a new scene and lose them?')) return;
     const name = window.prompt('New scene name:', 'New Scene')?.trim();
     if (!name) return;
     const sizeTxt = window.prompt('Size in tiles (columns x rows):', `${this.level.mapCols}x${this.level.mapRows}`);
@@ -422,8 +521,8 @@ export class SceneSession {
     }
     this.scenes.push({ id, name });
     this.rebuildSceneOptions();
-    // Unsaved edits of the old scene were confirmed lost (open() reloads base entities edited since the last save)
-    await this.open(id);
+    // The old scene's unsaved edits stay as its draft; base entity and variable edits carry on
+    await this.switchScene(id);
     this.elStatus.textContent = `Created ${id}.json`;
   }
 
@@ -448,6 +547,22 @@ export class SceneSession {
   private rebuildSceneOptions(): void {
     this.elScene.replaceChildren(...this.scenes.map((s) => new Option(s.name, s.id)));
     this.elScene.value = this.sceneId;
+    this.syncSceneOptions();
+  }
+
+  /** Scenes with unsaved changes (the open one, or kept as drafts) end with ` *` in the scene picker. */
+  private syncSceneOptions(): void {
+    for (const opt of this.elScene.options) {
+      const s = this.scenes.find((e) => e.id === opt.value);
+      const unsaved = opt.value === this.sceneId ? this.sceneUnsaved() : this.sceneDrafts.has(opt.value);
+      const text = `${s?.name ?? opt.value}${unsaved ? ' *' : ''}`;
+      if (opt.text !== text) opt.text = text;
+    }
+  }
+
+  /** The open scene differs from its file (base entities and variables aside). */
+  private sceneUnsaved(): boolean {
+    return !!this.history && this.history.present.sceneKey !== this.savedSceneKey;
   }
 
   private startPlaying(): void {
@@ -582,6 +697,10 @@ export class SceneSession {
     this.elSave.classList.toggle('dirty', dirty);
     this.elStatus.textContent = msg ?? (dirty ? 'Unsaved *' : 'Saved');
     this.syncToolbar();
+    this.syncSceneOptions();
+    // Other scenes' drafts keep the page marked unsaved in the top bar
+    setTopbarDirty(dirty || this.sceneDrafts.size > 0);
+    this.storeDraft();
   }
 
   private syncToolbar(): void {
@@ -665,12 +784,8 @@ export class SceneSession {
     this.elUndo.addEventListener('click', () => this.undo());
     this.elRedo.addEventListener('click', () => this.redo());
     this.elScene.addEventListener('change', () => {
-      const next = this.elScene.value;
-      if (this.dirty && !window.confirm('There are unsaved changes (scene, base entities or variables). Switch anyway and lose them?')) {
-        this.elScene.value = this.sceneId;
-        return;
-      }
-      this.open(next).catch((err) => {
+      // The open scene's unsaved changes are kept as its draft (` *` in the list) and come back when it is opened again
+      this.switchScene(this.elScene.value).catch((err) => {
         console.error(err);
         this.elStatus.textContent = `Load failed: ${err instanceof Error ? err.message : String(err)}`;
         this.elScene.value = this.sceneId;

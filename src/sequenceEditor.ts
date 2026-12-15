@@ -82,7 +82,8 @@ import type { SpriteBatcher } from './spriteBatcher';
 import { sayText, stopSpeech } from './sfx';
 import { TextRenderer } from './textRenderer';
 import { DEFAULT_TEXT_FONT, parseTextStylesFile, TEXT_STYLE_ID_RE, type TextStyleDef } from './textStyles';
-import { mountTopbar } from './topbar';
+import { mountTopbar, setTopbarDirty } from './topbar';
+import { applyEntitiesDraft, installDraftGuard, readDraft, writeDraft, writeEntitiesDraft } from './editorDrafts';
 import { isTextEditing, UndoHistory } from './undoHistory';
 import {
   GameVariables,
@@ -422,6 +423,26 @@ function setDirty(dirty: boolean, msg?: string): void {
   btnSave.classList.toggle('dirty', dirty);
   statusEl.textContent = msg ?? (dirty ? 'Unsaved *' : 'Saved');
   syncToolbar();
+  setTopbarDirty(dirty);
+  storeDraft();
+}
+
+/** This page's draft (src/editorDrafts.ts); base entity edits go to the draft shared with the Scene editor. */
+interface SequencesDraft {
+  version: 1;
+  sequences: unknown;
+}
+
+/** Writes the unsaved sequences and base entities as drafts (or removes them). False if they couldn't be stored. */
+function storeDraft(): boolean {
+  // Not loaded yet: the drafts on storage are still to be restored
+  if (!history || !entityLevel) return true;
+  const seqJson = serializeSequences();
+  const okSequences = writeDraft('sequences', seqJson !== savedSequencesJson
+    ? { version: 1, sequences: (JSON.parse(seqJson) as { sequences: unknown }).sequences } satisfies SequencesDraft
+    : null);
+  const okEntities = writeEntitiesDraft(serializeEntities() !== savedEntitiesJson, entityDefs(), entitiesBaseline);
+  return okSequences && okEntities;
 }
 
 function syncToolbar(): void {
@@ -449,7 +470,8 @@ function edited(): void {
   else syncToolbar();
 }
 
-async function loadAll(): Promise<void> {
+/** Loads the sequences and base entities from disk; with `restoreDraft` (page load), puts back this tab's drafts. */
+async function loadAll(restoreDraft = false): Promise<void> {
   const [dlgResp, stylesResp] = await Promise.all([
     fetch('/__api/sequences'),
     fetch('/__api/text-styles').catch(() => fetch('/data/textStyles.json')),
@@ -465,6 +487,14 @@ async function loadAll(): Promise<void> {
   entitiesBaseline = entityBaseline(entityDefs());
   savedSequencesJson = serializeSequences();
   savedEntitiesJson = serializeEntities();
+  // As on disk: undo goes back to it from restored drafts
+  const diskJson = serialize();
+  if (restoreDraft) {
+    const draft = readDraft<SequencesDraft>('sequences');
+    if (draft) sequences = parseSequencesFile({ sequences: draft.sequences }).sequences;
+    const entities = applyEntitiesDraft(entityDefs());
+    if (entities) entityLevel.replaceEntityDefs(entities);
+  }
 
   if (stylesResp.ok) {
     textStyles = parseTextStylesFile(await stylesResp.json());
@@ -481,8 +511,11 @@ async function loadAll(): Promise<void> {
   selection = firstStart && itemLevel(firstStart) === currentGroup ? { kind: 'node', nodeId: firstStart } : { kind: 'sequence' };
 
   cancelCommit();
-  history = new UndoHistory(captureEntry());
-  setDirty(false);
+  const current = captureEntry();
+  history = new UndoHistory(current.json === diskJson ? current : { ...current, json: diskJson });
+  if (current.json !== diskJson) history.push(current);
+  const dirty = isDirty();
+  setDirty(dirty, dirty ? 'Unsaved changes restored *' : undefined);
   renderAll(true);
   requestAnimationFrame(() => fitGraphToView());
 }
@@ -3956,11 +3989,10 @@ window.addEventListener('blur', () => {
   spaceHeld = false;
 });
 window.addEventListener('resize', () => renderWires());
-window.addEventListener('beforeunload', (e) => {
-  if (isDirty()) e.preventDefault();
-});
+// Unsaved changes are kept for the other editor pages and reloads of this tab (src/editorDrafts.ts)
+installDraftGuard({ isDirty, store: storeDraft });
 
 // ---------- Boot ----------
 
 installGlobalErrorHandlers();
-loadAll().catch((err) => reportError('Sequence editor', err instanceof Error ? err.stack ?? err.message : String(err)));
+loadAll(true).catch((err) => reportError('Sequence editor', err instanceof Error ? err.stack ?? err.message : String(err)));
