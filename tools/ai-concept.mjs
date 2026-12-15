@@ -117,6 +117,12 @@ function buildWorkflow(seed, refNames) {
     };
     model = ['lightning', 0];
   }
+  // Extra LoRAs: --extra-lora file.safetensors[:strength][,more...] (e.g. a sprite sheet LoRA on top of Lightning).
+  String(opt('extra-lora', '')).split(',').filter(Boolean).forEach((entry, i) => {
+    const [file, strength] = entry.split(':');
+    wf[`extraLora${i}`] = { class_type: 'LoraLoaderModelOnly', inputs: { model, lora_name: file, strength_model: Number(strength || 1) } };
+    model = [`extraLora${i}`, 0];
+  });
   wf.shift = { class_type: 'ModelSamplingAuraFlow', inputs: { model, shift: 3.1, sampling: 'flow' } };
   wf.cfgNorm = { class_type: 'CFGNorm', inputs: { model: ['shift', 0], strength: 1, pre_cfg: false } };
   const images = {};
