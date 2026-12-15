@@ -39,7 +39,7 @@ const CSS = `
 }
 .ab-grid-bar .ab-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; }
 .ab-grid-bar label { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
-.ab-grid-bar input[type="range"] { width: 110px; accent-color: #a1a1aa; height: 3px; cursor: pointer; }
+.ab-grid-bar input[type="range"] { width: 110px; }
 .ab-grid-bar .ab-size-val { font: 10.5px ui-monospace, Consolas, monospace; min-width: 34px; text-align: right; }
 .ab-grid-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 8px; }
 .ab-grid {
@@ -184,7 +184,7 @@ export class AssetBrowser {
     this.gridHostEl.innerHTML = `
       <div class="ab-grid-bar">
         <span class="ab-summary"></span>
-        <label title="Thumbnail size">Size <input type="range" min="${THUMB_MIN}" max="${THUMB_MAX}" step="4" /><span class="ab-size-val"></span></label>
+        <label title="Thumbnail size">Size <input type="range" min="${THUMB_MIN}" max="${THUMB_MAX}" step="4" /><span class="ab-size-val">0px</span></label>
         <label>Bg <select>${ASSET_BG_OPTIONS.map((b) => `<option value="${b.id}">${b.label}</option>`).join('')}</select></label>
       </div>
       <div class="ab-grid-scroll"><div class="ab-grid"></div></div>`;
