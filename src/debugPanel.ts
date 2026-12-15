@@ -7,6 +7,8 @@ import type { PlacedProp, VillageLevel } from './level';
 import {
   cloneLightingSettings,
   deleteCustomLightingPreset,
+  lastPresetWrite,
+  lightingKey,
   loadLightingPresets,
   overwriteLightingPreset,
   revertBuiltinLightingPreset,
@@ -78,7 +80,7 @@ function hexToRgb(hex: string): [number, number, number] {
 
 /** Hooks into the Scene editor session (src/sceneSession.ts). */
 export interface DebugPanelHooks {
-  /** Something saved in the scene file changed (lighting, entities). */
+  /** Something the editor saves changed (scene, lighting preset, base entities, variables); the session sorts out which. */
   onSceneEdited: () => void;
   /** True while the scene is stopped (edit mode), false while playing or paused. */
   isEditing: () => boolean;
@@ -340,11 +342,11 @@ export class DebugPanel {
             </div>
             <div class="row-between">
               <span class="muted" style="min-width:52px;">Preset</span>
-              <select id="lt-preset" style="flex:1;" title="Apply a preset to this scene's lighting"></select>
+              <select id="lt-preset" style="flex:1;" title="Apply a preset to this scene's lighting (fog and fog shadows included)"></select>
             </div>
             <div class="btn-row">
-              <button id="lt-preset-save" class="dbg-btn mini" title="Overwrite the selected preset with the current lighting">Save</button>
-              <button id="lt-preset-saveas" class="dbg-btn mini" title="Save the current lighting as a new preset (or overwrite the one with that name)">Save as&hellip;</button>
+              <button id="lt-preset-save" class="dbg-btn mini" title="Save the lighting edits into this preset (fog and fog shadows included): every scene using it gets them. Green while it has unsaved edits">Save</button>
+              <button id="lt-preset-saveas" class="dbg-btn mini" title="Save the current lighting, fog included, as a new preset (or overwrite the one with that name)">Save as&hellip;</button>
               <button id="lt-preset-revert" class="dbg-btn mini" title="Restore the built-in values of this preset">Revert</button>
               <button id="lt-preset-del" class="dbg-btn mini" title="Delete the selected custom preset">Delete</button>
             </div>
@@ -600,6 +602,21 @@ export class DebugPanel {
     this.updatePresetButtons();
   }
 
+  /** The scene's lighting differs from its preset's saved values: the preset's Save is green. */
+  presetDirty(): boolean {
+    const preset = this.lightingPresets.find((p) => p.id === this.presetId);
+    return !!preset && lightingKey(this.batcher.lighting) !== lightingKey(preset.settings);
+  }
+
+  presetName(): string | undefined {
+    return this.lightingPresets.find((p) => p.id === this.presetId)?.name;
+  }
+
+  /** Shows whether the preset has unsaved edits (`body.preset-dirty` turns its Save green, see sceneSession.ts). */
+  syncPresetDirty(): void {
+    document.body.classList.toggle('preset-dirty', this.presetDirty());
+  }
+
   private updatePresetButtons(): void {
     const active = this.lightingPresets.find((p) => p.id === this.presetId);
     const q = (id: string) => this.root.querySelector<HTMLButtonElement>(id)!;
@@ -613,7 +630,8 @@ export class DebugPanel {
         ? active.overridden
           ? 'Built-in preset with your saved values (Revert restores the originals).'
           : 'Built-in preset. Save overwrites it (Revert restores it later).'
-        : 'Custom preset (stored in this browser).';
+        : 'Custom preset (stored in lightingPresets.json).';
+    this.syncPresetDirty();
   }
 
   private applyLightingPreset(id: string): void {
@@ -807,16 +825,34 @@ export class DebugPanel {
     const ptControls = this.root.querySelector<HTMLElement>('#sh-point-controls')!;
     const modeSelect = this.root.querySelector<HTMLSelectElement>('#sh-mode')!;
 
+    // The scene's lighting is its preset's: picking another one changes which preset the scene uses (a scene edit)
     this.elPresetSelect.addEventListener('change', () => {
+      const next = this.lightingPresets.find((p) => p.id === this.elPresetSelect.value);
+      if (this.presetDirty() && !window.confirm(`The lighting preset "${this.presetName()}" has unsaved edits. Switch to "${next?.name}" and lose them?`)) {
+        this.elPresetSelect.value = this.presetId;
+        return;
+      }
       this.applyLightingPreset(this.elPresetSelect.value);
     });
 
+    // Save: the lighting edits go into the preset (every scene using it gets them); Revert on built-ins undoes it
     this.root.querySelector('#lt-preset-save')!.addEventListener('click', () => {
       const current = this.lightingPresets.find((p) => p.id === this.presetId);
+      const note = this.root.querySelector<HTMLElement>('#lt-preset-note')!;
       if (!current) return;
-      if (current.builtIn && !window.confirm(`Overwrite the built-in preset "${current.name}" with the current lighting?\n(Revert restores its original values.)`)) return;
+      // Lighting edits made while playing are reverted by Stop: they aren't preset values
+      if (!this.hooks.isEditing()) {
+        note.textContent = 'Stop playing to save the preset.';
+        return;
+      }
       this.lightingPresets = overwriteLightingPreset(current.id, this.batcher.lighting);
       this.rebuildPresetOptions();
+      note.textContent = 'Saving lightingPresets.json...';
+      void lastPresetWrite.then((res) => {
+        this.updatePresetButtons();
+        if (!res.ok) note.textContent = `Save failed (lightingPresets.json): ${res.error ?? 'unknown'}`;
+        this.hooks.onSceneEdited(); // refreshes which Saves are green
+      });
     });
 
     this.root.querySelector('#lt-preset-saveas')!.addEventListener('click', () => {
@@ -844,11 +880,11 @@ export class DebugPanel {
     this.root.querySelector('#lt-preset-del')!.addEventListener('click', () => {
       const current = this.lightingPresets.find((p) => p.id === this.presetId);
       if (!current || current.builtIn) return;
-      if (!window.confirm(`Delete the preset "${current.name}"? The scene keeps its current lighting.`)) return;
+      if (!window.confirm(`Delete the preset "${current.name}"? This scene (and any other scene using it) switches to Default.`)) return;
       this.lightingPresets = deleteCustomLightingPreset(current.id);
       this.presetId = 'default';
       this.rebuildPresetOptions();
-      this.hooks.onSceneEdited();
+      this.applyLightingPreset('default');
     });
 
     bindChk('#lt-enabled', (v) => { lt.enabled = v; });

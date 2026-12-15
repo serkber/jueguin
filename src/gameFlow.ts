@@ -13,7 +13,7 @@ import { Health } from './actor';
 import { getBehaviourParams } from './behaviours';
 import type { EntityDef } from './entities';
 import type { FacingDir, VillageLevel } from './level';
-import { normalizeLightingSettings } from './lightingPresets';
+import { sceneLightingSettings } from './lightingPresets';
 import { loadSceneData } from './scene';
 import type { SpriteBatcher } from './spriteBatcher';
 
@@ -192,7 +192,7 @@ export class GameFlow {
 
     const prevMusic = this.level.sceneMusic;
     this.level.loadScene(data);
-    Object.assign(this.batcher.lighting, normalizeLightingSettings(data.lighting?.settings));
+    Object.assign(this.batcher.lighting, sceneLightingSettings(data.lighting));
     const spawn = spawnId !== null ? this.level.findSpawnPoint(spawnId) : null;
     if (spawnId !== null && !spawn) console.warn(`[GameFlow] Scene '${sceneId}' has no Spawn Point with id ${spawnId}`);
     const cp = this.checkpoint;

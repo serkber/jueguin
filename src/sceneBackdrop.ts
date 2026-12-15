@@ -14,7 +14,7 @@ import shadowBlurShader from './shadow_blur.wgsl?raw';
 import shadowCastShader from './shadow_cast.wgsl?raw';
 import { initGpu, resizeCanvasToDisplay, type Gpu } from './gpu';
 import { TILE, VillageLevel, type PlacedProp } from './level';
-import { normalizeLightingSettings } from './lightingPresets';
+import { initLightingPresets, sceneLightingSettings } from './lightingPresets';
 import { cloneSceneData, loadSceneData, type SceneData } from './scene';
 import { SpriteBatcher } from './spriteBatcher';
 
@@ -105,12 +105,12 @@ export class SceneBackdrop {
       return;
     }
     await this.runtime();
-    const scene = await loadSceneData(id);
+    const [scene] = await Promise.all([loadSceneData(id), initLightingPresets()]);
     if (token !== this.loadToken) return;
     this.sceneData = cloneSceneData(scene);
     this.level!.loadScene(scene);
     this.loadedSceneId = id;
-    Object.assign(this.batcher!.lighting, normalizeLightingSettings(scene.lighting?.settings));
+    Object.assign(this.batcher!.lighting, sceneLightingSettings(scene.lighting));
     this.canvas.classList.remove('hidden');
     this.fitPending = true;
     this.start();

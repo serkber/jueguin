@@ -245,7 +245,7 @@ export class BaseEntityInspector {
 
     el.innerHTML = `
       <div class="dbg-sec">
-        <div class="sec-title"><span>Base entity</span><span class="tag">${esc(def.id)}</span></div>
+        <div class="sec-title"><span>Base entity</span><span class="tag">${esc(def.id)}</span><button class="dbg-btn mini" style="margin-left:auto;text-transform:none;letter-spacing:normal;font-weight:normal" data-save-entities title="Save the base entities (public/data/entities.json). Green while they have unsaved edits; the scene's Save doesn't write them">Save entities</button></div>
         <div class="field-row"><span class="field-lbl">Name</span><input id="be-name" class="dbg-input" type="text" value="${esc(def.name)}" /></div>
         <div class="field-row"><span class="field-lbl">Category</span>
           <select id="be-cat">${CATEGORIES.map((c) => `<option value="${c.id}"${c.id === def.category ? ' selected' : ''}>${c.label}</option>`).join('')}</select>

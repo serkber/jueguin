@@ -2,7 +2,8 @@
 // base entity, filtered by text and category, like Unity's Project window. Click one to edit the base entity in the
 // Inspector; drag one onto the viewport to place an instance there (Shift snaps to the 8px grid), which gets
 // selected. Top right: "Create Entity" (a blank base entity, then the texture picker) and "Duplicate" (copies the
-// selected base entity, or the selected instance's base). New entities are saved to entities.json with Save.
+// selected base entity, or the selected instance's base), then "Save entities" (green while entities.json has unsaved
+// edits; the scene's Save doesn't write them, see sceneSession.ts).
 
 import type { Camera2D } from './camera';
 import type { EntityCategory, EntityDef } from './entities';
@@ -51,6 +52,7 @@ export class EntityBrowser {
         <div class="eb-actions">
           <button id="eb-dup" class="dbg-btn mini" title="Duplicate the selected base entity (or the selected instance's base)" disabled>Duplicate</button>
           <button id="eb-create" class="dbg-btn mini" title="Create a new base entity and pick its texture">+ Create Entity</button>
+          <button class="dbg-btn mini" data-save-entities title="Save the base entities (public/data/entities.json). Green while they have unsaved edits; the scene's Save doesn't write them">Save entities</button>
         </div>
         <button class="dbg-btn mini dock-collapse" title="Collapse (F4)">&ndash;</button>
       </div>

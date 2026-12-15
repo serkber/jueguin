@@ -16,7 +16,7 @@ export interface LightingPreset {
  */
 interface LightingPresetsFile {
   version: 1;
-  presets: { id: string; name: string; settings: LightingSettings }[];
+  presets: { id: string; name: string; settings: LightingSettings }[];  // fog and the scene light's fogShadow included
 }
 
 const FILE_URL = '/data/lightingPresets.json';
@@ -172,7 +172,7 @@ export function normalizeLightingSettings(raw: Partial<LightingSettings> | null 
     ambientColor: color(raw.ambientColor, base.ambientColor),
     lightColor: color(raw.lightColor, base.lightColor),
     shadowColor: color(raw.shadowColor, base.shadowColor),
-    // Older files had god rays instead (godraysEnabled / godrayBlur carry over to the fog)
+    // Older files had god rays instead (godraysEnabled / godrayBlur / godrayBlend carry over to the fog)
     fog: normalizeFog(raw.fog, raw as unknown as Record<string, unknown>),
     fogShadow: normalizeFogShadow(raw.fogShadow, DEFAULT_SCENE_FOG_SHADOW),
     showNormals: false,
@@ -228,19 +228,24 @@ function readLegacyPresets(): LightingPreset[] {
   return out;
 }
 
+/** Result of the last write of lightingPresets.json (the preset buttons report it). */
+export let lastPresetWrite: Promise<{ ok: boolean; error?: string }> = Promise.resolve({ ok: true });
+
 function writeStoredPresets(): void {
   const body: LightingPresetsFile = {
     version: 1,
     presets: storedPresets.map((p) => ({ id: p.id, name: p.name, settings: storableLightingSettings(p.settings) })),
   };
-  void fetch(SAVE_URL, {
+  lastPresetWrite = fetch(SAVE_URL, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   }).then(async (res) => {
     if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
+    return { ok: true };
   }).catch((err) => {
     console.error('[LightingPresets] Could not save public/data/lightingPresets.json:', err);
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
   });
 }
 
@@ -248,7 +253,14 @@ function writeStoredPresets(): void {
  * Loads public/data/lightingPresets.json. Call once before using the other functions. Presets still stored in
  * this browser's localStorage by older versions are moved into the file (and removed from localStorage).
  */
-export async function initLightingPresets(): Promise<void> {
+let initDone: Promise<void> | null = null;
+
+export function initLightingPresets(): Promise<void> {
+  initDone ??= readPresetsFile();
+  return initDone;
+}
+
+async function readPresetsFile(): Promise<void> {
   let fromFile: LightingPreset[] = [];
   try {
     const res = await fetch(FILE_URL, { cache: 'no-store' });
@@ -263,7 +275,8 @@ export async function initLightingPresets(): Promise<void> {
   }
   storedPresets = fromFile;
 
-  const legacy = readLegacyPresets();
+  // Presets left in localStorage by older versions: editor only (the game never writes the file)
+  const legacy = __DEBUG__ ? readLegacyPresets() : [];
   const toMove = legacy.filter((p) => !storedPresets.some((s) => s.id === p.id));
   if (toMove.length > 0) {
     storedPresets.push(...toMove);
@@ -326,6 +339,38 @@ export function saveLightingPresetAs(name: string, settings: LightingSettings): 
   storedPresets.push({ id: savedId, name: trimmed, settings: storableLightingSettings(settings) });
   writeStoredPresets();
   return { presets: loadLightingPresets(), savedId };
+}
+
+/** Settings of the preset `id` (with the user's overwrites), or null when there is no such preset. */
+export function lightingPresetSettings(id: string): LightingSettings | null {
+  const p = loadLightingPresets().find((x) => x.id === id);
+  return p ? cloneLightingSettings(p.settings) : null;
+}
+
+/**
+ * A scene's lighting: the settings of the preset it points at. Older files whose preset is gone fall back to their
+ * own stored copy, then to the Default preset. Needs `initLightingPresets()` first.
+ */
+export function sceneLightingSettings(lighting: { preset?: string; settings?: Partial<LightingSettings> } | undefined): LightingSettings {
+  const fromPreset = lighting?.preset ? lightingPresetSettings(lighting.preset) : null;
+  if (fromPreset) return fromPreset;
+  if (lighting?.settings) return normalizeLightingSettings(lighting.settings);
+  return lightingPresetSettings('default') ?? cloneLightingSettings(DEFAULT_LIGHTING_SETTINGS);
+}
+
+/**
+ * Comparison key of lighting values (a preset has unsaved edits when the scene's lighting key differs from the
+ * preset's). Leaves out the mouse-driven point light position and the debug views; object keys sorted.
+ */
+export function lightingKey(s: LightingSettings): string {
+  const sorted = (v: unknown): unknown => {
+    if (Array.isArray(v)) return v.map(sorted);
+    if (v && typeof v === 'object') {
+      return Object.fromEntries(Object.keys(v).sort().map((k) => [k, sorted((v as Record<string, unknown>)[k])]));
+    }
+    return v;
+  };
+  return JSON.stringify(sorted({ ...storableLightingSettings(s), pointLightX: 0, pointLightY: 0 }));
 }
 
 /** Drops the user's overwrite of a built-in preset, restoring the values defined in this file. */

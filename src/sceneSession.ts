@@ -1,6 +1,11 @@
-// __DEBUG__-only Scene editor session: which scene is open, Unity-style Play / Pause / Reset / Stop, and explicit
-// Save (Ctrl+S) / Discard of the scene file (public/data/scenes/<id>.json) and of the base entities edited in the
-// Inspector (public/data/entities.json), and of the global variables of the Variables tab, Global (public/data/variables.json).
+// __DEBUG__-only Scene editor session: which scene is open, Unity-style Play / Pause / Reset / Stop, and three
+// separate explicit saves, each with its own button that turns green while it has unsaved edits:
+//   - Scene (top bar Save / Ctrl+S, Discard): the scene file (public/data/scenes/<id>.json, which only names its
+//     lighting preset) and the global variables of the Variables tab, Global (public/data/variables.json).
+//   - Base entities (`[data-save-entities]` buttons: Entity browser, base entity Inspector): public/data/entities.json.
+//     Unsaved base edits stay across scene switches and Discard (they are assets, not part of the scene).
+//   - Lighting preset (Inspector → Lighting → Preset → Save): the scene's lighting lives in its preset
+//     (public/data/lightingPresets.json); editing it marks the preset, not the scene, as unsaved.
 //
 //   Edit (stopped): the world is frozen; select / move / add entities (the player is one of them), tune the lighting.
 //   Play:  snapshots the scene, then runs it with the camera following the player (if the scene has one).
@@ -9,7 +14,7 @@
 //   Stop:  restores the snapshot, so whatever happened (or was edited) in the scene while playing is reverted.
 //          Base entity edits made while playing are kept (they are assets, not game state).
 //
-// Undo / redo (edit mode only) keeps whole snapshots of the scene and the base entities (src/undoHistory.ts). Every
+// Undo / redo (edit mode only) keeps whole snapshots of the scene, its lighting and the base entities (src/undoHistory.ts). Every
 // edit already reports itself through markDirty(); the session turns a burst of those into one step once the edit
 // is finished: when the mouse button is released (viewport drags, sliders, painting) or after a short quiet time
 // (typing, colour pickers, buttons).
@@ -20,8 +25,9 @@
 //
 // Unsaved changes are never dropped by moving around: switching scenes (picker, Create New Scene) keeps the open
 // scene's changes as its draft (` *` in the picker, back when it is opened again; base entity and variable edits
-// carry on), and going to another editor page or reloading keeps them all (src/editorDrafts.ts). Save writes the open
-// scene (+ entities / variables); Discard drops the open scene's, the base entities' and the variables' changes.
+// carry on; unsaved preset edits too while the next scene uses the same preset), and going to another editor page or
+// reloading keeps them all, preset edits included (src/editorDrafts.ts). Discard drops the open scene's and the
+// global variables' changes; base entity and preset edits are kept.
 //
 // Shortcuts: Ctrl+P play / stop, Ctrl+Shift+P pause, Ctrl+S save, Ctrl+Z undo, Ctrl+Y / Ctrl+Shift+Z redo.
 
@@ -46,7 +52,7 @@ import {
 } from './entities';
 import { loadTerrainSet, TerrainCorners } from './groundTerrain';
 import type { VillageLevel } from './level';
-import { normalizeLightingSettings, storableLightingSettings } from './lightingPresets';
+import { cloneLightingSettings, lightingKey, sceneLightingSettings, storableLightingSettings } from './lightingPresets';
 import {
   cloneSceneData,
   loadSceneData,
@@ -58,16 +64,19 @@ import {
   type SceneData,
   type SceneIndexEntry,
 } from './scene';
-import type { SpriteBatcher } from './spriteBatcher';
+import type { LightingSettings, SpriteBatcher } from './spriteBatcher';
 import { setTopbarDirty, type TopbarSlots } from './topbar';
 import { UndoHistory, isTextEditing } from './undoHistory';
 import { loadVariablesForEditor, saveVariablesFile, type VariableDef } from './variables';
 
 export type SceneMode = 'edit' | 'play' | 'pause';
 
-/** One undo step: the scene and the base entities, their comparison keys, and the selected instance (index). */
+/** One undo step: the scene, its lighting and the base entities, their comparison keys, and the selected instance (index). */
 interface HistoryEntry {
   data: SceneData;
+  /** The scene's lighting (its preset's values, unsaved preset edits included). */
+  lighting: LightingSettings;
+  lightingKey: string;
   entities: EntityDef[];
   /** Declared global variables (public/data/variables.json, Variables tab, Global). */
   variables: VariableDef[];
@@ -84,10 +93,13 @@ interface SceneDraft {
   scenes: Record<string, SceneData>;
   /** Declared global variables, when changed. */
   variables?: VariableDef[];
+  /** Unsaved edits of a lighting preset (restored when the scene opened on load uses that preset). */
+  preset?: { id: string; settings: Partial<LightingSettings> };
 }
 
 function sameState(a: HistoryEntry, b: HistoryEntry): boolean {
-  return a.sceneKey === b.sceneKey && a.entitiesKey === b.entitiesKey && a.variablesKey === b.variablesKey;
+  return a.sceneKey === b.sceneKey && a.lightingKey === b.lightingKey && a.entitiesKey === b.entitiesKey
+    && a.variablesKey === b.variablesKey;
 }
 
 /** Quiet time after the last edit before it becomes an undo step (when no mouse button is held). */
@@ -116,14 +128,24 @@ export interface SceneSessionHooks {
   onPlayStopped: () => void;
 }
 
+/** Green look of the entity / preset Save buttons while they have unsaved edits (body classes set by the session). */
+const DIRTY_BUTTONS_CSS = `
+body.entities-dirty [data-save-entities], body.preset-dirty #lt-preset-save {
+  background: rgba(74, 185, 118, 0.24); border-color: rgba(96, 214, 142, 0.65); color: #d7ffe7;
+}
+`;
+
 export class SceneSession {
   mode: SceneMode = 'edit';
+  /** The scene file (or the global variables) has unsaved edits: the top bar Save is green. */
   dirty = false;
+  /** entities.json has unsaved edits. */
+  entitiesDirty = false;
   /** Set right after construction (the panel needs the session's hooks first). */
   panel: DebugPanel | null = null;
 
   private sceneId = '';
-  private snapshot: SceneData | null = null;
+  private snapshot: { data: SceneData; lighting: LightingSettings } | null = null;
   private editCamera = { x: 0, y: 0, follow: false };
 
   private history: UndoHistory<HistoryEntry> | null = null;
@@ -139,6 +161,10 @@ export class SceneSession {
   /** An edit happened since the last undo step. */
   private commitPending = false;
   private pointerHeld = false;
+  /** requestAnimationFrame id of a pending dirty-state refresh (0 = none). */
+  private dirtyFrame = 0;
+  /** Unsaved preset edits from this tab's draft, applied by the first open() if its scene uses that preset. */
+  private presetDraft: SceneDraft['preset'] | null = null;
   /** Index of the selected instance, as of the last selection change (the selection an edit started from). */
   private liveSel = -1;
   private selectionWatched = false;
@@ -171,7 +197,14 @@ export class SceneSession {
     // Base entities saved by another page (the Sequence editor edits participants) are picked up on focus
     window.addEventListener('focus', () => { void this.refreshEntitiesFromDisk(); }, { signal });
     // Unsaved changes are kept for the other editor pages and reloads of this tab (src/editorDrafts.ts)
-    installDraftGuard({ isDirty: () => this.dirty || this.sceneDrafts.size > 0, store: () => this.storeDraft(), signal });
+    installDraftGuard({ isDirty: () => this.anyUnsaved(), store: () => this.storeDraft(), signal });
+    // Entity Save buttons live in several docks (and are rebuilt with them): one delegated listener
+    document.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement | null)?.closest?.('[data-save-entities]')) void this.saveEntities();
+    }, { signal });
+    document.addEventListener('mousedown', (e) => {
+      if ((e.target as HTMLElement | null)?.closest?.('[data-save-entities]')) e.preventDefault();
+    }, { signal });
     // HMR re-runs main.ts: the new session picks up the drafts
     signal.addEventListener('abort', () => { this.storeDraft(); });
     // Edits made while a mouse button is held (drags, sliders) become one undo step on release
@@ -184,7 +217,10 @@ export class SceneSession {
     window.addEventListener('pointerup', release, { capture: true, signal });
     window.addEventListener('pointercancel', release, { capture: true, signal });
     window.addEventListener('blur', release, { signal });
-    signal.addEventListener('abort', () => window.clearTimeout(this.commitTimer));
+    signal.addEventListener('abort', () => {
+      window.clearTimeout(this.commitTimer);
+      cancelAnimationFrame(this.dirtyFrame);
+    });
   }
 
   get isEditing(): boolean {
@@ -194,6 +230,16 @@ export class SceneSession {
   /** Simulation runs only while playing. */
   get simulating(): boolean {
     return this.mode === 'play';
+  }
+
+  /** Unsaved edits of the scene's lighting preset (Inspector → Lighting → Preset → Save turns green). */
+  get presetDirty(): boolean {
+    return this.panel?.presetDirty() ?? false;
+  }
+
+  /** Anything unsaved on this page: scene / variables, base entities, the preset, other scenes' drafts. */
+  private anyUnsaved(): boolean {
+    return this.dirty || this.entitiesDirty || this.presetDirty || this.sceneDrafts.size > 0;
   }
 
   /**
@@ -207,22 +253,32 @@ export class SceneSession {
     const entities = applyEntitiesDraft(this.level.getEntityDefs());
     if (entities) this.level.replaceEntityDefs(entities);
     if (Array.isArray(draft?.variables)) this.level.variables.setDefs(draft.variables);
+    this.presetDraft = draft?.preset ?? null;
     await this.open(id);
+    this.presetDraft = null;
   }
 
   /**
    * Opens a scene in edit mode: its file from disk, plus its unsaved draft when it has one (left by a scene switch or
-   * another visit to this page; undo goes back to the file). Base entities and variables stay as they are.
+   * another visit to this page; undo goes back to the file). Base entities and variables stay as they are. The
+   * lighting comes from the scene's preset, except when that preset has unsaved edits (the one open, or this tab's
+   * draft on load): those are kept.
    */
   async open(id: string): Promise<void> {
     const data = await loadSceneData(id);
     const draft = this.sceneDrafts.get(id);
+    const presetId = (draft ?? data).lighting?.preset ?? 'default';
+    const keepLighting = this.presetDirty && presetId === this.panel?.presetId
+      ? cloneLightingSettings(this.batcher.lighting)
+      : this.presetDraft?.id === presetId
+        ? cloneLightingSettings({ ...sceneLightingSettings({ preset: presetId }), ...this.presetDraft.settings } as LightingSettings)
+        : undefined;
     if (this.mode !== 'edit') this.hooks.onPlayStopped();
     this.sceneId = id;
     this.mode = 'edit';
     this.snapshot = null;
     this.level.variables.reset();
-    this.apply(data);
+    this.apply(data, keepLighting);
     this.watchSelection();
     this.cancelCommit();
     const entry = this.captureEntry();
@@ -230,7 +286,7 @@ export class SceneSession {
     this.savedSceneKey = entry.sceneKey;
     if (draft) {
       this.sceneDrafts.delete(id);
-      this.apply(cloneSceneData(draft));
+      this.apply(cloneSceneData(draft), keepLighting);
       // Renamed on disk right away, never part of a draft
       this.level.sceneName = data.name;
       const restored = this.captureEntry();
@@ -241,8 +297,9 @@ export class SceneSession {
     const pl = this.level.player;
     this.camera.snapImmediate(pl ? pl.x : this.level.worldWidth * 0.5, pl ? pl.y - 6 : this.level.worldHeight * 0.5);
     this.panel?.setFollowPlayer(false);
-    const dirty = this.isDirty(this.history.present);
-    this.setDirty(dirty, dirty ? 'Unsaved changes restored *' : 'Loaded');
+    this.refreshDirty(this.history.present);
+    if (this.anyUnsaved()) this.elStatus.textContent = `Restored · ${this.elStatus.textContent}`;
+    else this.elStatus.textContent = 'Loaded';
     const url = new URL(location.href);
     url.searchParams.set('scene', id);
     history.replaceState(null, '', url);
@@ -258,9 +315,19 @@ export class SceneSession {
     this.savedVariablesKey = this.variablesKey();
   }
 
-  /** Switches to another scene, keeping the open one's unsaved changes as its draft. */
-  private async switchScene(id: string): Promise<void> {
+  /**
+   * Switches to another scene, keeping the open one's unsaved changes as its draft. Unsaved preset edits stay when the
+   * next scene uses the same preset; otherwise they would be lost, so that asks first (false = stayed).
+   */
+  private async switchScene(id: string): Promise<boolean> {
     const prev = this.sceneId;
+    if (this.presetDirty) {
+      const next = this.sceneDrafts.get(id) ?? await loadSceneData(id);
+      if ((next.lighting?.preset ?? 'default') !== this.panel?.presetId
+        && !window.confirm(`The lighting preset "${this.panel?.presetName()}" has unsaved edits. Switch scene and lose them?`)) {
+        return false;
+      }
+    }
     this.stashScene();
     try {
       await this.open(id);
@@ -269,6 +336,7 @@ export class SceneSession {
       this.sceneDrafts.delete(prev);
       throw err;
     }
+    return true;
   }
 
   /** The open scene's unsaved changes become its draft (it is about to be replaced by another scene). */
@@ -286,12 +354,21 @@ export class SceneSession {
   storeDraft(): boolean {
     // Not loaded yet: the drafts on storage are still to be restored
     if (!this.history) return true;
-    const current = this.mode === 'edit' ? cloneSceneData(this.serialize()) : this.snapshot;
+    const current = this.mode === 'edit' ? cloneSceneData(this.serialize()) : this.snapshot?.data ?? null;
     const scenes: Record<string, SceneData> = Object.fromEntries(this.sceneDrafts);
     if (current && this.sceneKey(current) !== this.savedSceneKey) scenes[this.sceneId] = current;
     const variablesDirty = this.variablesKey() !== this.savedVariablesKey;
-    const scene: SceneDraft | null = Object.keys(scenes).length > 0 || variablesDirty
-      ? { version: 1, scenes, ...(variablesDirty ? { variables: this.level.variables.defs } : {}) }
+    // Preset edits (as they are now, also while playing: Stop doesn't revert them)
+    const preset = this.presetDirty && this.panel
+      ? { id: this.panel.presetId, settings: storableLightingSettings(this.batcher.lighting) }
+      : null;
+    const scene: SceneDraft | null = Object.keys(scenes).length > 0 || variablesDirty || preset
+      ? {
+        version: 1,
+        scenes,
+        ...(variablesDirty ? { variables: this.level.variables.defs } : {}),
+        ...(preset ? { preset } : {}),
+      }
       : null;
     const okScene = writeDraft('scene', scene);
     const okEntities = writeEntitiesDraft(this.entitiesKey() !== this.savedEntitiesKey, this.level.getEntityDefs(), this.entitiesBaseline);
@@ -299,12 +376,18 @@ export class SceneSession {
   }
 
   /**
-   * Something saved in the scene file or entities.json was edited. Ignored while playing: Stop reverts scene edits
-   * and turns kept base entity edits into an undo step.
+   * Something saved in the scene file, entities.json, variables.json or the lighting preset was edited. Ignored while
+   * playing: Stop reverts scene edits and turns kept base entity edits into an undo step.
    */
   markDirty(): void {
     if (this.mode !== 'edit') return;
-    if (!this.dirty) this.setDirty(true);
+    // Which Save turns green is worked out once per frame (sliders fire many edits)
+    if (!this.dirtyFrame) {
+      this.dirtyFrame = requestAnimationFrame(() => {
+        this.dirtyFrame = 0;
+        if (this.mode === 'edit') this.refreshDirty();
+      });
+    }
     if (!this.commitPending) {
       // First edit of a new step: the state being left had the selection the edit started from
       this.commitPending = true;
@@ -330,14 +413,11 @@ export class SceneSession {
     if (entry) this.applyHistoryEntry(entry, 'Redo');
   }
 
-  /** Current scene as a scene file (world from the level, lighting from the batcher). */
+  /** Current scene as a scene file (world from the level; the lighting is only the name of its preset). */
   serialize(): SceneData {
     return {
       ...this.level.toSceneData(),
-      lighting: {
-        preset: this.panel?.presetId ?? 'default',
-        settings: storableLightingSettings(this.batcher.lighting),
-      },
+      lighting: { preset: this.panel?.presetId ?? 'default' },
     };
   }
 
@@ -349,7 +429,7 @@ export class SceneSession {
     }
     if (this.mode === 'play') return;
     this.flushCommit();
-    this.snapshot = cloneSceneData(this.serialize());
+    this.snapshot = { data: cloneSceneData(this.serialize()), lighting: cloneLightingSettings(this.batcher.lighting) };
     this.editCamera = { x: this.camera.x, y: this.camera.y, follow: this.camera.followPlayer };
     this.startPlaying();
   }
@@ -362,7 +442,7 @@ export class SceneSession {
 
   reset(): void {
     if (this.mode === 'edit' || !this.snapshot) return;
-    this.apply(this.snapshot);
+    this.apply(this.snapshot.data, this.snapshot.lighting);
     this.startPlaying();
   }
 
@@ -370,7 +450,7 @@ export class SceneSession {
     if (this.mode === 'edit' || !this.snapshot) return;
     this.hooks.onPlayStopped();
     this.mode = 'edit';
-    this.apply(this.snapshot);
+    this.apply(this.snapshot.data, this.snapshot.lighting);
     this.snapshot = null;
     this.camera.x = this.editCamera.x;
     this.camera.y = this.editCamera.y;
@@ -379,7 +459,7 @@ export class SceneSession {
     if (this.history) {
       const entry = this.captureEntry();
       if (!sameState(entry, this.history.present)) this.history.push(entry);
-      this.setDirty(this.isDirty(entry));
+      this.refreshDirty(entry);
     }
     this.syncToolbar();
   }
@@ -396,22 +476,6 @@ export class SceneSession {
     this.elStatus.textContent = 'Saving...';
     const entry = this.captureEntry();
     const saved: string[] = [];
-    if (entry.entitiesKey !== this.savedEntitiesKey) {
-      // Entities this page didn't change are written as they are on disk (the Sequence editor may have saved them)
-      const merged = mergeEntityDefs(entry.entities, this.entitiesBaseline, await loadEntitiesAsync());
-      const res = await saveEntitiesToDisk(merged);
-      if (!res.ok) {
-        this.elStatus.textContent = `Save failed (entities.json): ${res.error ?? 'unknown'}`;
-        return;
-      }
-      this.level.replaceEntityDefs(merged.map(cloneEntity));
-      this.entitiesBaseline = entityBaseline(merged);
-      this.savedEntitiesKey = this.entitiesKey();
-      // Defs keep their objects (updated in place): refresh what shows them
-      this.panel?.entities.changed();
-      this.panel?.entities.render();
-      saved.push('entities.json');
-    }
     if (entry.variablesKey !== this.savedVariablesKey) {
       const res = await saveVariablesFile(entry.variables);
       if (!res.ok) {
@@ -423,13 +487,40 @@ export class SceneSession {
     }
     const res = await saveSceneData(entry.data);
     if (!res.ok) {
-      this.elStatus.textContent = `Save failed (${this.sceneId}.json): ${res.error ?? 'unknown'}`;
-      this.setDirty(true, this.elStatus.textContent);
+      this.refreshDirty(undefined, `Save failed (${this.sceneId}.json): ${res.error ?? 'unknown'}`);
       return;
     }
     this.savedSceneKey = entry.sceneKey;
     saved.unshift(`${this.sceneId}.json`);
-    this.setDirty(false, `Saved ${saved.join(' + ')}`);
+    this.refreshDirty(undefined, `Saved ${saved.join(' + ')}`);
+  }
+
+  /** Writes the base entities to public/data/entities.json (the entity Save buttons). */
+  async saveEntities(): Promise<void> {
+    if (this.mode !== 'edit') {
+      this.elStatus.textContent = 'Stop playing to save the entities';
+      return;
+    }
+    this.flushCommit();
+    if (this.entitiesKey() === this.savedEntitiesKey) {
+      this.refreshDirty(undefined, 'Entities: nothing to save');
+      return;
+    }
+    this.elStatus.textContent = 'Saving entities...';
+    // Entities this page didn't change are written as they are on disk (the Sequence editor may have saved them)
+    const merged = mergeEntityDefs(this.level.getEntityDefs(), this.entitiesBaseline, await loadEntitiesAsync());
+    const res = await saveEntitiesToDisk(merged);
+    if (!res.ok) {
+      this.refreshDirty(undefined, `Save failed (entities.json): ${res.error ?? 'unknown'}`);
+      return;
+    }
+    this.level.replaceEntityDefs(merged.map(cloneEntity));
+    this.entitiesBaseline = entityBaseline(merged);
+    this.savedEntitiesKey = this.entitiesKey();
+    // Defs keep their objects (updated in place): refresh what shows them
+    this.panel?.entities.changed();
+    this.panel?.entities.render();
+    this.refreshDirty(undefined, 'Saved entities.json');
   }
 
   /**
@@ -451,18 +542,13 @@ export class SceneSession {
     this.panel?.entities.render();
   }
 
+  /** Discard: reloads the scene file and the global variables (base entity and lighting preset edits are kept). */
   async discard(): Promise<void> {
     if (this.mode !== 'edit' || !this.dirty) return;
-    if (!window.confirm('Discard unsaved changes (this scene, base entities and variables) and reload them from disk?')) return;
-    const entities = this.entitiesKey() !== this.savedEntitiesKey ? await loadEntitiesAsync() : null;
+    if (!window.confirm('Discard unsaved scene changes (and global variable edits) and reload the scene from disk?\nUnsaved base entity and lighting preset edits are kept.')) return;
     const variables = this.variablesKey() !== this.savedVariablesKey ? await loadVariablesForEditor() : null;
-    if (entities) this.level.replaceEntityDefs(entities);
     if (variables) this.level.variables.setDefs(variables);
-    this.markSharedSaved();
-    if (entities) {
-      this.panel?.entities.changed();
-      this.panel?.entities.render();
-    }
+    this.savedVariablesKey = this.variablesKey();
     await this.open(this.sceneId);
   }
 
@@ -522,6 +608,7 @@ export class SceneSession {
     this.scenes.push({ id, name });
     this.rebuildSceneOptions();
     // The old scene's unsaved edits stay as its draft; base entity and variable edits carry on
+    // Same preset as the open scene: its unsaved edits carry on too
     await this.switchScene(id);
     this.elStatus.textContent = `Created ${id}.json`;
   }
@@ -574,12 +661,15 @@ export class SceneSession {
     this.hooks.onPlayStarted();
   }
 
-  /** Puts `data` into the level, the batcher lighting and the inspector. */
-  private apply(data: SceneData): void {
+  /**
+   * Puts `data` into the level, the lighting into the batcher and both into the inspector. `lighting` = these exact
+   * values (undo, Stop, kept preset edits); otherwise the values of the scene's preset.
+   */
+  private apply(data: SceneData, lighting?: LightingSettings): void {
     this.level.loadScene(data);
     const lt = this.batcher.lighting;
     const views = { showNormals: lt.showNormals, showRawMask: lt.showRawMask };
-    Object.assign(lt, normalizeLightingSettings(data.lighting?.settings), views);
+    Object.assign(lt, cloneLightingSettings(lighting ?? sceneLightingSettings(data.lighting)), views);
     this.panel?.setSceneLighting(data.lighting?.preset ?? 'default');
     this.panel?.entities.onSceneReloaded();
     this.panel?.background.onSceneReloaded();
@@ -600,14 +690,10 @@ export class SceneSession {
     this.panel.entities.onChange(() => { this.liveSel = this.selectedIndex(); });
   }
 
-  /**
-   * Comparison key of a scene state. The point light follows the mouse in point-light mode, so its position isn't
-   * an edit: it is left out (and kept as it is when a step is applied).
-   */
+  /** Comparison key of a scene file (the lighting in it is only the preset's name). */
   private sceneKey(data: SceneData): string {
-    const settings = data.lighting?.settings ? { ...data.lighting.settings, pointLightX: 0, pointLightY: 0 } : undefined;
     // The name is renamed on disk right away (Rename Current Scene): not an edit to save or undo
-    return JSON.stringify({ ...data, name: '', lighting: { ...data.lighting, settings } });
+    return JSON.stringify({ ...data, name: '' });
   }
 
   /** Comparison key of the base entities, as entities.json would get them. */
@@ -624,8 +710,11 @@ export class SceneSession {
     const data = cloneSceneData(this.serialize());
     const entities = this.level.getEntityDefs().map(cloneEntity);
     const variables = this.level.variables.defs.map((v) => ({ ...v }));
+    const lighting = cloneLightingSettings(this.batcher.lighting);
     return {
       data,
+      lighting,
+      lightingKey: lightingKey(lighting),
       entities,
       variables,
       sceneKey: this.sceneKey(data),
@@ -635,9 +724,40 @@ export class SceneSession {
     };
   }
 
-  private isDirty(entry: HistoryEntry): boolean {
-    return entry.sceneKey !== this.savedSceneKey || entry.entitiesKey !== this.savedEntitiesKey
-      || entry.variablesKey !== this.savedVariablesKey;
+  /** The scene file or the global variables differ from disk (the top bar Save). */
+  private isSceneDirty(entry: HistoryEntry): boolean {
+    return entry.sceneKey !== this.savedSceneKey || entry.variablesKey !== this.savedVariablesKey;
+  }
+
+  /**
+   * Works out which Saves have unsaved edits and shows it: the top bar Save + status (scene / variables), the
+   * entity Save buttons (`body.entities-dirty`), the preset Save (`body.preset-dirty`, through the panel), the scene
+   * picker and top bar markers. Stores the drafts when something changed or a step was committed (`entry` given).
+   */
+  private refreshDirty(entry?: HistoryEntry, msg?: string): void {
+    const sceneDirty = entry
+      ? this.isSceneDirty(entry)
+      : this.sceneKey(this.serialize()) !== this.savedSceneKey || this.variablesKey() !== this.savedVariablesKey;
+    const entitiesDirty = (entry?.entitiesKey ?? this.entitiesKey()) !== this.savedEntitiesKey;
+    const presetDirty = this.presetDirty;
+    const changed = sceneDirty !== this.dirty || entitiesDirty !== this.entitiesDirty
+      || presetDirty !== document.body.classList.contains('preset-dirty');
+    this.dirty = sceneDirty;
+    this.entitiesDirty = entitiesDirty;
+    this.elSave.classList.toggle('dirty', sceneDirty);
+    document.body.classList.toggle('entities-dirty', entitiesDirty);
+    this.panel?.syncPresetDirty();
+    const pending = [
+      ...(sceneDirty ? ['scene'] : []),
+      ...(entitiesDirty ? ['entities'] : []),
+      ...(presetDirty ? ['preset'] : []),
+    ];
+    this.elStatus.textContent = msg ?? (pending.length ? `Unsaved: ${pending.join(', ')}` : 'Saved');
+    this.syncToolbar();
+    this.syncSceneOptions();
+    // Other scenes' drafts keep the page marked unsaved in the top bar
+    setTopbarDirty(this.anyUnsaved());
+    if (changed || entry || msg) this.storeDraft();
   }
 
   private scheduleCommit(delayMs: number): void {
@@ -667,7 +787,7 @@ export class SceneSession {
     const entry = this.captureEntry();
     // Edited and set back by hand (or a no-op edit): no new step
     if (!sameState(entry, this.history.present)) this.history.push(entry);
-    this.setDirty(this.isDirty(entry));
+    this.refreshDirty(entry);
   }
 
   private applyHistoryEntry(entry: HistoryEntry, verb: string): void {
@@ -678,7 +798,7 @@ export class SceneSession {
     this.level.replaceEntityDefs(entry.entities.map(cloneEntity));
     this.level.variables.setDefs(entry.variables);
     this.panel?.variables.refresh();
-    this.apply(cloneSceneData(entry.data));
+    this.apply(cloneSceneData(entry.data), entry.lighting);
     lt.pointLightX = point.x;
     lt.pointLightY = point.y;
     this.level.sceneName = name;
@@ -688,19 +808,8 @@ export class SceneSession {
       const prop = entry.sel >= 0 ? this.level.getProps()[entry.sel] : undefined;
       this.panel!.keepTabWhile(() => inspector.select(prop ? { kind: 'prop', prop } : null));
     }
-    const dirty = this.isDirty(entry);
-    this.setDirty(dirty, `${verb} · ${dirty ? 'Unsaved *' : 'Saved'}`);
-  }
-
-  private setDirty(dirty: boolean, msg?: string): void {
-    this.dirty = dirty;
-    this.elSave.classList.toggle('dirty', dirty);
-    this.elStatus.textContent = msg ?? (dirty ? 'Unsaved *' : 'Saved');
-    this.syncToolbar();
-    this.syncSceneOptions();
-    // Other scenes' drafts keep the page marked unsaved in the top bar
-    setTopbarDirty(dirty || this.sceneDrafts.size > 0);
-    this.storeDraft();
+    this.refreshDirty(entry);
+    this.elStatus.textContent = `${verb} · ${this.elStatus.textContent}`;
   }
 
   private syncToolbar(): void {
@@ -730,7 +839,7 @@ export class SceneSession {
     if (!document.getElementById('scene-toolbar-style')) {
       const style = document.createElement('style');
       style.id = 'scene-toolbar-style';
-      style.textContent = TOOLBAR_CSS;
+      style.textContent = TOOLBAR_CSS + DIRTY_BUTTONS_CSS;
       document.head.appendChild(style);
     }
     slots.center.innerHTML = `
@@ -748,8 +857,8 @@ export class SceneSession {
       <button id="sc-undo" class="tb-btn" title="Undo (Ctrl+Z)" disabled>&#8630;</button>
       <button id="sc-redo" class="tb-btn" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" disabled>&#8631;</button>
       <span id="sc-status" class="save-pill">Saved</span>
-      <button id="sc-save" class="tb-btn" title="Save the scene (public/data/scenes/<scene>.json), edited base entities (public/data/entities.json) and variables (public/data/variables.json) (Ctrl+S)">Save</button>
-      <button id="sc-discard" class="tb-btn" title="Discard unsaved changes and reload the scene and base entities from disk" disabled>Discard</button>`;
+      <button id="sc-save" class="tb-btn" title="Save the scene (public/data/scenes/<scene>.json) and the global variables (public/data/variables.json) (Ctrl+S). Base entities and the lighting preset have their own Save buttons">Save</button>
+      <button id="sc-discard" class="tb-btn" title="Discard unsaved scene changes and reload the scene from disk (base entity and lighting preset edits are kept)" disabled>Discard</button>`;
 
     const q = <T extends HTMLElement>(id: string) => slots.root.querySelector<T>(`#${id}`)!;
     this.elPlay = q('sc-play');
@@ -785,7 +894,9 @@ export class SceneSession {
     this.elRedo.addEventListener('click', () => this.redo());
     this.elScene.addEventListener('change', () => {
       // The open scene's unsaved changes are kept as its draft (` *` in the list) and come back when it is opened again
-      this.switchScene(this.elScene.value).catch((err) => {
+      this.switchScene(this.elScene.value).then((ok) => {
+        if (!ok) this.elScene.value = this.sceneId;
+      }).catch((err) => {
         console.error(err);
         this.elStatus.textContent = `Load failed: ${err instanceof Error ? err.message : String(err)}`;
         this.elScene.value = this.sceneId;

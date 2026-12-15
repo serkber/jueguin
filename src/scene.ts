@@ -1,5 +1,5 @@
 // Scene files: public/data/scenes/<id>.json (+ index.json listing them).
-// A scene holds the world (size, ground tiles, decos, placed entities) and its own lighting config. The player is just
+// A scene holds the world (size, ground tiles, decos, placed entities) and the name of its lighting preset. The player is just
 // one of the entities (an instance of an entity with Player Input); a scene may have none.
 // Saved from the Scene editor through the dev-only `POST /__api/scene?id=<id>` endpoint (vite.config.ts).
 
@@ -55,9 +55,13 @@ export interface SceneDeco {
 const LEGACY_DECAL_SET = 'tileset_village_abandoned';
 
 export interface SceneLighting {
-  /** Preset the lighting was last picked from (informative only: `settings` is what the scene uses). */
+  /** Lighting preset the scene uses (`lightingPresets.ts`): its settings are the scene's lighting. */
   preset: string;
-  settings: LightingSettings;
+  /**
+   * Older files: the scene's own copy of the lighting. Only read when the preset doesn't exist; never written
+   * (`sceneLightingSettings()`).
+   */
+  settings?: LightingSettings;
 }
 
 export interface SceneData {

@@ -17,7 +17,7 @@ import { loadVariablesFile, loadVariablesForEditor } from './variables';
 import { loadSceneData, loadSceneIndex } from './scene';
 import { SceneSession } from './sceneSession';
 import { readViewState } from './editorDrafts';
-import { initLightingPresets, normalizeLightingSettings } from './lightingPresets';
+import { initLightingPresets, sceneLightingSettings } from './lightingPresets';
 import { mountTopbar } from './topbar';
 import { GameFlow } from './gameFlow';
 import { setBehaviourSceneOptions } from './behaviourInspector';
@@ -240,8 +240,9 @@ async function main() {
     return started;
   };
 
+  // A scene's lighting is its preset's (the game reads lightingPresets.json too)
+  await initLightingPresets();
   if (__DEBUG__) {
-    await initLightingPresets();
     const topbar = mountTopbar('scene');
     session = new SceneSession(level, batcher, camera, sceneIndex, topbar, {
       onPlayStarted: () => {
@@ -276,7 +277,7 @@ async function main() {
   } else {
     const scene = await loadSceneData(startSceneId);
     level.loadScene(scene);
-    Object.assign(batcher.lighting, normalizeLightingSettings(scene.lighting?.settings));
+    Object.assign(batcher.lighting, sceneLightingSettings(scene.lighting));
     const pl = level.player;
     camera.snapImmediate(pl ? pl.x : level.worldWidth * 0.5, pl ? pl.y - 6 : level.worldHeight * 0.5);
     focusGame();

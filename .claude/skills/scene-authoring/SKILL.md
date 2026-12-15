@@ -18,7 +18,7 @@ A scene is `public/data/scenes/<id>.json` (format: `SceneData` in `src/scene.ts`
 - Walls / furniture of interiors are entities (static tiles of a tileset, `collisionCells` full), so they cast
   shadows and Y-sort like the rest.
 - Every instance has a stable `uid`. Sequences, exits and spawn points refer to uids / ids, never to array indices.
-- Lighting lives in the scene (`lighting.settings`); interiors use dark ambient + entity lights (torches).
+- Lighting lives in a lighting preset (`public/data/lightingPresets.json`); the scene file only names it: `"lighting": { "preset": "<id>" }` (`sceneLightingSettings()`). Interiors use a dark preset (dark ambient) + entity lights (torches); add a custom preset for them rather than a lighting copy in the scene.
 - Optional `music`: a `/library/...` ogg played in a loop while the scene runs (src/gameFlow.ts).
 
 ## Connecting scenes
