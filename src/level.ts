@@ -1630,6 +1630,7 @@ export class VillageLevel implements ActorWorld {
         shadowColor: l.shadowColor,
         shadowIntensity: l.shadowIntensity,
         castShadow: l.castShadow,
+        godRays: l.godRays,
       });
       if (l.glow) {
         const size = l.glowSize * (0.8 + 0.2 * r.pulse);

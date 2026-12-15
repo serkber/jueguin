@@ -32,6 +32,7 @@ export interface LightCommand {
   shadowColor?: [number, number, number];
   shadowIntensity?: number;
   castShadow?: boolean;         // default: true
+  godRays?: boolean;            // casts god rays (default: true)
 }
 
 export interface SpriteCommand {
@@ -104,7 +105,30 @@ export interface LightingSettings {
   volumeDepthScale: number;
   pixelQuantize: boolean;
   showRawMask: boolean;         // [__DEBUG__ only]
+
+  // God rays (light shafts, godrays.wgsl); drawn only with lighting on
+  godraysEnabled: boolean;
+  godrayMode: GodrayMode;
+  godrayBlend: GodrayBlend;     // how the rays are blended over the frame
+  godrayColor: [number, number, number]; // RGB [0..1] of the rays
+  godrayAlpha: number;          // opacity of the rays where fully on (0..1)
+  godrayHeight: number;         // air column height (volumetric) / ray length (blur, silhouette), world px (8..240)
+  godrayBlur: number;           // final softening radius, world px (0..16)
+  godrayDust: number;           // 0..1 drifting dust noise that breaks the air into shafts (volumetric / blur)
+  godrayInvert: boolean;        // draw the other part (silhouette: the objects' streaks instead of the light)
+  godrayAlign: GodrayAlign;     // silhouette smear direction
+  godrayAngle: number;          // silhouette smear direction offset, degrees (clockwise on screen)
 }
+
+/**
+ * `volumetric`: lit air from the shadow atlas, shafts stop at the occluders' tops. `blur`: shadow atlas smeared along
+ * the light. `silhouette`: the casters' screen silhouettes smeared along the light (no shadow atlas).
+ */
+export type GodrayMode = 'volumetric' | 'blur' | 'silhouette';
+export type GodrayBlend = 'alpha' | 'additive' | 'screen' | 'multiply';
+/** Silhouette smear direction: `shadow` = along the ground shadows, `ray` = along the 3D light ray as seen on screen. */
+export type GodrayAlign = 'shadow' | 'ray';
+export const GODRAY_BLENDS: readonly GodrayBlend[] = ['alpha', 'additive', 'screen', 'multiply'];
 
 export interface DrawCallRecord {
   index: number;
@@ -200,6 +224,28 @@ interface InternalCommand {
   rotation: number;
 }
 
+/** GPU objects of the god rays passes (godrays.wgsl), created by `SpriteBatcher.registerGodrays()`. */
+interface GodrayResources {
+  group0Layout: GPUBindGroupLayout;
+  group1Layout: GPUBindGroupLayout;
+  raysPipeline: GPURenderPipeline;
+  compositePipelines: Record<GodrayBlend, GPURenderPipeline>;
+  paramsBuffer: GPUBuffer;
+  paramsData: Float32Array<ArrayBuffer>;
+  lightMaskBuffer: GPUBuffer;         // per light: 1 = casts god rays (LightCommand.godRays), 0 = not
+  lightMaskData: Float32Array<ArrayBuffer>;
+  linearSampler: GPUSampler;
+  target: GPUTexture | null;          // half-res ray amount (GODRAY_FORMAT)
+  targetView: GPUTextureView | null;
+  silhouette: GPUTexture | null;      // half-res caster silhouettes (SILHOUETTE_FORMAT), silhouette mode
+  silhouetteView: GPUTextureView | null;
+  group0: GPUBindGroup | null;        // null = rebuild (atlases or targets changed)
+  group1: GPUBindGroup | null;        // null = rebuild (target changed)
+}
+
+/** GodrayParams in godrays.wgsl: mode, alpha, height, dust, color.rgb + blend, blur, invert, align, angle. */
+const GODRAY_PARAM_FLOATS = 12;
+
 const WHITE_TINT: [number, number, number, number] = [1, 1, 1, 1];
 const FULL_SPAN_X: [number, number] = [0, 1];
 
@@ -223,6 +269,8 @@ const FLOATS_PER_LIGHT = 16;    // 64 bytes per LightData
 const MAX_LIGHTS = 64;
 const SHADOW_FORMAT: GPUTextureFormat = 'rgba8unorm';
 const DEPTH_FORMAT: GPUTextureFormat = 'depth24plus';
+const GODRAY_FORMAT: GPUTextureFormat = 'rgba16float';
+const SILHOUETTE_FORMAT: GPUTextureFormat = 'rgba8unorm';
 
 export class SpriteBatcher {
   private readonly group0Layout: GPUBindGroupLayout;
@@ -273,6 +321,9 @@ export class SpriteBatcher {
   private readonly orderedCommands: InternalCommand[] = [];
   private readonly bucketMap = new Map<number, InternalCommand[]>();
   private readonly bucketKeys: number[] = [];
+
+  // God rays (godrays.wgsl, optional: only after registerGodrays()): half-res passes + blended composite
+  private godrays: GodrayResources | null = null;
 
   // Debug-only resources (allocated only when __DEBUG__ is true)
   private previewGlobalsBuffer: GPUBuffer | null = null;
@@ -541,7 +592,168 @@ export class SpriteBatcher {
     };
 
     this.rebuildGroup0BindGroups();
+    if (this.godrays) this.godrays.group0 = null; // points at the old atlases
     return { mask: this.shadowMaskInfo, blurred: this.shadowBlurredInfo, cols, rows };
+  }
+
+  /**
+   * Enables god rays (drawn when `lighting.godraysEnabled` and shadows are on). `code` = godrays.wgsl: `fs_rays`
+   * renders the lit-air amount at half resolution (from the shadow atlases, or from the casters' silhouettes drawn by
+   * `silhouetteCode` = godray_silhouette.wgsl), `fs_composite` blurs it and blends it onto the frame.
+   */
+  registerGodrays(rawCode: string, silhouetteCode: string): void {
+    const device = this.device;
+    this.registerPipeline('godray-silhouette', 'godray_silhouette.wgsl', silhouetteCode, 'max', SILHOUETTE_FORMAT, 'none');
+
+    const code = preprocessWgsl(rawCode, { DEBUG: __DEBUG__ });
+    const module = device.createShaderModule({ label: 'godrays.wgsl', code });
+    if (__DEBUG__) {
+      module.getCompilationInfo().then((info) => {
+        for (const m of info.messages) {
+          if (m.type === 'error') reportError('WGSL (godrays.wgsl)', `Line ${m.lineNum}:${m.linePos} — ${m.message}`);
+        }
+      });
+    }
+
+    const group0Layout = device.createBindGroupLayout({
+      label: 'godrays-group0-layout',
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+        { binding: 5, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
+        { binding: 6, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 7, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
+      ],
+    });
+    const group1Layout = device.createBindGroupLayout({
+      label: 'godrays-group1-layout',
+      entries: [
+        { binding: 0, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
+        { binding: 1, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
+      ],
+    });
+
+    const raysPipeline = device.createRenderPipeline({
+      label: 'pipeline:godrays-rays',
+      layout: device.createPipelineLayout({ label: 'godrays-rays-layout', bindGroupLayouts: [group0Layout] }),
+      vertex: { module, entryPoint: 'vs_main' },
+      fragment: { module, entryPoint: 'fs_rays', targets: [{ format: GODRAY_FORMAT }] },
+      primitive: { topology: 'triangle-list' },
+    });
+
+    // One composite pipeline per blend mode; fs_composite outputs premultiplied color (multiply: the factor itself)
+    const compositeLayout = device.createPipelineLayout({
+      label: 'godrays-composite-layout',
+      bindGroupLayouts: [group0Layout, group1Layout],
+    });
+    const keepAlpha: GPUBlendComponent = { srcFactor: 'zero', dstFactor: 'one', operation: 'add' };
+    const blendColor: Record<GodrayBlend, GPUBlendComponent> = {
+      alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha', operation: 'add' },
+      additive: { srcFactor: 'one', dstFactor: 'one', operation: 'add' },
+      screen: { srcFactor: 'one', dstFactor: 'one-minus-src', operation: 'add' },
+      multiply: { srcFactor: 'dst', dstFactor: 'zero', operation: 'add' },
+    };
+    const compositePipelines = {} as Record<GodrayBlend, GPURenderPipeline>;
+    for (const blend of GODRAY_BLENDS) {
+      compositePipelines[blend] = device.createRenderPipeline({
+        label: `pipeline:godrays-composite-${blend}`,
+        layout: compositeLayout,
+        vertex: { module, entryPoint: 'vs_main' },
+        fragment: {
+          module,
+          entryPoint: 'fs_composite',
+          targets: [{ format: this.targetFormat, blend: { color: blendColor[blend], alpha: keepAlpha } }],
+        },
+        primitive: { topology: 'triangle-list' },
+      });
+    }
+
+    this.godrays?.paramsBuffer.destroy();
+    this.godrays?.lightMaskBuffer.destroy();
+    this.godrays?.target?.destroy();
+    this.godrays?.silhouette?.destroy();
+    this.godrays = {
+      group0Layout,
+      group1Layout,
+      raysPipeline,
+      compositePipelines,
+      paramsBuffer: device.createBuffer({
+        label: 'godrays-params',
+        size: GODRAY_PARAM_FLOATS * 4,
+        usage: GPUBufferUsage.UNIFORM | GPUBufferUsage.COPY_DST,
+      }),
+      paramsData: new Float32Array(GODRAY_PARAM_FLOATS),
+      lightMaskBuffer: device.createBuffer({
+        label: `godrays-light-mask(${MAX_LIGHTS})`,
+        size: MAX_LIGHTS * 4,
+        usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
+      }),
+      lightMaskData: new Float32Array(MAX_LIGHTS),
+      linearSampler: device.createSampler({ label: 'godrays-linear', magFilter: 'linear', minFilter: 'linear' }),
+      target: null,
+      targetView: null,
+      silhouette: null,
+      silhouetteView: null,
+      group0: null,
+      group1: null,
+    };
+  }
+
+  /** Half-resolution god ray targets and their bind groups, (re)created when the screen or the atlases change. */
+  private ensureGodrayResources(screenW: number, screenH: number, mask: TextureInfo, blurred: TextureInfo): GodrayResources {
+    const gr = this.godrays!;
+    const w = Math.max(1, Math.ceil(screenW / 2));
+    const h = Math.max(1, Math.ceil(screenH / 2));
+    if (!gr.target || gr.target.width !== w || gr.target.height !== h) {
+      gr.target?.destroy();
+      gr.silhouette?.destroy();
+      gr.target = this.device.createTexture({
+        label: 'godraysHalfRes',
+        size: [w, h],
+        format: GODRAY_FORMAT,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      });
+      gr.targetView = gr.target.createView({ label: 'view:godraysHalfRes' });
+      gr.silhouette = this.device.createTexture({
+        label: 'godraySilhouette',
+        size: [w, h],
+        format: SILHOUETTE_FORMAT,
+        usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING,
+      });
+      gr.silhouetteView = gr.silhouette.createView({ label: 'view:godraySilhouette' });
+      gr.group0 = null;
+      gr.group1 = null;
+    }
+    if (!gr.group0) {
+      gr.group0 = this.device.createBindGroup({
+        label: 'godrays-group0',
+        layout: gr.group0Layout,
+        entries: [
+          { binding: 0, resource: { buffer: this.globalsBuffer } },
+          { binding: 1, resource: { buffer: this.lightsBuffer } },
+          { binding: 2, resource: mask.view },
+          { binding: 3, resource: blurred.view },
+          { binding: 4, resource: this.sampler },
+          { binding: 5, resource: { buffer: gr.paramsBuffer } },
+          { binding: 6, resource: gr.silhouetteView! },
+          { binding: 7, resource: { buffer: gr.lightMaskBuffer } },
+        ],
+      });
+    }
+    if (!gr.group1) {
+      gr.group1 = this.device.createBindGroup({
+        label: 'godrays-group1',
+        layout: gr.group1Layout,
+        entries: [
+          { binding: 0, resource: gr.targetView! },
+          { binding: 1, resource: gr.linearSampler },
+        ],
+      });
+    }
+    return gr;
   }
 
   private ensureDepthTarget(w: number, h: number): GPUTextureView {
@@ -1303,6 +1515,87 @@ export class SpriteBatcher {
       }
     }
 
+    // 8b. God rays, half resolution (shadow atlases or caster silhouettes); blended onto the frame after Pass 3
+    const showsAtlasPreview = __DEBUG__ && (lt.showRawMask || (maxStep >= 1 && maxStep <= p1Count + p2Count));
+    const godrays = this.godrays && useShadows && targets && lt.godraysEnabled && lt.godrayAlpha > 0 &&
+      !showsAtlasPreview
+      ? this.ensureGodrayResources(params.screenW, params.screenH, targets.mask, targets.blurred)
+      : null;
+    if (godrays) {
+      const p = godrays.paramsData;
+      p[0] = lt.godrayMode === 'silhouette' ? 2 : lt.godrayMode === 'blur' ? 1 : 0;
+      p[1] = lt.godrayAlpha;
+      p[2] = Math.max(1, Math.min(250, lt.godrayHeight));
+      p[3] = lt.godrayDust;
+      p[4] = lt.godrayColor[0];
+      p[5] = lt.godrayColor[1];
+      p[6] = lt.godrayColor[2];
+      p[7] = Math.max(0, GODRAY_BLENDS.indexOf(lt.godrayBlend));
+      p[8] = Math.max(0, lt.godrayBlur);
+      p[9] = lt.godrayInvert ? 1 : 0;
+      p[10] = lt.godrayAlign === 'ray' ? 1 : 0;
+      p[11] = (lt.godrayAngle * Math.PI) / 180;
+      this.device.queue.writeBuffer(godrays.paramsBuffer, 0, p);
+      for (let li = 0; li < lightCount; li++) godrays.lightMaskData[li] = allLights[li].godRays === false ? 0 : 1;
+      this.device.queue.writeBuffer(godrays.lightMaskBuffer, 0, godrays.lightMaskData, 0, lightCount);
+
+      // Silhouette mode: the shadow casters' screen silhouettes (one draw per run of casters sharing a texture)
+      if (lt.godrayMode === 'silhouette') {
+        const silPass = encoder.beginRenderPass({
+          label: 'godrays-silhouette',
+          colorAttachments: [{
+            view: godrays.silhouetteView!,
+            clearValue: { r: 0, g: 0, b: 0, a: 0 },
+            loadOp: 'clear',
+            storeOp: 'store',
+          }],
+        });
+        const silPipe = this.pipelines.get('godray-silhouette');
+        if (silPipe) {
+          silPass.setPipeline(silPipe.gpuPipeline);
+          silPass.setBindGroup(0, this.pass12Group0BindGroup);
+          let runStart = -1;
+          let runTex: TextureInfo | null = null;
+          const flush = (end: number) => {
+            if (runTex && runStart >= 0 && end > runStart) {
+              silPass.setBindGroup(1, this.getTextureBindGroup(runTex));
+              silPass.draw(6, end - runStart, 0, runStart);
+            }
+          };
+          for (let i = 0; i < count; i++) {
+            const c = this.orderedCommands[i];
+            if (!c.castShadow) {
+              flush(i);
+              runStart = -1;
+              runTex = null;
+              continue;
+            }
+            if (runTex === null || runTex.texture !== c.texture.texture) {
+              flush(i);
+              runStart = i;
+              runTex = c.texture;
+            }
+          }
+          flush(count);
+        }
+        silPass.end();
+      }
+
+      const raysPass = encoder.beginRenderPass({
+        label: 'godrays-half-res',
+        colorAttachments: [{
+          view: godrays.targetView!,
+          clearValue: { r: 0, g: 0, b: 0, a: 0 },
+          loadOp: 'clear',
+          storeOp: 'store',
+        }],
+      });
+      raysPass.setPipeline(godrays.raysPipeline);
+      raysPass.setBindGroup(0, godrays.group0!);
+      raysPass.draw(3);
+      raysPass.end();
+    }
+
     // 9. Execute PASS 3: Main Framebuffer with depth24plus Z-Test
     const depthView = this.ensureDepthTarget(params.screenW, params.screenH);
     const pass3 = encoder.beginRenderPass({
@@ -1374,6 +1667,19 @@ export class SpriteBatcher {
       }
     }
     pass3.end();
+
+    // 10. God rays composite: blurred upscale of the half-res ray amount, blended in the god ray color (godrayBlend)
+    if (godrays) {
+      const compositePass = encoder.beginRenderPass({
+        label: 'godrays-composite',
+        colorAttachments: [{ view: mainTargetView, loadOp: 'load', storeOp: 'store' }],
+      });
+      compositePass.setPipeline(godrays.compositePipelines[lt.godrayBlend] ?? godrays.compositePipelines.alpha);
+      compositePass.setBindGroup(0, godrays.group0!);
+      compositePass.setBindGroup(1, godrays.group1!);
+      compositePass.draw(3);
+      compositePass.end();
+    }
 
     if (__DEBUG__) {
       this.lastStats = {

@@ -111,6 +111,7 @@ export interface EntityLight {
   intensity: number;                       // 0..3
   radius: number;                          // attenuation radius in world px
   castShadow: boolean;                     // each shadowed light costs one shadow-atlas tile
+  godRays: boolean;                        // casts god rays when the scene has them on (Lighting → God Rays)
   shadowColor: [number, number, number];
   shadowIntensity: number;                 // 0..1.5
   flicker: number;                         // 0 = steady .. 1 = strong flicker (intensity & glow)
@@ -130,6 +131,7 @@ export function makeDefaultLight(x: number, y: number): EntityLight {
     intensity: 1.2,
     radius: 56,
     castShadow: false,
+    godRays: true,
     shadowColor: [0.06, 0.08, 0.22],
     shadowIntensity: 0.0,
     flicker: 0.25,
@@ -206,6 +208,7 @@ function normalizeLights(raw: unknown): EntityLight[] | undefined {
       intensity: clampNum(l.intensity, 0, 3, d.intensity),
       radius: clampNum(l.radius, 8, 320, d.radius),
       castShadow: l.castShadow === true,
+      godRays: l.godRays !== false,
       shadowColor: rgbOr(l.shadowColor, d.shadowColor),
       shadowIntensity: clampNum(l.shadowIntensity, 0, 1.5, d.shadowIntensity),
       flicker: clampNum(l.flicker, 0, 1, d.flicker),

@@ -1,4 +1,4 @@
-import type { LightingSettings } from './spriteBatcher';
+import type { GodrayBlend, LightingSettings } from './spriteBatcher';
 
 export interface LightingPreset {
   id: string;
@@ -35,6 +35,7 @@ export function cloneLightingSettings(s: LightingSettings): LightingSettings {
     ambientColor: [s.ambientColor[0], s.ambientColor[1], s.ambientColor[2]],
     lightColor: [s.lightColor[0], s.lightColor[1], s.lightColor[2]],
     shadowColor: [s.shadowColor[0], s.shadowColor[1], s.shadowColor[2]],
+    godrayColor: s.godrayColor ? [s.godrayColor[0], s.godrayColor[1], s.godrayColor[2]] : rgb255(255, 255, 255),
   };
 }
 
@@ -67,6 +68,18 @@ export const DEFAULT_LIGHTING_SETTINGS: LightingSettings = {
   volumeDepthScale: 1.0,
   pixelQuantize: false,
   showRawMask: false,
+  // God rays: new feature, off unless a scene / preset turns them on
+  godraysEnabled: false,
+  godrayMode: 'silhouette',
+  godrayBlend: 'alpha',
+  godrayColor: rgb255(255, 255, 255), // tint over each light's own color (white = the lights' colors as they are)
+  godrayAlpha: 0.3,
+  godrayHeight: 96,
+  godrayBlur: 3,
+  godrayDust: 0.5,
+  godrayInvert: false,
+  godrayAlign: 'shadow',
+  godrayAngle: 0,
 };
 
 export const BUILTIN_LIGHTING_PRESETS: LightingPreset[] = [
@@ -163,6 +176,12 @@ export function normalizeLightingSettings(raw: Partial<LightingSettings> | null 
     ambientColor: color(raw.ambientColor, base.ambientColor),
     lightColor: color(raw.lightColor, base.lightColor),
     shadowColor: color(raw.shadowColor, base.shadowColor),
+    godrayColor: color(raw.godrayColor, base.godrayColor),
+    godrayMode: raw.godrayMode === 'blur' || raw.godrayMode === 'volumetric' ? raw.godrayMode : 'silhouette',
+    godrayAlign: raw.godrayAlign === 'ray' ? 'ray' : 'shadow',
+    godrayBlend: (['alpha', 'additive', 'screen', 'multiply'] as GodrayBlend[]).includes(raw.godrayBlend as GodrayBlend)
+      ? raw.godrayBlend as GodrayBlend
+      : 'alpha',
     showNormals: false,
     showRawMask: false,
   };

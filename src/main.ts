@@ -26,6 +26,8 @@ import fxSparkleShader from './fx_sparkle.wgsl?raw';
 import shadowCastShader from './shadow_cast.wgsl?raw';
 import shadowBlurShader from './shadow_blur.wgsl?raw';
 import debugRectShader from './debug_rect.wgsl?raw';
+import godraysShader from './godrays.wgsl?raw';
+import godraySilhouetteShader from './godray_silhouette.wgsl?raw';
 
 declare global {
   interface Window {
@@ -72,6 +74,7 @@ async function main() {
   }
   batcher.registerPipeline('fx-additive', 'fx_glow.wgsl', fxGlowShader, 'additive', undefined, 'read-only');
   batcher.registerPipeline('fx-sparkle', 'fx_sparkle.wgsl', fxSparkleShader, 'additive', undefined, 'read-only');
+  batcher.registerGodrays(godraysShader, godraySilhouetteShader);
 
   const [level, sceneIndex] = await Promise.all([VillageLevel.load(gpu.device), loadSceneIndex()]);
   if (disposed) return;
@@ -287,6 +290,11 @@ async function main() {
     wireHmr('./shadow_blur.wgsl?raw', 'shadow-blur', 'shadow_blur.wgsl');
     wireHmr('./fx_glow.wgsl?raw', 'fx-additive', 'fx_glow.wgsl');
     wireHmr('./fx_sparkle.wgsl?raw', 'fx-sparkle', 'fx_sparkle.wgsl');
+    import.meta.hot.accept('./godrays.wgsl?raw', (mod) => {
+      if (!mod || disposed) return;
+      batcher.registerGodrays(mod.default as string, godraySilhouetteShader);
+      console.info('[HMR] Reloaded godrays.wgsl');
+    });
   }
 
   let last = performance.now();

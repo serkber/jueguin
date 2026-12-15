@@ -6,6 +6,8 @@
 
 import batchShader from './batch.wgsl?raw';
 import debugRectShader from './debug_rect.wgsl?raw';
+import godraysShader from './godrays.wgsl?raw';
+import godraySilhouetteShader from './godray_silhouette.wgsl?raw';
 import fxGlowShader from './fx_glow.wgsl?raw';
 import fxSparkleShader from './fx_sparkle.wgsl?raw';
 import shadowBlurShader from './shadow_blur.wgsl?raw';
@@ -108,6 +110,7 @@ export class SceneBackdrop {
       b.registerPipeline('debug-rect', 'debug_rect.wgsl', debugRectShader, 'alpha', undefined, 'always');
       b.registerPipeline('fx-additive', 'fx_glow.wgsl', fxGlowShader, 'additive', undefined, 'read-only');
       b.registerPipeline('fx-sparkle', 'fx_sparkle.wgsl', fxSparkleShader, 'additive', undefined, 'read-only');
+      b.registerGodrays(godraysShader, godraySilhouetteShader);
       this.batcher = b;
     }
     this.level ??= await VillageLevel.load(this.gpu.device);

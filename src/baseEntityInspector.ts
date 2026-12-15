@@ -656,6 +656,7 @@ export class BaseEntityInspector {
         ${slider('flickerSpeed', 'Flicker Hz', 0.5, 20, 0.5, 1)}
         <label class="chk-row"><input type="checkbox" data-li="${li}" data-lk="glow"${l.glow ? ' checked' : ''} /><span>Glow orb</span></label>
         ${slider('glowSize', 'Glow size', 2, 48, 1, 0)}
+        <label class="chk-row" title="This light casts god rays when the scene has them on (Lighting → God Rays)"><input type="checkbox" data-li="${li}" data-lk="godRays"${l.godRays ? ' checked' : ''} /><span>God rays</span></label>
         <label class="chk-row" title="Each shadow-casting light costs one shadow-atlas tile"><input type="checkbox" data-li="${li}" data-lk="castShadow"${l.castShadow ? ' checked' : ''} /><span>Cast shadows</span></label>
         ${slider('shadowIntensity', 'Shadow int.', 0, 1.5, 0.05, 2)}
       </div>`;

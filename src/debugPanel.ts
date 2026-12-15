@@ -19,7 +19,7 @@ import { installDockResizers } from './dockResize';
 import { EntityBrowser } from './entityBrowser';
 import { SceneEntityInspector } from './sceneEntityInspector';
 import { SceneOutliner } from './sceneOutliner';
-import type { DrawCallRecord, FrameStats, SpriteBatcher } from './spriteBatcher';
+import type { DrawCallRecord, FrameStats, GodrayBlend, GodrayMode, SpriteBatcher } from './spriteBatcher';
 
 const SHADER_PRESETS: Record<string, { label: string; transform: (base: string) => string }> = {
   moonlight: {
@@ -407,6 +407,53 @@ export class DebugPanel {
             <label class="chk-row"><input id="sh-quant" type="checkbox" ${lt.pixelQuantize ? 'checked' : ''} /><span>Pixel-grid quantized penumbra</span></label>
             <label class="chk-row"><input id="lt-norm-flipy" type="checkbox" ${lt.flipNormalY ? 'checked' : ''} /><span>Flip normal Y (DirectX)</span></label>
           </div>
+
+          <div class="dbg-sec">
+            <div class="sec-title">
+              <span>God Rays</span>
+              <label class="chk-row sec-toggle" title="Light shafts along the main light (needs lighting on)">
+                <input id="gr-on" type="checkbox" ${lt.godraysEnabled ? 'checked' : ''} />
+                <span>Enabled</span>
+              </label>
+            </div>
+            <div id="gr-body" class="sub-body">
+              <div class="row-between">
+                <span class="muted">Technique</span>
+                <select id="gr-mode" title="Silhouette smear: the objects' silhouettes streaked along the light, then blurred. Volumetric: lit air, shafts end at each object's top. Directional blur: the shadow smeared along the light.">
+                  <option value="silhouette">Silhouette smear</option>
+                  <option value="volumetric">Volumetric (height-aware)</option>
+                  <option value="blur">Directional blur</option>
+                </select>
+              </div>
+              <div class="row-between">
+                <span class="muted">Blend</span>
+                <select id="gr-blend" title="How the rays are blended over the frame">
+                  <option value="alpha">Alpha</option>
+                  <option value="additive">Additive</option>
+                  <option value="screen">Screen</option>
+                  <option value="multiply">Multiply</option>
+                </select>
+              </div>
+              <div class="slider-row">
+                <span class="s-lbl" title="Color of the rays">Color</span>
+                <input id="gr-color" type="color" value="${rgbToHex(lt.godrayColor)}" />
+                <input id="gr-alpha" type="range" min="0" max="1" step="0.01" value="${lt.godrayAlpha}" title="Alpha: opacity where the rays are fully on" />
+                <span id="gr-alpha-val" class="mono" style="min-width:34px;text-align:right;">${Math.round(lt.godrayAlpha * 100)}%</span>
+              </div>
+              ${range('gr-height', 8, 240, 4, lt.godrayHeight, `${lt.godrayHeight}px`, 'Length', 'Silhouette / blur: ray length. Volumetric: height of the lit air column.')}
+              <div class="row-between">
+                <span class="muted">Direction</span>
+                <select id="gr-align" title="Silhouette smear: Shadow = same angle as the ground shadows. Light ray = the 3D light ray as seen on screen (steeper: it also climbs with height).">
+                  <option value="shadow">Match shadow</option>
+                  <option value="ray">3D light ray</option>
+                </select>
+              </div>
+              ${range('gr-angle', -90, 90, 1, lt.godrayAngle, `${lt.godrayAngle}&deg;`, 'Angle offset', 'Silhouette smear: extra rotation of the direction, clockwise')}
+              ${range('gr-blur', 0, 16, 0.5, lt.godrayBlur, `${lt.godrayBlur}px`, 'Blur', 'Final softening of the rays')}
+              ${range('gr-dust', 0, 1, 0.05, lt.godrayDust, `${Math.round(lt.godrayDust * 100)}%`, 'Dust', 'Volumetric / directional blur only: drifting dust that breaks the air into separate shafts')}
+              <label class="chk-row" title="Draw the other part: the objects' streaks instead of the light between them (silhouette), the shadowed air (volumetric / blur)"><input id="gr-invert" type="checkbox" ${lt.godrayInvert ? 'checked' : ''} /><span>Invert</span></label>
+            </div>
+          </div>
         </section>
 
         <!-- TAB: SCENE ENTITY INSTANCES (src/sceneEntityInspector.ts) -->
@@ -685,6 +732,23 @@ export class DebugPanel {
     setTxt('#sh-sao-val', `${Math.round(lt.spriteAoStrength * 100)}%`);
     setVal('#sh-sao-h', String(lt.spriteAoHeight));
     setTxt('#sh-sao-h-val', `${lt.spriteAoHeight}px`);
+
+    setChk('#gr-on', lt.godraysEnabled);
+    setVal('#gr-mode', lt.godrayMode);
+    setVal('#gr-blend', lt.godrayBlend);
+    setVal('#gr-blur', String(lt.godrayBlur));
+    setTxt('#gr-blur-val', `${lt.godrayBlur}px`);
+    setChk('#gr-invert', lt.godrayInvert);
+    setVal('#gr-align', lt.godrayAlign);
+    setVal('#gr-angle', String(lt.godrayAngle));
+    setTxt('#gr-angle-val', `${lt.godrayAngle}°`);
+    setVal('#gr-color', rgbToHex(lt.godrayColor));
+    setVal('#gr-alpha', String(lt.godrayAlpha));
+    setTxt('#gr-alpha-val', `${Math.round(lt.godrayAlpha * 100)}%`);
+    setVal('#gr-height', String(lt.godrayHeight));
+    setTxt('#gr-height-val', `${lt.godrayHeight}px`);
+    setVal('#gr-dust', String(lt.godrayDust));
+    setTxt('#gr-dust-val', `${Math.round(lt.godrayDust * 100)}%`);
   }
 
   /** Dims the Ambient / Directional controls while that light is switched off. */
@@ -692,6 +756,7 @@ export class DebugPanel {
     const lt = this.batcher.lighting;
     this.root.querySelector('#lt-amb-body')!.classList.toggle('off', !lt.ambientEnabled);
     this.root.querySelector('#lt-dir-body')!.classList.toggle('off', !lt.directEnabled);
+    this.root.querySelector('#gr-body')!.classList.toggle('off', !lt.godraysEnabled);
   }
 
   private applyInspectorState(): void {
@@ -865,6 +930,25 @@ export class DebugPanel {
     bindRange('#sh-sao', '#sh-sao-val', (n) => `${Math.round(n * 100)}%`, (n) => { lt.spriteAoStrength = n; });
     bindRange('#sh-sao-h', '#sh-sao-h-val', (n) => `${n}px`, (n) => { lt.spriteAoHeight = n; });
     bindChk('#sh-quant', (v) => { lt.pixelQuantize = v; });
+
+    bindChk('#gr-on', (v) => { lt.godraysEnabled = v; this.syncSubSectionStates(); });
+    const grMode = this.root.querySelector<HTMLSelectElement>('#gr-mode')!;
+    grMode.value = lt.godrayMode;
+    grMode.addEventListener('change', () => { lt.godrayMode = grMode.value as GodrayMode; });
+    const grBlend = this.root.querySelector<HTMLSelectElement>('#gr-blend')!;
+    grBlend.value = lt.godrayBlend;
+    grBlend.addEventListener('change', () => { lt.godrayBlend = grBlend.value as GodrayBlend; });
+    bindRange('#gr-blur', '#gr-blur-val', (n) => `${n}px`, (n) => { lt.godrayBlur = n; });
+    bindChk('#gr-invert', (v) => { lt.godrayInvert = v; });
+    const grAlign = this.root.querySelector<HTMLSelectElement>('#gr-align')!;
+    grAlign.value = lt.godrayAlign;
+    grAlign.addEventListener('change', () => { lt.godrayAlign = grAlign.value === 'ray' ? 'ray' : 'shadow'; });
+    bindRange('#gr-angle', '#gr-angle-val', (n) => `${n}°`, (n) => { lt.godrayAngle = n; });
+    const grColor = this.root.querySelector<HTMLInputElement>('#gr-color')!;
+    grColor.addEventListener('input', () => { lt.godrayColor = hexToRgb(grColor.value); });
+    bindRange('#gr-alpha', '#gr-alpha-val', (n) => `${Math.round(n * 100)}%`, (n) => { lt.godrayAlpha = n; });
+    bindRange('#gr-height', '#gr-height-val', (n) => `${n}px`, (n) => { lt.godrayHeight = n; });
+    bindRange('#gr-dust', '#gr-dust-val', (n) => `${Math.round(n * 100)}%`, (n) => { lt.godrayDust = n; });
 
     // --- Debug tab ---
     bindChk('#sh-raw', (v) => { lt.showRawMask = v; });

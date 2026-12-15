@@ -3,6 +3,8 @@
 //   R = 1.0 (unified 3D directional/point shadow silhouette for this light's tile)
 //   G = hitH / bH (0.0 at base -> 1.0 at far tip, drives Contact-Hardening blur radius)
 //   B = contact darkness & 360° ground AO (written on light 0's tile)
+//   A = highest occluder hit height on the ray / MAX_OCCLUDER_H (0 = nothing); MAX blend keeps the tallest caster.
+//       Read by godrays.wgsl (volumetric mode): air at height z above this ground point is shadowed only below it.
 
 struct Globals {
   screenSize       : vec2f, // [0,1]
@@ -48,6 +50,9 @@ struct LightData {
   shadowColor : vec4f, // rgb = shadow color, a = intensity
   atlasRect   : vec4f, // (u0, v0, u1, v1) in shadow atlas; u1 <= u0 means unshadowed
 };
+
+const MAX_OCCLUDER_H : f32 = 255.0; // must match godrays.wgsl
+const STEPS : u32 = 12u;
 
 @group(0) @binding(0) var<uniform> g : Globals;
 @group(0) @binding(1) var<storage, read> sprites : array<SpriteInstance>;
@@ -215,10 +220,10 @@ fn fs_main(in : VsOut) -> @location(0) vec4f {
   let hMax = min(bH, min(sx.y, sy.y));
 
   var hit = false;
-  var hitH = 0.0;
+  var hitH = 0.0; // lowest hit (contact hardening)
+  var topH = 0.0; // highest hit (god rays)
 
   if (hMin <= hMax) {
-    const STEPS : u32 = 12u;
     for (var i = 0u; i < STEPS; i = i + 1u) {
       let frac = (f32(i) + 0.5) / f32(STEPS);
       let h = mix(hMin, hMax, frac);
@@ -239,9 +244,11 @@ fn fs_main(in : VsOut) -> @location(0) vec4f {
       let uv = mix(in.uvRect.xy, in.uvRect.zw, vec2f(uNorm, vNorm));
       let alpha = textureSampleLevel(spriteTex, nearestSamp, uv, 0.0).a;
       if (alpha >= 0.15) {
+        if (!hit) {
+          hitH = h;
+        }
         hit = true;
-        hitH = h;
-        break;
+        topH = h;
       }
     }
   }
@@ -249,11 +256,13 @@ fn fs_main(in : VsOut) -> @location(0) vec4f {
   if (hit) {
     let hRatio = clamp(hitH / bH, 0.0, 1.0);
     let dirContact = select(0.0, pow(1.0 - hRatio, 2.2), in.lightIdx == 0u);
-    return vec4f(1.0, hRatio, max(dirContact, ao), 1.0);
+    // Top hit raised by one step so the occluder's own top row still counts as shadowing
+    let topEnc = clamp((topH + (hMax - hMin) / f32(STEPS)) / MAX_OCCLUDER_H, 0.0, 1.0);
+    return vec4f(1.0, hRatio, max(dirContact, ao), topEnc);
   }
 
   if (ao > 0.01) {
-    return vec4f(0.0, 0.0, ao, 1.0);
+    return vec4f(0.0, 0.0, ao, 0.0);
   }
 
   discard;
