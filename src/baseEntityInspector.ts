@@ -1,6 +1,8 @@
 // __DEBUG__-only Scene Inspector view of a BASE entity (picked by clicking it in the Entity browser, or with
 // "Edit base" on an instance). Sections:
 //   Entity     name, category, how many instances use it
+//   Dialogue   name + portrait shown when it speaks in a sequence (EntityDef.dialogue); either one makes the entity a
+//              participant (listed in the Sequence editor's Participants bar). Portrait library picker: portraitPicker.ts
 //   Sprite     live preview (src/entityPreviewViewport.ts: WebGPU, scene lighting, flat grey ground, mouse pan /
 //              zoom, resizable, sticks to the top while scrolling): pick an animation and a facing direction, step
 //              frame by frame or play it. Below it the textures (albedo / normal map paths) and "Select texture...",
@@ -26,6 +28,7 @@ import {
   FACING_DIRS,
   getDirShadow,
   hasOwnDirShadow,
+  isDialogueParticipant,
   isSpriteFlipped,
   makeDefaultLight,
   ownDirShadowCells,
@@ -47,6 +50,7 @@ import {
 } from './entities';
 import { EntityPreviewViewport, type PreviewEditMode } from './entityPreviewViewport';
 import { fogShadowHtml, wireFogShadow } from './fog';
+import { createPortraitPicker, ensurePortraitStyles, fillPortraitBox } from './portraitPicker';
 import { sheetImage } from './entityThumbs';
 import type { VillageLevel } from './level';
 import type { SpriteBatcher, VolumeShape } from './spriteBatcher';
@@ -67,6 +71,34 @@ const CSS = `
 .be-tex { padding-top: 8px; }
 .be-tex-btns { flex-wrap: nowrap; }
 .be-tex .be-select { flex: 1; padding: 4px 7px; }
+/* Pages other than the Scene editor (Sequence editor) don't style these: same look as its Inspector, scoped here */
+.be-root { display: flex; flex-direction: column; }
+.be-root .dbg-sec { padding: 10px 12px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; }
+.be-root .sec-title {
+  font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted);
+  display: flex; justify-content: space-between; align-items: center; margin-bottom: 1px;
+}
+.be-root .field-row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; }
+.be-root .field-row .field-lbl { color: var(--muted); min-width: 78px; }
+.be-root .field-row .dbg-input { flex: 1; }
+.be-root .coord-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.be-root .coord-cell { display: flex; flex-direction: column; gap: 2px; }
+.be-root .coord-cell span { font-size: 10px; color: var(--muted); }
+.be-root .coord-cell .dbg-input { width: 100%; text-align: center; font-family: ui-monospace, Consolas, monospace; }
+.be-root .row-between { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.be-root .btn-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+.be-root .slider-row { display: flex; align-items: center; gap: 8px; font-size: 11.5px; }
+.be-root .slider-row .s-lbl { color: var(--muted); min-width: 78px; }
+.be-root .slider-row input[type="range"] { flex: 1; }
+.be-root .chk-row { display: flex; align-items: center; gap: 7px; cursor: pointer; font-size: 11.5px; color: #d4d4d8; }
+.be-root .chk-row input[type="checkbox"] { accent-color: #a1a1aa; margin: 0; }
+.be-root .mono { font-family: ui-monospace, Consolas, monospace; font-size: 11px; }
+.be-root .muted { color: var(--muted); }
+.be-root .tag {
+  font-size: 10px; padding: 1px 5px; border-radius: 2px; background: rgba(255, 255, 255, 0.07); color: #d4d4d8;
+  font-family: ui-monospace, Consolas, monospace;
+}
+.be-root .hidden { display: none !important; }
 `;
 
 function ensureStyles(): void {
@@ -128,6 +160,8 @@ export class BaseEntityInspector {
   /** What "Edit grid" / "Place" is editing in the preview. */
   private editMode: PreviewEditMode | null = null;
   private readonly view: EntityPreviewViewport;
+  /** Dialogue section: the portrait library picker is open. */
+  private portraitPickerOpen = false;
 
   constructor(
     private readonly level: VillageLevel,
@@ -137,6 +171,7 @@ export class BaseEntityInspector {
     private readonly getSequenceOptions: () => readonly EntityOption[] = () => [],
   ) {
     ensureStyles();
+    ensurePortraitStyles();
     this.view = new EntityPreviewViewport(sceneBatcher, level, () => this.previewState(), {
       onEdit: (mode, structural) => this.onPreviewEdit(mode, structural),
       onDone: () => this.setEditMode(null),
@@ -161,6 +196,7 @@ export class BaseEntityInspector {
       this.editMode = null;
     }
     this.el = el;
+    el.classList.add('be-root');
     this.render();
     if (isTilesetUrl(def.albedoUrl) === null) {
       void loadAssetCatalog().then(() => { if (this.def === def && this.el) this.render(); }).catch(() => {});
@@ -215,6 +251,23 @@ export class BaseEntityInspector {
           <select id="be-cat">${CATEGORIES.map((c) => `<option value="${c.id}"${c.id === def.category ? ' selected' : ''}>${c.label}</option>`).join('')}</select>
         </div>
         <span class="be-sub">${props.length === 0 ? 'No instances in this scene.' : `${props.length} instance${props.length === 1 ? '' : 's'} in this scene${own ? ` (${own} with their own copy, not affected)` : ''}.`}</span>
+      </div>
+
+      <div class="dbg-sec">
+        <div class="sec-title"><span>Dialogue</span><span id="be-dlg-state" class="mono"></span></div>
+        <div class="portrait-hero">
+          <div id="be-dlg-box" class="portrait-box"></div>
+          <div style="flex:1;display:flex;flex-direction:column;gap:6px;min-width:0;">
+            <input id="be-dlg-name" class="dbg-input" type="text" placeholder="Name in the dialogue box" value="${esc(def.dialogue?.name ?? '')}" />
+            <input id="be-dlg-portrait" class="dbg-input mono" type="text" placeholder="/library/.../Faceset.png" value="${esc(def.dialogue?.portrait ?? '')}" />
+            <div class="btn-row">
+              <button id="be-dlg-browse" class="dbg-btn mini${this.portraitPickerOpen ? ' active' : ''}">${this.portraitPickerOpen ? 'Hide library' : 'Browse facesets&hellip;'}</button>
+              <button id="be-dlg-clear" class="dbg-btn mini" title="Clear the name and the portrait (no longer a participant)">Clear</button>
+            </div>
+          </div>
+        </div>
+        <span class="be-sub">With a name or a portrait the entity is a participant: it can speak in sequences.</span>
+        <div id="be-dlg-picker"></div>
       </div>
 
       <div class="be-preview">
@@ -411,6 +464,42 @@ export class BaseEntityInspector {
       this.edited(false);
       this.hooks.changed();
     });
+
+    // Dialogue
+    const dlgName = q<HTMLInputElement>('be-dlg-name');
+    const dlgPortrait = q<HTMLInputElement>('be-dlg-portrait');
+    const dlgBox = q<HTMLElement>('be-dlg-box');
+    const dlgState = q<HTMLElement>('be-dlg-state');
+    const syncDialogue = () => {
+      fillPortraitBox(dlgBox, def.dialogue?.portrait ?? '', def.dialogue?.name || def.name);
+      dlgState.textContent = isDialogueParticipant(def) ? 'participant' : '';
+    };
+    const setDialogue = (name: string, portrait: string) => {
+      // Only stored when set, so other entities stay unchanged in entities.json
+      if (name.trim() || portrait.trim()) def.dialogue = { name, portrait: portrait.trim() };
+      else delete def.dialogue;
+      syncDialogue();
+      this.edited(false);
+      this.hooks.changed();
+    };
+    syncDialogue();
+    dlgName.addEventListener('input', () => setDialogue(dlgName.value, dlgPortrait.value));
+    dlgPortrait.addEventListener('input', () => setDialogue(dlgName.value, dlgPortrait.value));
+    q('be-dlg-clear').addEventListener('click', () => {
+      dlgName.value = '';
+      dlgPortrait.value = '';
+      setDialogue('', '');
+    });
+    q('be-dlg-browse').addEventListener('click', () => {
+      this.portraitPickerOpen = !this.portraitPickerOpen;
+      this.render();
+    });
+    if (this.portraitPickerOpen) {
+      q('be-dlg-picker').replaceWith(createPortraitPicker(() => def.dialogue?.portrait ?? '', (url) => {
+        dlgPortrait.value = url;
+        setDialogue(dlgName.value, url);
+      }));
+    }
 
     // Sprite
     const wireUrl = (id: string, set: (v: string) => void) => {

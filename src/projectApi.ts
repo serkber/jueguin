@@ -194,11 +194,10 @@ export async function handleProjectApi(
 
       case 'sequences':
         return await jsonFileRoute(pfs, method, body, 'public/data/sequences.json',
-          '{"version":1,"participants":[],"sequences":[]}',
-          (v) => (Array.isArray(v.participants) && Array.isArray(v.sequences)
-            ? null : 'Expected { version, participants: [], sequences: [] }.'),
+          '{"version":1,"sequences":[]}',
+          (v) => (Array.isArray(v.sequences) ? null : 'Expected { version, sequences: [] }.'),
           (v) => formatJson(v),
-          (v) => ({ sequences: (v.sequences as unknown[]).length, participants: (v.participants as unknown[]).length }));
+          (v) => ({ sequences: (v.sequences as unknown[]).length }));
 
       case 'lighting-presets':
         if (method !== 'POST') return fail(405, 'Use POST.');

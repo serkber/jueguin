@@ -125,7 +125,7 @@ async function main() {
         : await loadSequencesFile();
     } catch (err) {
       console.warn('[Sequences] Failed to load sequences.json:', err);
-      return { version: 1 as const, participants: [], sequences: [] };
+      return { version: 1 as const, sequences: [] };
     }
   };
 
@@ -154,6 +154,11 @@ async function main() {
     ensureTextRenderer,
     abortController.signal,
   );
+  // Speakers are base entities with dialogue fields (EntityDef.dialogue), read live so Inspector edits show at once
+  sequencePlayer.speakerOf = (id) => {
+    const d = level.getEntityDef(id)?.dialogue;
+    return d ? { id, name: d.name.trim(), portrait: d.portrait } : undefined;
+  };
   sequencePlayer.setData(initialSequences, initialStyles);
   sequencePlayer.variables = level.variableStores;
   // Action nodes act on the current scene's instances, only when the sequence belongs to this scene (or to none)

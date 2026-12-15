@@ -22,7 +22,15 @@
 
 import type { Camera2D } from './camera';
 import type { DebugPanel } from './debugPanel';
-import { cloneEntity, loadEntitiesAsync, PLAYER_ENTITY_ID, saveEntitiesToDisk, type EntityDef } from './entities';
+import {
+  cloneEntity,
+  entityBaseline,
+  loadEntitiesAsync,
+  mergeEntityDefs,
+  PLAYER_ENTITY_ID,
+  saveEntitiesToDisk,
+  type EntityDef,
+} from './entities';
 import { loadTerrainSet, TerrainCorners } from './groundTerrain';
 import type { VillageLevel } from './level';
 import { normalizeLightingSettings, storableLightingSettings } from './lightingPresets';
@@ -100,6 +108,8 @@ export class SceneSession {
   /** Comparison keys of the scene file and entities.json as they are on disk (dirty = the current state differs). */
   private savedSceneKey = '';
   private savedEntitiesKey = '';
+  /** Each base entity as loaded / last saved: Save keeps other pages' edits to the rest (mergeEntityDefs). */
+  private entitiesBaseline = new Map<string, string>();
   private savedVariablesKey = '';
   private commitTimer = 0;
   /** An edit happened since the last undo step. */
@@ -134,6 +144,8 @@ export class SceneSession {
   ) {
     this.buildToolbar(slots);
     this.installShortcuts(signal);
+    // Base entities saved by another page (the Sequence editor edits participants) are picked up on focus
+    window.addEventListener('focus', () => { void this.refreshEntitiesFromDisk(); }, { signal });
     window.addEventListener('beforeunload', (e) => {
       if (this.dirty) e.preventDefault();
     }, { signal });
@@ -180,6 +192,7 @@ export class SceneSession {
     this.history = new UndoHistory(entry);
     this.savedSceneKey = entry.sceneKey;
     this.savedEntitiesKey = entry.entitiesKey;
+    this.entitiesBaseline = entityBaseline(entry.entities);
     this.savedVariablesKey = entry.variablesKey;
     this.panel?.variables.refresh();
     this.camera.followPlayer = false;
@@ -293,12 +306,19 @@ export class SceneSession {
     const entry = this.captureEntry();
     const saved: string[] = [];
     if (entry.entitiesKey !== this.savedEntitiesKey) {
-      const res = await saveEntitiesToDisk(this.level.getEntityDefs());
+      // Entities this page didn't change are written as they are on disk (the Sequence editor may have saved them)
+      const merged = mergeEntityDefs(entry.entities, this.entitiesBaseline, await loadEntitiesAsync());
+      const res = await saveEntitiesToDisk(merged);
       if (!res.ok) {
         this.elStatus.textContent = `Save failed (entities.json): ${res.error ?? 'unknown'}`;
         return;
       }
-      this.savedEntitiesKey = entry.entitiesKey;
+      this.level.replaceEntityDefs(merged.map(cloneEntity));
+      this.entitiesBaseline = entityBaseline(merged);
+      this.savedEntitiesKey = this.entitiesKey();
+      // Defs keep their objects (updated in place): refresh what shows them
+      this.panel?.entities.changed();
+      this.panel?.entities.render();
       saved.push('entities.json');
     }
     if (entry.variablesKey !== this.savedVariablesKey) {
@@ -319,6 +339,25 @@ export class SceneSession {
     this.savedSceneKey = entry.sceneKey;
     saved.unshift(`${this.sceneId}.json`);
     this.setDirty(false, `Saved ${saved.join(' + ')}`);
+  }
+
+  /**
+   * Takes entities.json as it is on disk when this page has no unsaved base entity edits (another page saved it). Every
+   * undo step takes the new definitions too, so undo / redo keep acting on the scene only.
+   */
+  private async refreshEntitiesFromDisk(): Promise<void> {
+    if (this.mode !== 'edit' || !this.history || this.entitiesKey() !== this.savedEntitiesKey) return;
+    const fresh = await loadEntitiesAsync().catch(() => null);
+    if (!fresh || this.mode !== 'edit' || this.entitiesKey() !== this.savedEntitiesKey) return;
+    if (this.entitiesKey(fresh) === this.savedEntitiesKey) return;
+    this.level.replaceEntityDefs(fresh);
+    this.entitiesBaseline = entityBaseline(fresh);
+    this.savedEntitiesKey = this.entitiesKey();
+    const entities = this.level.getEntityDefs().map(cloneEntity);
+    const entitiesKey = this.entitiesKey(entities);
+    this.history.map((e) => ({ ...e, entities: entities.map(cloneEntity), entitiesKey }));
+    this.panel?.entities.changed();
+    this.panel?.entities.render();
   }
 
   async discard(): Promise<void> {

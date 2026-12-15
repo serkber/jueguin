@@ -48,6 +48,13 @@ export class UndoHistory<T> {
     this.current = state;
   }
 
+  /** Rewrites every kept state (e.g. data another page saved meanwhile, taken into all of them). */
+  map(fn: (state: T) => T): void {
+    for (let i = 0; i < this.past.length; i++) this.past[i] = fn(this.past[i]!);
+    for (let i = 0; i < this.future.length; i++) this.future[i] = fn(this.future[i]!);
+    this.current = fn(this.current);
+  }
+
   /** Records a finished edit: `state` becomes current, the previous one can be undone to, redo is cleared. */
   push(state: T): void {
     this.past.push(this.current);

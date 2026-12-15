@@ -14,6 +14,10 @@ import {
 export const SEQUENCES_URL = '/data/sequences.json';
 export const DEFAULT_DIALOGUE_TEXT_STYLE = 'dialogue';
 
+/**
+ * A speaker as the dialogue box shows it. Participants are entities (`id` = entity id) with dialogue fields set
+ * (`EntityDef.dialogue`, see src/entities.ts); sequences.json no longer lists them itself.
+ */
 export interface SequenceParticipantDef {
   id: string;
   name: string;
@@ -252,7 +256,7 @@ export interface SequenceNodeDef {
   /** Node position in graph canvas coordinates (px). */
   x: number;
   y: number;
-  /** Participant id ('line' and optionally 'choice'), or '' if unassigned. */
+  /** Speaking entity's id ('line' and optionally 'choice'), or '' if unassigned. */
   speakerId: string;
   /** Spoken line ('line') or optional prompt ('choice'). */
   text: string;
@@ -305,7 +309,7 @@ export interface SequenceDef {
   id: string;
   name: string;
   notes: string;
-  /** Explicitly pinned participant ids on this sequence (union with speakers used in `nodes`). */
+  /** Explicitly pinned participant (entity) ids on this sequence (union with speakers used in `nodes`). */
   participants: string[];
   /** Scene id (public/data/scenes/<id>.json) the sequence plays in, or '' (any scene; action nodes do nothing). */
   scene: string;
@@ -318,7 +322,6 @@ export interface SequenceDef {
 
 export interface SequencesFile {
   version: 1;
-  participants: SequenceParticipantDef[];
   sequences: SequenceDef[];
 }
 
@@ -364,10 +367,6 @@ export function createDefaultSequence(id: string, name: string): SequenceDef {
   };
 }
 
-export function createDefaultParticipant(id: string, name: string): SequenceParticipantDef {
-  return { id, name, portrait: '' };
-}
-
 /** Returns unique participant IDs active in `sequence` (used by any node OR pinned in `sequence.participants`). */
 export function getSequenceCastIds(sequence: SequenceDef, validIds?: Set<string>): string[] {
   const seen = new Set<string>();
@@ -391,16 +390,6 @@ const asObj = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 const str = (v: unknown, fallback = '') => (typeof v === 'string' ? v : fallback);
 const num = (v: unknown, fallback = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
-
-export function normalizeParticipant(raw: unknown, fallbackId: string): SequenceParticipantDef {
-  const r = asObj(raw);
-  const id = typeof r.id === 'string' && TEXT_STYLE_ID_RE.test(r.id) ? r.id : fallbackId;
-  return {
-    id,
-    name: str(r.name, id),
-    portrait: str(r.portrait, ''),
-  };
-}
 
 /** Link list from a file: an id list (or an older single id / null). */
 function links(v: unknown): string[] {
@@ -597,19 +586,18 @@ export function normalizeSequence(raw: unknown, fallbackId: string): SequenceDef
 
 export function parseSequencesFile(raw: unknown): SequencesFile {
   const r = asObj(raw);
-  const rawParts = Array.isArray(r.participants) ? r.participants : [];
-  // Files written before the rename keep their sequences under "dialogues"
+  // Files written before the rename keep their sequences under "dialogues". Older files' own `participants` list is
+  // dropped: speakers are entities now (EntityDef.dialogue)
   const rawDlgs = Array.isArray(r.sequences) ? r.sequences : Array.isArray(r.dialogues) ? r.dialogues : [];
   return {
     version: 1,
-    participants: rawParts.map((p, i) => normalizeParticipant(p, `participant-${i + 1}`)),
     sequences: rawDlgs.map((d, i) => normalizeSequence(d, `sequence-${i + 1}`)),
   };
 }
 
 export async function loadSequencesFile(url = SEQUENCES_URL): Promise<SequencesFile> {
   const resp = await fetch(url, { cache: 'no-store' });
-  if (resp.status === 404) return { version: 1, participants: [], sequences: [] };
+  if (resp.status === 404) return { version: 1, sequences: [] };
   if (!resp.ok) throw new Error(`Failed to load sequences from ${url} (HTTP ${resp.status}).`);
   return parseSequencesFile(await resp.json());
 }

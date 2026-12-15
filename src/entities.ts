@@ -96,6 +96,33 @@ export interface EntityDef {
    * src/behaviours.ts (schemas) and src/actor.ts (runtime).
    */
   behaviours?: EntityBehaviour[];
+  /**
+   * How the entity appears when it speaks in a sequence (the dialogue box's name and portrait). An entity with a name
+   * or a portrait set is a participant: the Sequence editor lists it in its Participants bar, and line / decision nodes
+   * name it as their speaker (`speakerId` = entity id). Edited in the Sequence editor and the base entity Inspector.
+   */
+  dialogue?: EntityDialogue;
+}
+
+export interface EntityDialogue {
+  /** Name shown in the dialogue box, or ''. */
+  name: string;
+  /** Public URL of the portrait image (e.g. a Faceset.png), or ''. */
+  portrait: string;
+}
+
+/** Valid dialogue fields of a loaded entity, or undefined when neither is set. */
+export function normalizeDialogue(raw: unknown): EntityDialogue | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const name = typeof r.name === 'string' ? r.name : '';
+  const portrait = typeof r.portrait === 'string' ? r.portrait.trim() : '';
+  return name.trim() || portrait ? { name, portrait } : undefined;
+}
+
+/** The entity takes part in sequences (has a dialogue name or portrait). */
+export function isDialogueParticipant(def: Pick<EntityDef, 'dialogue'> | undefined): boolean {
+  return !!def?.dialogue && (def.dialogue.name.trim() !== '' || def.dialogue.portrait !== '');
 }
 
 /**
@@ -744,6 +771,7 @@ export function cloneEntity(e: EntityDef): EntityDef {
     }
   }
   if (e.flipH) out.flipH = { ...e.flipH };
+  if (e.dialogue) out.dialogue = { ...e.dialogue };
   return out;
 }
 
@@ -774,6 +802,7 @@ function normalizeEntities(parsed: unknown): EntityDef[] {
       shadowByDir: normalizeShadowByDir(item.shadowByDir, expectedLen),
       flipH: normalizeFlipH(item.flipH),
       lights: normalizeLights(item.lights),
+      dialogue: normalizeDialogue(item.dialogue),
       behaviours: item.behaviours !== undefined ? normalizeBehaviours(item.behaviours) : base.behaviours,
     });
     upgradeEntityDef(byId.get(item.id)!);
@@ -886,6 +915,36 @@ export async function saveEntitiesToDisk(entities: EntityDef[]): Promise<{ ok: b
   } catch (err) {
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
+}
+
+/** Comparison key of each entity by id (what the page loaded or last saved), for mergeEntityDefs(). */
+export function entityBaseline(defs: readonly EntityDef[]): Map<string, string> {
+  return new Map(defs.map((d) => [d.id, JSON.stringify(d)]));
+}
+
+/**
+ * What to write to entities.json when more than one editor page edits it (Scene editor, Sequence editor): per entity,
+ * the page's version when it changed it since `baseline` (see entityBaseline), otherwise the one on `disk` (another
+ * page may have saved it). Entities the page added are appended; ones it deleted are dropped unless changed on disk.
+ */
+export function mergeEntityDefs(
+  local: readonly EntityDef[],
+  baseline: ReadonlyMap<string, string>,
+  disk: readonly EntityDef[],
+): EntityDef[] {
+  const localById = new Map(local.map((d) => [d.id, d]));
+  const changedHere = (d: EntityDef) => JSON.stringify(d) !== baseline.get(d.id);
+  const out: EntityDef[] = [];
+  const seen = new Set<string>();
+  for (const d of disk) {
+    seen.add(d.id);
+    const mine = localById.get(d.id);
+    if (mine) out.push(changedHere(mine) ? mine : d);
+    // Deleted on this page: gone, unless another page changed it meanwhile
+    else if (!baseline.has(d.id) || JSON.stringify(d) !== baseline.get(d.id)) out.push(d);
+  }
+  for (const d of local) if (!seen.has(d.id) && changedHere(d)) out.push(d);
+  return out;
 }
 
 export function getDefaultEntities(): EntityDef[] {

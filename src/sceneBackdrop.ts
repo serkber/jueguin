@@ -79,8 +79,11 @@ export class SceneBackdrop {
   constructor(readonly canvas: HTMLCanvasElement) {}
 
   get loaded(): boolean {
-    return this.level !== null && this.sceneId !== '';
+    return this.level !== null && this.sceneId !== '' && this.loadedSceneId === this.sceneId;
   }
+
+  /** Scene the level holds (the level also exists with none, see runtime()). */
+  private loadedSceneId = '';
 
   get currentSceneId(): string {
     return this.sceneId;
@@ -92,7 +95,7 @@ export class SceneBackdrop {
 
   /** Shows scene `id` ('' hides the backdrop). */
   async setScene(id: string): Promise<void> {
-    if (id === this.sceneId && (this.level || !id)) return;
+    if (id === this.sceneId && (this.loadedSceneId === id || !id)) return;
     const token = ++this.loadToken;
     this.sceneId = id;
     if (!id) {
@@ -101,7 +104,27 @@ export class SceneBackdrop {
       this.onSceneChanged?.();
       return;
     }
-    if (!this.gpu) {
+    await this.runtime();
+    const scene = await loadSceneData(id);
+    if (token !== this.loadToken) return;
+    this.sceneData = cloneSceneData(scene);
+    this.level!.loadScene(scene);
+    this.loadedSceneId = id;
+    Object.assign(this.batcher!.lighting, normalizeLightingSettings(scene.lighting?.settings));
+    this.canvas.classList.remove('hidden');
+    this.fitPending = true;
+    this.start();
+    this.onSceneChanged?.();
+  }
+
+  private runtimeLoad: Promise<{ level: VillageLevel; batcher: SpriteBatcher }> | null = null;
+
+  /**
+   * The GPU device, batcher and VillageLevel (with every base entity definition), created once whether a scene is
+   * shown or not: the Sequence editor edits base entities in them (Participants).
+   */
+  runtime(): Promise<{ level: VillageLevel; batcher: SpriteBatcher }> {
+    this.runtimeLoad ??= (async () => {
       this.gpu = await initGpu(this.canvas);
       const b = new SpriteBatcher(this.gpu.device, this.gpu.format);
       b.registerPipeline('sprite-alpha', 'batch.wgsl', batchShader, 'alpha', undefined, 'read-write');
@@ -112,17 +135,10 @@ export class SceneBackdrop {
       b.registerPipeline('fx-sparkle', 'fx_sparkle.wgsl', fxSparkleShader, 'additive', undefined, 'read-only');
       b.registerGodrays(godraysShader, godraySilhouetteShader);
       this.batcher = b;
-    }
-    this.level ??= await VillageLevel.load(this.gpu.device);
-    const scene = await loadSceneData(id);
-    if (token !== this.loadToken) return;
-    this.sceneData = cloneSceneData(scene);
-    this.level.loadScene(scene);
-    Object.assign(this.batcher!.lighting, normalizeLightingSettings(scene.lighting?.settings));
-    this.canvas.classList.remove('hidden');
-    this.fitPending = true;
-    this.start();
-    this.onSceneChanged?.();
+      this.level = await VillageLevel.load(this.gpu.device);
+      return { level: this.level, batcher: b };
+    })();
+    return this.runtimeLoad;
   }
 
   /** The shown scene's runtime (null until one loaded). */

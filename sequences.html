@@ -513,43 +513,6 @@
       .chk-row input[type="checkbox"] { accent-color: #a1a1aa; margin: 0; }
       .btn-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
 
-      .portrait-hero {
-        display: flex; align-items: center; gap: 10px;
-      }
-      .portrait-box {
-        width: 68px; height: 68px; border-radius: 3px; flex-shrink: 0;
-        border: 1px solid var(--line-input);
-        background-color: #111113;
-        background-image:
-          linear-gradient(45deg, #18181b 25%, transparent 25%), linear-gradient(-45deg, #18181b 25%, transparent 25%),
-          linear-gradient(45deg, transparent 75%, #18181b 75%), linear-gradient(-45deg, transparent 75%, #18181b 75%);
-        background-size: 10px 10px; background-position: 0 0, 0 5px, 5px -5px, -5px 0;
-        display: flex; align-items: center; justify-content: center; overflow: hidden;
-      }
-      .portrait-box img { width: 56px; height: 56px; object-fit: contain; image-rendering: pixelated; }
-
-      .portrait-picker {
-        display: flex; flex-direction: column; gap: 6px;
-        border: 1px solid var(--line-outer); border-radius: 3px; padding: 6px;
-        background: rgba(14, 14, 16, 0.65);
-      }
-      .portrait-grid {
-        max-height: 196px; overflow-y: auto;
-        display: grid; grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); gap: 4px;
-      }
-      .portrait-opt {
-        display: flex; flex-direction: column; align-items: center; gap: 2px;
-        padding: 4px 2px; border-radius: 2px; cursor: pointer;
-        background: var(--bg-input); border: 1px solid transparent;
-      }
-      .portrait-opt:hover { background: var(--bg-hover); border-color: rgba(255, 255, 255, 0.2); }
-      .portrait-opt.active { border-color: #7ab4ff; background: #262b36; }
-      .portrait-opt img { width: 34px; height: 34px; object-fit: contain; image-rendering: pixelated; }
-      .portrait-opt span {
-        font-size: 9px; color: var(--muted); max-width: 100%;
-        overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-      }
-
       .choice-edit-card {
         display: flex; flex-direction: column; gap: 5px;
         padding: 6px 0; border-top: 1px solid var(--line);
@@ -653,9 +616,6 @@
         </div>
         <div class="pb-head-tools">
           <input id="part-filter" class="dbg-input" type="text" placeholder="Filter..." />
-          <button id="btn-part-add" class="dbg-btn mini" title="Create a new participant">+ Add</button>
-          <button id="btn-part-dup" class="dbg-btn mini" title="Duplicate selected participant">Dup</button>
-          <button id="btn-part-del" class="dbg-btn mini" title="Delete selected participant">&times;</button>
         </div>
         <button class="dbg-btn mini dock-collapse" title="Collapse (F4)">&ndash;</button>
       </div>

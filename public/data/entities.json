@@ -94,7 +94,11 @@
           "jumpHeight": 4
         }
       }
-    ]
+    ],
+    "dialogue": {
+      "name": "Aventurero",
+      "portrait": "/library/ninja-adventure/characters/faceset/7.png"
+    }
   },
   {
     "id": "cabinWood",
@@ -2276,7 +2280,11 @@
           "pauseMax": 4.5
         }
       }
-    ]
+    ],
+    "dialogue": {
+      "name": "Aldeano2",
+      "portrait": "/library/ninja-adventure/characters/faceset/9.png"
+    }
   },
   {
     "id": "oldMan3",
@@ -2353,7 +2361,11 @@
           "sequenceRepeat": ""
         }
       }
-    ]
+    ],
+    "dialogue": {
+      "name": "Aldeano",
+      "portrait": "/library/ninja-actors/Character/OldMan3/Faceset.png"
+    }
   },
   {
     "id": "firefly",
@@ -2565,6 +2577,10 @@
         "fps": 8
       },
       "jumpRow": 5
+    },
+    "dialogue": {
+      "name": "YoungLady",
+      "portrait": "/library/ninja-adventure/characters/faceset/5.png"
     }
   },
   {

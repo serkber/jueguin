@@ -1,10 +1,13 @@
 // Sequence editor (sequences.html): Scene-editor-style floating docks over an interactive left-to-right node graph.
 //   - Left dock (F3): Sequences list (filter, + Add / Dup / Remove)
-//   - Bottom-center dock (F4): Participants explorer (click to edit in Inspector, drag onto nodes or top cast bar)
+//   - Bottom-center dock (F4): Participants: an entity browser filtered to the entities with dialogue fields (name /
+//     portrait, EntityDef.dialogue), showing those (click to edit in the Inspector, drag onto nodes or the cast bar)
 //   - Auxiliary top stage bar: Participants active in the selected sequence (draggable onto nodes for quick access)
 //   - Center stage: Pan/zoom node graph (pull right output socket ● to connect or open spawn menu: Sequence, Decision;
 //     an unconnected output ends its branch; one output may start several nodes in parallel)
-//   - Right dock (F1): Context-sensitive Inspector (Sequence, Node, or Participant + CC0 Faceset library picker)
+//   - Right dock (F1): Context-sensitive Inspector (Sequence, Node, or Participant: the Scene editor's base entity
+//     Inspector, src/baseEntityInspector.ts, Dialogue section included). Save writes sequences.json and, when base
+//     entities changed, entities.json (merged with the file per entity, mergeEntityDefs, so the Scene editor's saves stay).
 //   - Subgraphs: select cards, RMB → Create subgraph (Ctrl+G) boxes them into a named card (visual only, nestable);
 //     double-click opens one, ⬑ Up / Esc goes back. RMB on cards also copies / pastes (Ctrl+C / Ctrl+X / Ctrl+V).
 //   - Scene backdrop: a sequence tied to a scene (Inspector → Scene) shows it behind the graph, like Blender's
@@ -14,7 +17,6 @@
 import './projectBoot';
 import {
   createDefaultSequence,
-  createDefaultParticipant,
   createSequenceNode,
   DEFAULT_DIALOGUE_TEXT_STYLE,
   defaultMoveParams,
@@ -58,15 +60,25 @@ import {
   type SequenceSoundParams,
   type SequenceNodeDef,
   type SequenceNodeType,
-  type SequenceParticipantDef,
 } from './sequences';
+import { BaseEntityInspector } from './baseEntityInspector';
+import {
+  cloneEntity,
+  entityBaseline,
+  isDialogueParticipant,
+  loadEntitiesAsync,
+  mergeEntityDefs,
+  saveEntitiesToDisk,
+  type EntityDef,
+} from './entities';
 import { SequencePlayer } from './sequencePlayer';
 import { installDockResizers } from './dockResize';
 import { dockViewportRect, installDockViewport } from './dockViewport';
 import { installGlobalErrorHandlers, reportError } from './errorOverlay';
-import { TILE } from './level';
+import { TILE, type VillageLevel } from './level';
 import { loadSceneData, loadSceneIndex, type SceneIndexEntry } from './scene';
 import { SceneBackdrop, type BackdropDraw, type Tint } from './sceneBackdrop';
+import type { SpriteBatcher } from './spriteBatcher';
 import { sayText, stopSpeech } from './sfx';
 import { TextRenderer } from './textRenderer';
 import { DEFAULT_TEXT_FONT, parseTextStylesFile, TEXT_STYLE_ID_RE, type TextStyleDef } from './textStyles';
@@ -96,16 +108,17 @@ type EditorSelection =
   | { kind: 'group'; groupId: string }
   | { kind: 'participant'; participantId: string };
 
-interface CatalogPortraitItem {
-  name: string;
-  url: string;
-  category: string;
-  isFaceset: boolean;
-}
-
 // ---------- State ----------
 
-let participants: SequenceParticipantDef[] = [];
+/**
+ * The base entity definitions, shared with the scene backdrop's VillageLevel (backdrop.runtime()): participants are the
+ * entities with dialogue fields (EntityDef.dialogue), edited in the same base entity Inspector as the Scene editor's.
+ */
+let entityLevel: VillageLevel | null = null;
+let entityBatcher: SpriteBatcher | null = null;
+let baseInspector: BaseEntityInspector | null = null;
+/** Each base entity as loaded / last saved: Save keeps the Scene editor's edits to the rest (mergeEntityDefs). */
+let entitiesBaseline = new Map<string, string>();
 let sequences: SequenceDef[] = [];
 let activeSequence: SequenceDef | null = null;
 let selection: EditorSelection = { kind: 'sequence' };
@@ -113,12 +126,7 @@ let selection: EditorSelection = { kind: 'sequence' };
  *  `selection`, the last one picked. */
 const selectedNodes = new Set<string>();
 let textStyles: TextStyleDef[] = [];
-let catalogPortraits: CatalogPortraitItem[] | null = null;
-let catalogLoading = false;
-let portraitPickerOpen = false;
-let portraitSearch = '';
 
-let savedJson = '';
 let saving = false;
 let dlgFilter = '';
 let partFilter = '';
@@ -175,9 +183,6 @@ const btnDlgDel = document.getElementById('btn-dlg-del') as HTMLButtonElement;
 const partGridEl = document.getElementById('part-grid') as HTMLDivElement;
 const partCountEl = document.getElementById('part-count') as HTMLSpanElement;
 const partFilterEl = document.getElementById('part-filter') as HTMLInputElement;
-const btnPartAdd = document.getElementById('btn-part-add') as HTMLButtonElement;
-const btnPartDup = document.getElementById('btn-part-dup') as HTMLButtonElement;
-const btnPartDel = document.getElementById('btn-part-del') as HTMLButtonElement;
 
 const stageEl = document.getElementById('graph-stage') as HTMLDivElement;
 const worldEl = document.getElementById('graph-world') as HTMLDivElement;
@@ -227,7 +232,7 @@ topbar.right.innerHTML = `
   <button id="dg-undo" class="tb-btn" title="Undo (Ctrl+Z)" disabled>&#8630;</button>
   <button id="dg-redo" class="tb-btn" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" disabled>&#8631;</button>
   <span id="dg-status" class="save-pill">Saved</span>
-  <button id="dg-save" class="tb-btn" title="Save sequences and participants (public/data/sequences.json) (Ctrl+S)">Save</button>
+  <button id="dg-save" class="tb-btn" title="Save sequences (public/data/sequences.json) and the entities' dialogue fields (entities.json) (Ctrl+S)">Save</button>
   <button id="dg-discard" class="tb-btn" title="Discard unsaved changes and reload from disk" disabled>Discard</button>`;
 const topEl = <T extends HTMLElement>(id: string) => topbar.root.querySelector<T>(`#${id}`)!;
 const btnUndo = topEl<HTMLButtonElement>('dg-undo');
@@ -294,20 +299,41 @@ function sequenceIdProblem(def: SequenceDef): string | null {
   return null;
 }
 
-function participantIdProblem(def: SequenceParticipantDef): string | null {
-  if (!TEXT_STYLE_ID_RE.test(def.id)) return 'Participant id may only use letters, digits, - and _.';
-  if (participants.some((p) => p !== def && p.id === def.id)) return `Participant id '${def.id}' is already in use.`;
-  return null;
+/** Every base entity definition (empty until the runtime loaded). */
+function entityDefs(): EntityDef[] {
+  return entityLevel?.getEntityDefs() ?? [];
 }
 
-function findParticipant(id: string): SequenceParticipantDef | undefined {
-  return participants.find((p) => p.id === id);
+/** Entities that are participants (have a dialogue name or portrait). */
+function participantList(): EntityDef[] {
+  return entityDefs().filter(isDialogueParticipant);
+}
+
+/** Any base entity by id (a participant or not). */
+function findParticipant(id: string): EntityDef | undefined {
+  return entityLevel?.getEntityDef(id);
+}
+
+/** Name shown for a speaker: its dialogue name, else the entity's name. */
+function speakerLabel(e: EntityDef): string {
+  return e.dialogue?.name.trim() || e.name || e.id;
 }
 
 // ---------- Persistence & Undo / Redo ----------
 
-const serialize = () => JSON.stringify({ version: 1, participants, sequences });
-const isDirty = () => serialize() !== savedJson;
+const serializeSequences = () => JSON.stringify({ version: 1, sequences });
+const serializeEntities = () => JSON.stringify(entityDefs());
+/** Undo snapshot / dirty key: the sequences and the base entities (participants are edited here too). */
+const serialize = () => JSON.stringify({ sequences, entities: entityDefs() });
+const isDirty = () => serializeSequences() !== savedSequencesJson || serializeEntities() !== savedEntitiesJson;
+let savedSequencesJson = '';
+let savedEntitiesJson = '';
+
+/** Puts the base entities back to `defs` (undo / redo); same-id definitions are updated in place. */
+function applyEntities(defs: EntityDef[]): void {
+  if (!entityLevel) return;
+  entityLevel.replaceEntityDefs(defs);
+}
 
 interface HistoryEntry {
   json: string;
@@ -357,9 +383,9 @@ function commitEdit(): void {
 }
 
 function applyEntry(entry: HistoryEntry, verb: string): void {
-  const parsed = parseSequencesFile(JSON.parse(entry.json));
-  participants = parsed.participants;
-  sequences = parsed.sequences;
+  const snap = JSON.parse(entry.json) as { sequences: unknown; entities: EntityDef[] };
+  sequences = parseSequencesFile({ sequences: snap.sequences }).sequences;
+  applyEntities(snap.entities);
   activeSequence = sequences[entry.dlgIdx] ?? sequences[Math.max(0, Math.min(entry.dlgIdx, sequences.length - 1))] ?? null;
   selection = validateSelection(entry.sel);
   if (currentGroup && !activeSequence?.groups.some((g) => g.id === currentGroup)) currentGroup = '';
@@ -403,9 +429,6 @@ function syncToolbar(): void {
   btnDiscard.disabled = saving || !dirtyShown;
   btnDlgDup.disabled = !activeSequence;
   btnDlgDel.disabled = !activeSequence;
-  const selPart = selection.kind === 'participant' ? findParticipant(selection.participantId) : undefined;
-  btnPartDup.disabled = !selPart;
-  btnPartDel.disabled = !selPart;
   btnAddNode.disabled = !activeSequence || isSimulating();
   btnFit.disabled = !activeSequence || activeSequence.nodes.length === 0;
 
@@ -433,9 +456,15 @@ async function loadAll(): Promise<void> {
   ]);
   if (!dlgResp.ok) throw new Error(`GET /__api/sequences failed (HTTP ${dlgResp.status}).`);
   const parsed = parseSequencesFile(await dlgResp.json());
-  participants = parsed.participants;
   sequences = parsed.sequences;
-  savedJson = serialize();
+  const rt = await backdrop.runtime();
+  entityLevel = rt.level;
+  entityBatcher = rt.batcher;
+  // First load: the level just read entities.json; Discard: read it again
+  if (savedEntitiesJson) entityLevel.replaceEntityDefs(await loadEntitiesAsync());
+  entitiesBaseline = entityBaseline(entityDefs());
+  savedSequencesJson = serializeSequences();
+  savedEntitiesJson = serializeEntities();
 
   if (stylesResp.ok) {
     textStyles = parseTextStylesFile(await stylesResp.json());
@@ -466,24 +495,36 @@ async function save(): Promise<void> {
     statusEl.textContent = `Not saved: ${badDlg}`;
     return;
   }
-  const badPart = participants.map(participantIdProblem).find((p) => p);
-  if (badPart) {
-    statusEl.textContent = `Not saved: ${badPart}`;
-    return;
-  }
   saving = true;
   syncToolbar();
   try {
-    const body = serialize();
-    const resp = await fetch('/__api/sequences', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body,
-    });
-    const result = await resp.json().catch(() => ({}));
-    if (!resp.ok || !result.ok) throw new Error(result.error ?? `HTTP ${resp.status}`);
-    savedJson = body;
-    setDirty(false, 'Saved sequences.json');
+    const saved: string[] = [];
+    const body = serializeSequences();
+    if (body !== savedSequencesJson) {
+      const resp = await fetch('/__api/sequences', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      });
+      const result = await resp.json().catch(() => ({}));
+      if (!resp.ok || !result.ok) throw new Error(result.error ?? `HTTP ${resp.status}`);
+      savedSequencesJson = body;
+      saved.push('sequences.json');
+    }
+    if (serializeEntities() !== savedEntitiesJson && entityLevel) {
+      // Entities this page didn't change are written as they are on disk (the Scene editor may have saved them)
+      const merged = mergeEntityDefs(entityDefs(), entitiesBaseline, await loadEntitiesAsync());
+      const res = await saveEntitiesToDisk(merged);
+      if (!res.ok) throw new Error(`entities.json: ${res.error ?? 'unknown'}`);
+      entityLevel.replaceEntityDefs(merged.map(cloneEntity));
+      entitiesBaseline = entityBaseline(merged);
+      savedEntitiesJson = serializeEntities();
+      saved.push('entities.json');
+      renderParticipantGrid();
+      renderCastBar();
+      if (selection.kind === 'participant') renderInspector();
+    }
+    setDirty(false, saved.length ? `Saved ${saved.join(' + ')}` : 'Saved');
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     statusEl.textContent = `Save failed: ${msg}`;
@@ -497,36 +538,11 @@ async function save(): Promise<void> {
 async function discard(): Promise<void> {
   flushCommit();
   if (!isDirty()) return;
-  if (!window.confirm('Discard unsaved changes to sequences and participants and reload from disk?')) return;
+  if (!window.confirm('Discard unsaved changes to sequences and base entities (participants) and reload from disk?')) return;
   try {
     await loadAll();
   } catch (err) {
     reportError('Sequences load', err instanceof Error ? err.message : String(err));
-  }
-}
-
-async function ensureCatalogPortraits(): Promise<void> {
-  if (catalogPortraits || catalogLoading) return;
-  catalogLoading = true;
-  try {
-    const resp = await fetch('/library/catalog.json');
-    if (!resp.ok) return;
-    const data = (await resp.json()) as { items?: { name?: string; url?: string; category?: string; type?: string }[] };
-    const items = Array.isArray(data.items) ? data.items : [];
-    catalogPortraits = items
-      .filter((it) => it.type === 'image' && typeof it.url === 'string')
-      .map((it) => {
-        const url = it.url!;
-        const name = it.name ?? url;
-        const isFaceset = /face|portrait|avatar/i.test(url);
-        return { name, url, category: it.category ?? '', isFaceset };
-      })
-      .sort((a, b) => Number(b.isFaceset) - Number(a.isFaceset) || a.name.localeCompare(b.name));
-    if (selection.kind === 'participant' && portraitPickerOpen) renderInspector();
-  } catch {
-    // Catalog is optional
-  } finally {
-    catalogLoading = false;
   }
 }
 
@@ -662,14 +678,15 @@ partFilterEl.addEventListener('input', () => {
   renderParticipantGrid();
 });
 
-function createAvatarContent(part: SequenceParticipantDef | undefined, emptyCls: string): HTMLElement {
-  if (part?.portrait) {
+function createAvatarContent(part: EntityDef | undefined, emptyCls: string): HTMLElement {
+  const portrait = part?.dialogue?.portrait;
+  if (part && portrait) {
     const img = document.createElement('img');
-    img.src = part.portrait;
-    img.alt = part.name;
+    img.src = portrait;
+    img.alt = speakerLabel(part);
     return img;
   }
-  return el('span', emptyCls, part ? initials(part.name) : '?');
+  return el('span', emptyCls, part ? initials(speakerLabel(part)) : '?');
 }
 
 function wireParticipantDragSource(elem: HTMLElement, participantId: string): void {
@@ -680,76 +697,41 @@ function wireParticipantDragSource(elem: HTMLElement, participantId: string): vo
   });
 }
 
+/**
+ * Participants bar: an entity browser filtered to the entities with a dialogue name or portrait, showing those (not the
+ * sprite or the entity's own name). An entity becomes one in the base entity Inspector's Dialogue section.
+ */
 function renderParticipantGrid(): void {
-  partCountEl.textContent = String(participants.length);
+  const parts = participantList();
+  partCountEl.textContent = String(parts.length);
   partGridEl.replaceChildren();
-  if (participants.length === 0) {
-    partGridEl.append(el('div', 'empty', 'No participants yet. Use + Add.'));
+  const selPartId = selection.kind === 'participant' ? selection.participantId : '';
+  // The selected entity stays listed while its fields are edited (it would vanish once both are cleared)
+  const shown = entityDefs().filter((e) => isDialogueParticipant(e) || e.id === selPartId);
+  if (shown.length === 0) {
+    partGridEl.append(el('div', 'empty', entityLevel
+      ? 'No participants yet: entities with a dialogue name or portrait (Scene editor → base entity → Dialogue) show here.'
+      : 'Loading entities...'));
     return;
   }
-  const selPartId = selection.kind === 'participant' ? selection.participantId : '';
-  for (const part of participants) {
-    if (partFilter && !part.name.toLowerCase().includes(partFilter) && !part.id.toLowerCase().includes(partFilter)) {
+  for (const part of shown) {
+    const label = speakerLabel(part);
+    if (partFilter && !label.toLowerCase().includes(partFilter) && !part.id.toLowerCase().includes(partFilter)
+      && !part.name.toLowerCase().includes(partFilter)) {
       continue;
     }
-    const tile = el('div', `eb-tile${part.id === selPartId ? ' active' : ''}${participantIdProblem(part) ? ' invalid' : ''}`);
-    tile.title = `${part.name} (${part.id})\nClick: inspect & edit · Drag onto a sequence node to assign speaker`;
+    const tile = el('div', `eb-tile${part.id === selPartId ? ' active' : ''}`);
+    if (!isDialogueParticipant(part)) tile.style.opacity = '0.45';
+    tile.title = `${label} (entity ${part.name} · ${part.id})\nClick: inspect & edit the entity · Drag onto a sequence node to assign speaker`;
     const thumb = el('div', 'eb-thumb');
     thumb.append(createAvatarContent(part, 'eb-thumb-empty'));
-    const name = el('div', 'eb-name', part.name || '(unnamed)');
+    const name = el('div', 'eb-name', label);
     tile.append(thumb, name);
     wireParticipantDragSource(tile, part.id);
     tile.addEventListener('click', () => select({ kind: 'participant', participantId: part.id }));
     partGridEl.append(tile);
   }
 }
-
-btnPartAdd.addEventListener('click', () => {
-  const id = uniqueId('npc', participants);
-  const part = createDefaultParticipant(id, `NPC ${participants.length + 1}`);
-  participants.push(part);
-  select({ kind: 'participant', participantId: part.id });
-  edited();
-});
-
-btnPartDup.addEventListener('click', () => {
-  if (selection.kind !== 'participant') return;
-  const src = findParticipant(selection.participantId);
-  if (!src) return;
-  const copy = structuredClone(src);
-  copy.name = `${src.name} copy`;
-  copy.id = uniqueId(`${src.id}_copy`, participants);
-  participants.splice(participants.indexOf(src) + 1, 0, copy);
-  select({ kind: 'participant', participantId: copy.id });
-  edited();
-});
-
-function deleteParticipant(part: SequenceParticipantDef): void {
-  const usedCount = sequences.reduce(
-    (acc, d) => acc + d.nodes.filter((n) => n.speakerId === part.id).length,
-    0,
-  );
-  if (usedCount > 0 && !window.confirm(`"${part.name}" is assigned to ${usedCount} node(s). Remove anyway?`)) {
-    return;
-  }
-  const idx = participants.indexOf(part);
-  if (idx >= 0) participants.splice(idx, 1);
-  for (const d of sequences) {
-    d.participants = d.participants.filter((id) => id !== part.id);
-    for (const n of d.nodes) {
-      if (n.speakerId === part.id) n.speakerId = '';
-    }
-  }
-  select({ kind: 'sequence' });
-  renderAll(true);
-  edited();
-}
-
-btnPartDel.addEventListener('click', () => {
-  if (selection.kind !== 'participant') return;
-  const part = findParticipant(selection.participantId);
-  if (part) deleteParticipant(part);
-});
 
 // ---------- Auxiliary Top Bar: Active Sequence Cast ----------
 
@@ -759,7 +741,7 @@ function renderCastBar(): void {
     castListEl.append(el('span', 'cast-empty', 'Select or create a sequence'));
     return;
   }
-  const validSet = new Set(participants.map((p) => p.id));
+  const validSet = new Set(entityDefs().map((p) => p.id));
   const castIds = getSequenceCastIds(activeSequence, validSet);
   if (castIds.length === 0) {
     castListEl.append(el('span', 'cast-empty', 'Drag participants onto a node (or here) to build the cast'));
@@ -772,10 +754,10 @@ function renderCastBar(): void {
     const part = findParticipant(id);
     if (!part) continue;
     const chip = el('div', `cast-chip${part.id === selPartId ? ' active' : ''}`);
-    chip.title = `${part.name} (${part.id})\nDrag onto any node to set speaker · Click to inspect`;
+    chip.title = `${speakerLabel(part)} (entity ${part.id})\nDrag onto any node to set speaker · Click to inspect`;
     const av = el('div', 'cast-avatar');
     av.append(createAvatarContent(part, 'cast-avatar-fallback'));
-    const label = el('span', undefined, part.name || part.id);
+    const label = el('span', undefined, speakerLabel(part));
     chip.append(av, label);
 
     // If pinned manually and not yet used in any node, offer an unpin × button
@@ -1132,7 +1114,10 @@ function groupDropTargets(groupId: string): string[] {
 function nodeShortLabel(id: string): string {
   const n = findNode(id);
   if (!n) return `#${id}`;
-  if (n.type === 'line' && n.speakerId) return `#${n.id} ${findParticipant(n.speakerId)?.name || n.speakerId}`;
+  if (n.type === 'line' && n.speakerId) {
+    const p = findParticipant(n.speakerId);
+    return `#${n.id} ${p ? speakerLabel(p) : n.speakerId}`;
+  }
   return `#${n.id} ${SEQUENCE_NODE_SPECS.find((s) => s.type === n.type)?.label ?? n.type}`;
 }
 
@@ -1369,7 +1354,7 @@ function buildNodeCard(node: SequenceNodeDef, starts: ReadonlySet<string>): HTML
     : el(
         'div',
         `node-speaker${part ? '' : ' unassigned'}`,
-        part ? part.name || part.id : 'Drop participant...',
+        part ? speakerLabel(part) : 'Drop participant...',
       );
   const sub = el('div', 'node-sub');
   sub.append(el('span', undefined, `#${node.id}`));
@@ -2281,6 +2266,7 @@ function makeRow(parent: HTMLElement, label: string): HTMLDivElement {
 function renderInspector(): void {
   inspectorEl.replaceChildren();
   const sel = selection;
+  if (sel.kind !== 'participant') baseInspector?.hide();
 
   if (sel.kind === 'participant') {
     const part = findParticipant(sel.participantId);
@@ -2436,9 +2422,9 @@ function renderSequenceInspector(dlg: SequenceDef): void {
   notesSec.append(notesArea);
 
   const summary = makeSection('Summary');
-  const validIds = new Set(participants.map((p) => p.id));
+  const validIds = new Set(entityDefs().map((p) => p.id));
   const cast = getSequenceCastIds(dlg, validIds)
-    .map((id) => findParticipant(id)?.name || id)
+    .map((id) => { const p = findParticipant(id); return p ? speakerLabel(p) : id; })
     .join(', ');
   summary.append(
     el('div', 'note', `Nodes: ${dlg.nodes.length}`),
@@ -2486,23 +2472,27 @@ function renderNodeInspector(dlg: SequenceDef, node: SequenceNodeDef): void {
   const spkSel = el('select');
   spkSel.append(new Option('(Unassigned)', ''));
 
-  const validIds = new Set(participants.map((p) => p.id));
+  const validIds = new Set(entityDefs().map((p) => p.id));
   const castIds = new Set(getSequenceCastIds(dlg, validIds));
   if (castIds.size > 0) {
     const grpCast = document.createElement('optgroup');
     grpCast.label = 'In this sequence';
     for (const id of castIds) {
       const p = findParticipant(id);
-      if (p) grpCast.append(new Option(p.name || p.id, p.id));
+      if (p) grpCast.append(new Option(speakerLabel(p), p.id));
     }
     spkSel.append(grpCast);
   }
-  const others = participants.filter((p) => !castIds.has(p.id));
+  const others = participantList().filter((p) => !castIds.has(p.id));
   if (others.length > 0) {
     const grpAll = document.createElement('optgroup');
     grpAll.label = castIds.size > 0 ? 'Other participants' : 'Participants';
-    for (const p of others) grpAll.append(new Option(p.name || p.id, p.id));
+    for (const p of others) grpAll.append(new Option(speakerLabel(p), p.id));
     spkSel.append(grpAll);
+  }
+  // A speaker that is no entity any more stays visible as such
+  if (node.speakerId && !findParticipant(node.speakerId)) {
+    spkSel.append(new Option(`${node.speakerId} (missing entity)`, node.speakerId));
   }
   spkSel.value = node.speakerId;
   spkSel.addEventListener('change', () => {
@@ -2671,169 +2661,23 @@ function buildTargetLinkRow(dlg: SequenceDef, srcNode: SequenceNodeDef, slotKey:
   return r;
 }
 
-function renderParticipantInspector(part: SequenceParticipantDef): void {
-  const btnDel = el('button', 'dbg-btn mini', 'Delete');
-  btnDel.addEventListener('click', () => deleteParticipant(part));
-  const general = makeSection('Participant', btnDel);
-
-  const nameInput = el('input');
-  nameInput.type = 'text';
-  nameInput.value = part.name;
-  nameInput.addEventListener('input', () => {
-    part.name = nameInput.value;
-    renderParticipantGrid();
-    renderCastBar();
-    renderGraph();
-    edited();
-  });
-  makeRow(general, 'Name').append(nameInput);
-
-  const idInput = el('input');
-  idInput.type = 'text';
-  idInput.value = part.id;
-  const idErr = el('div', 'note error');
-  const syncIdErr = () => {
-    const prob = participantIdProblem(part);
-    idErr.textContent = prob ?? '';
-    idErr.style.display = prob ? '' : 'none';
-  };
-  syncIdErr();
-  idInput.addEventListener('change', () => {
-    const nextId = idInput.value.trim();
-    const oldId = part.id;
-    if (!nextId || nextId === oldId) {
-      idInput.value = oldId;
-      return;
-    }
-    part.id = nextId;
-    if (!participantIdProblem(part)) {
-      // Keep every reference across all sequences intact when renaming an id
-      for (const d of sequences) {
-        d.participants = d.participants.map((p) => (p === oldId ? nextId : p));
-        for (const n of d.nodes) {
-          if (n.speakerId === oldId) n.speakerId = nextId;
-        }
-      }
-      selection = { kind: 'participant', participantId: nextId };
-    }
-    syncIdErr();
-    renderParticipantGrid();
-    renderCastBar();
-    renderGraph();
-    edited();
-  });
-  makeRow(general, 'Id').append(idInput);
-  general.append(idErr);
-
-  // Portrait section + CC0 library Faceset picker
-  const portraitSec = makeSection('Portrait');
-  const hero = el('div', 'portrait-hero');
-  const box = el('div', 'portrait-box');
-  box.append(createAvatarContent(part, 'eb-thumb-empty'));
-
-  const heroControls = el('div', undefined);
-  heroControls.style.flex = '1';
-  heroControls.style.display = 'flex';
-  heroControls.style.flexDirection = 'column';
-  heroControls.style.gap = '6px';
-
-  const urlInput = el('input');
-  urlInput.type = 'text';
-  urlInput.placeholder = '/library/.../Faceset.png';
-  urlInput.value = part.portrait;
-
-  const refreshPortraitVisuals = () => {
-    box.replaceChildren(createAvatarContent(part, 'eb-thumb-empty'));
-    renderParticipantGrid();
-    renderCastBar();
-    renderGraph();
-  };
-
-  urlInput.addEventListener('input', () => {
-    part.portrait = urlInput.value.trim();
-    refreshPortraitVisuals();
-    edited();
-  });
-
-  const btnRow = el('div', 'btn-row');
-  const btnBrowse = el('button', `dbg-btn mini${portraitPickerOpen ? ' active' : ''}`, portraitPickerOpen ? 'Hide library' : 'Browse facesets...');
-  btnBrowse.addEventListener('click', () => {
-    portraitPickerOpen = !portraitPickerOpen;
-    if (portraitPickerOpen) void ensureCatalogPortraits();
-    renderInspector();
-  });
-  const btnClear = el('button', 'dbg-btn mini', 'Clear');
-  btnClear.addEventListener('click', () => {
-    part.portrait = '';
-    urlInput.value = '';
-    refreshPortraitVisuals();
-    if (portraitPickerOpen) renderInspector();
-    edited();
-  });
-  btnRow.append(btnBrowse, btnClear);
-  heroControls.append(urlInput, btnRow);
-  hero.append(box, heroControls);
-  portraitSec.append(hero);
-
-  if (portraitPickerOpen) {
-    void ensureCatalogPortraits();
-    const picker = el('div', 'portrait-picker');
-    const search = el('input', 'dbg-input');
-    search.type = 'text';
-    search.placeholder = 'Search facesets or sprites...';
-    search.value = portraitSearch;
-
-    const grid = el('div', 'portrait-grid');
-    const populateGrid = () => {
-      grid.replaceChildren();
-      if (!catalogPortraits) {
-        grid.append(el('div', 'note', 'Loading catalog...'));
-        return;
-      }
-      const q = portraitSearch.trim().toLowerCase();
-      const matches = catalogPortraits
-        .filter((it) => (q ? it.name.toLowerCase().includes(q) || it.url.toLowerCase().includes(q) : it.isFaceset))
-        .slice(0, 96);
-      if (matches.length === 0) {
-        grid.append(el('div', 'note', 'No matching images.'));
-        return;
-      }
-      for (const it of matches) {
-        const opt = el('div', `portrait-opt${part.portrait === it.url ? ' active' : ''}`);
-        const shortName = it.url.split('/').slice(-2).join('/').replace(/\/Faceset/i, '');
-        opt.title = `${shortName}\n${it.url}`;
-        const img = document.createElement('img');
-        img.src = it.url;
-        img.loading = 'lazy';
-        opt.append(img, el('span', undefined, shortName));
-        opt.addEventListener('click', () => {
-          part.portrait = it.url;
-          urlInput.value = it.url;
-          refreshPortraitVisuals();
-          grid.querySelectorAll('.portrait-opt.active').forEach((x) => x.classList.remove('active'));
-          opt.classList.add('active');
-          edited();
-        });
-        grid.append(opt);
-      }
-    };
-    search.addEventListener('input', () => {
-      portraitSearch = search.value;
-      populateGrid();
-    });
-    populateGrid();
-    picker.append(search, grid);
-    portraitSec.append(picker);
-  }
-
-  // Usage summary
-  const usedDlgs = sequences.filter((d) => d.participants.includes(part.id) || d.nodes.some((n) => n.speakerId === part.id));
-  const usedNodes = sequences.reduce((acc, d) => acc + d.nodes.filter((n) => n.speakerId === part.id).length, 0);
-  const usageSec = makeSection('Usage');
-  usageSec.append(
-    el('div', 'note', `Assigned to ${usedNodes} node(s) across ${usedDlgs.length} sequence(s).`),
-    el('div', 'note', 'Drag this participant from the bottom bar onto any sequence node to assign them as speaker.'),
-  );
+/**
+ * A participant is a base entity: the Inspector shows the same base entity view as the Scene editor's (its Dialogue
+ * section has the name and portrait). Edits change the shared definition; Save writes them to entities.json.
+ */
+function renderParticipantInspector(part: EntityDef): void {
+  if (!entityLevel || !entityBatcher) return;
+  baseInspector ??= new BaseEntityInspector(entityLevel, entityBatcher, {
+    onEdited: () => edited(),
+    changed: () => {
+      renderParticipantGrid();
+      renderCastBar();
+      renderGraph();
+    },
+  }, undefined, () => sequences.map((d) => ({ id: d.id, name: d.name })));
+  const host = el('div');
+  inspectorEl.append(host);
+  baseInspector.show(host, part);
 }
 
 // ---------- Scene Backdrop & Map Picking ----------
@@ -3356,7 +3200,36 @@ async function refreshDeclaredVariables(render = true): Promise<void> {
   renderSequenceList();
   if (!isTextEditing(document.activeElement)) renderInspector();
 }
-window.addEventListener('focus', () => void refreshDeclaredVariables());
+window.addEventListener('focus', () => {
+  void refreshDeclaredVariables();
+  void refreshEntities();
+});
+
+/**
+ * Picks up base entities created, renamed or deleted in the Scene editor (on window focus); the dialogue fields edited
+ * here are kept, new entities bring theirs from disk.
+ */
+async function refreshEntities(): Promise<void> {
+  // Unsaved entity edits here stay as they are (Save merges them with the file)
+  if (!history || !entityLevel || isSimulating() || serializeEntities() !== savedEntitiesJson) return;
+  const fresh = await loadEntitiesAsync().catch(() => null);
+  if (!fresh || JSON.stringify(fresh) === savedEntitiesJson || serializeEntities() !== savedEntitiesJson) return;
+  entityLevel.replaceEntityDefs(fresh);
+  entitiesBaseline = entityBaseline(entityDefs());
+  savedEntitiesJson = serializeEntities();
+  // Undo steps hold the old definitions: they all take the new ones (undo / redo keep acting on the sequences)
+  const entitiesNow = entityDefs();
+  history.map((e) => {
+    const snap = JSON.parse(e.json) as { sequences: unknown };
+    return { ...e, json: JSON.stringify({ sequences: snap.sequences, entities: entitiesNow }) };
+  });
+  selection = validateSelection(selection);
+  renderParticipantGrid();
+  renderCastBar();
+  renderGraph();
+  renderInspector();
+  syncToolbar();
+}
 
 /** Value of the variable `ref` in the editor's simulation (defaults before any run). */
 function simValue(dlg: SequenceDef, ref: string): number {
@@ -3851,7 +3724,11 @@ function startSimulation(): void {
   endPick(false);
   closeSpawnMenu();
   // The graph as it is now (editing is locked anyway)
-  hud.setData(parseSequencesFile(JSON.parse(serialize())), textStyles);
+  hud.speakerOf = (id) => {
+    const d = findParticipant(id)?.dialogue;
+    return d ? { id, name: d.name.trim(), portrait: d.portrait } : undefined;
+  };
+  hud.setData(parseSequencesFile(JSON.parse(serializeSequences())), textStyles);
   hud.actions = {
     runAction: (_d, node) => world.runSequenceAction(node),
     isEntityDead: (_d, uid) => world.isDead(uid),

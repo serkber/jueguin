@@ -101,7 +101,6 @@ export class SequencePlayer {
   private readonly portraitLoading = new Set<string>();
 
   private sequences = new Map<string, SequenceDef>();
-  private participants = new Map<string, SequenceParticipantDef>();
   private styles = new Map<string, TextStyleDef>();
   private readonly fallbackStyle = defaultTextStyle(DEFAULT_DIALOGUE_TEXT_STYLE, 'Dialogue');
 
@@ -126,6 +125,8 @@ export class SequencePlayer {
   private revealSkippedAt = 0;
   private choiceIndex = 0;
   private lastRevealTotal = 0;
+  /** Speaker of a line / decision by its `speakerId` (an entity with dialogue fields); set by the game / editor. */
+  speakerOf: (id: string) => SequenceParticipantDef | undefined = () => undefined;
   /** Set by the game to run action nodes; without it they are skipped. */
   actions: SequenceActions | null = null;
   /** Node started / finished (the Sequence editor's simulation highlights them). */
@@ -183,11 +184,12 @@ export class SequencePlayer {
 
   setData(file: SequencesFile, textStyles: readonly TextStyleDef[]): void {
     this.sequences = new Map(file.sequences.map((d) => [d.id, d]));
-    this.participants = new Map(file.participants.map((p) => [p.id, p]));
     this.styles = new Map(textStyles.map((s) => [s.id, s]));
 
-    for (const p of file.participants) {
-      if (p.portrait) this.ensurePortrait(p.portrait);
+    const speakerIds = new Set(file.sequences.flatMap((d) => d.nodes.map((n) => n.speakerId).filter(Boolean)));
+    for (const id of speakerIds) {
+      const portrait = this.speakerOf(id)?.portrait;
+      if (portrait) this.ensurePortrait(portrait);
     }
     for (const s of textStyles) {
       void this.ensureTextRenderer(s.font || DEFAULT_TEXT_FONT);
@@ -336,7 +338,7 @@ export class SequencePlayer {
 
     const style = this.resolveStyle(node.textStyle);
     void this.ensureTextRenderer(style.font || DEFAULT_TEXT_FONT);
-    const speaker = node.speakerId ? this.participants.get(node.speakerId) : undefined;
+    const speaker = node.speakerId ? this.speakerOf(node.speakerId) : undefined;
     if (speaker?.portrait) this.ensurePortrait(speaker.portrait);
   }
 
@@ -462,7 +464,7 @@ export class SequencePlayer {
     const boxX = Math.round((screenW - boxW) * 0.5);
     const maxBoxH = Math.round(screenH * MAX_BOX_HEIGHT_FRAC);
 
-    const speaker = node.speakerId ? this.participants.get(node.speakerId) : undefined;
+    const speaker = node.speakerId ? this.speakerOf(node.speakerId) : undefined;
     const portraitTex = speaker?.portrait ? this.ensurePortrait(speaker.portrait) : null;
     const showPortraitBox = !!(this.littleBoxTex && portraitTex);
     const speakerName = speaker?.name?.trim() ?? '';
