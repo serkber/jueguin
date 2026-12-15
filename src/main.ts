@@ -299,12 +299,15 @@ async function main() {
 
   let last = performance.now();
   let elapsed = 0;
+  // Shader clock (god ray dust, glow pulse): keeps running while the editor is stopped, so effects animate at edit time
+  let fxTime = 0;
 
   function frame(now: number) {
     if (disposed) return;
 
     const dt = Math.min((now - last) / 1000, 0.1);
     last = now;
+    fxTime += dt;
 
     if (!session || session.simulating) {
       elapsed += dt;
@@ -335,7 +338,7 @@ async function main() {
       cameraX: camera.x,
       cameraY: camera.y,
       zoom: physicalZoom,
-      time: elapsed,
+      time: fxTime,
       pixelSnap: camera.pixelSnap,
       clearColor: { r: 0.11, g: 0.18, b: 0.13, a: 1 },
     });

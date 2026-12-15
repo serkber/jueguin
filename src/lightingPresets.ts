@@ -1,4 +1,5 @@
-import type { GodrayBlend, LightingSettings } from './spriteBatcher';
+import type { LightingSettings } from './spriteBatcher';
+import { cloneFog, cloneFogShadow, DEFAULT_FOG, DEFAULT_SCENE_FOG_SHADOW, normalizeFog, normalizeFogShadow } from './fog';
 
 export interface LightingPreset {
   id: string;
@@ -35,7 +36,8 @@ export function cloneLightingSettings(s: LightingSettings): LightingSettings {
     ambientColor: [s.ambientColor[0], s.ambientColor[1], s.ambientColor[2]],
     lightColor: [s.lightColor[0], s.lightColor[1], s.lightColor[2]],
     shadowColor: [s.shadowColor[0], s.shadowColor[1], s.shadowColor[2]],
-    godrayColor: s.godrayColor ? [s.godrayColor[0], s.godrayColor[1], s.godrayColor[2]] : rgb255(255, 255, 255),
+    fog: normalizeFog(s.fog),
+    fogShadow: normalizeFogShadow(s.fogShadow, DEFAULT_SCENE_FOG_SHADOW),
   };
 }
 
@@ -69,17 +71,8 @@ export const DEFAULT_LIGHTING_SETTINGS: LightingSettings = {
   pixelQuantize: false,
   showRawMask: false,
   // God rays: new feature, off unless a scene / preset turns them on
-  godraysEnabled: false,
-  godrayMode: 'silhouette',
-  godrayBlend: 'alpha',
-  godrayColor: rgb255(255, 255, 255), // tint over each light's own color (white = the lights' colors as they are)
-  godrayAlpha: 0.3,
-  godrayHeight: 96,
-  godrayBlur: 3,
-  godrayDust: 0.5,
-  godrayInvert: false,
-  godrayAlign: 'shadow',
-  godrayAngle: 0,
+  fog: cloneFog(DEFAULT_FOG),
+  fogShadow: cloneFogShadow(DEFAULT_SCENE_FOG_SHADOW), // the scene light's fog shadows (entity lights carry their own)
 };
 
 export const BUILTIN_LIGHTING_PRESETS: LightingPreset[] = [
@@ -170,22 +163,27 @@ export function normalizeLightingSettings(raw: Partial<LightingSettings> | null 
   if (!raw || typeof raw !== 'object') return base;
   const color = (v: unknown, fallback: [number, number, number]): [number, number, number] =>
     Array.isArray(v) && v.length >= 3 ? [Number(v[0]), Number(v[1]), Number(v[2])] : [...fallback];
+  // Older god ray fields (replaced by the fog) are read below, not carried over
+  const rest = { ...raw } as Record<string, unknown>;
+  for (const key of LEGACY_GODRAY_KEYS) delete rest[key];
   return {
     ...base,
-    ...raw,
+    ...(rest as Partial<LightingSettings>),
     ambientColor: color(raw.ambientColor, base.ambientColor),
     lightColor: color(raw.lightColor, base.lightColor),
     shadowColor: color(raw.shadowColor, base.shadowColor),
-    godrayColor: color(raw.godrayColor, base.godrayColor),
-    godrayMode: raw.godrayMode === 'blur' || raw.godrayMode === 'volumetric' ? raw.godrayMode : 'silhouette',
-    godrayAlign: raw.godrayAlign === 'ray' ? 'ray' : 'shadow',
-    godrayBlend: (['alpha', 'additive', 'screen', 'multiply'] as GodrayBlend[]).includes(raw.godrayBlend as GodrayBlend)
-      ? raw.godrayBlend as GodrayBlend
-      : 'alpha',
+    // Older files had god rays instead (godraysEnabled / godrayBlur carry over to the fog)
+    fog: normalizeFog(raw.fog, raw as unknown as Record<string, unknown>),
+    fogShadow: normalizeFogShadow(raw.fogShadow, DEFAULT_SCENE_FOG_SHADOW),
     showNormals: false,
     showRawMask: false,
   };
 }
+
+const LEGACY_GODRAY_KEYS = [
+  'godraysEnabled', 'godrayBlend', 'godrayBlur', 'godray',
+  'godrayMode', 'godrayColor', 'godrayAlpha', 'godrayHeight', 'godrayDust', 'godrayInvert', 'godrayAlign', 'godrayAngle',
+];
 
 /** Copy of `s` fit for storing in a preset or scene file (debug views off). */
 export function storableLightingSettings(s: LightingSettings): LightingSettings {

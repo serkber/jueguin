@@ -8,6 +8,7 @@ import type { TextureInfo } from './gpu';
 import { reportError } from './errorOverlay';
 import { preprocessWgsl } from './wgslPreprocessor';
 import { cloneLightingSettings, DEFAULT_LIGHTING_SETTINGS } from './lightingPresets';
+import { FOG_PARAM_FLOATS, FOG_SHADOW_FLOATS, writeFogParams, writeFogShadow, type FogSettings, type FogShadow } from './fog';
 
 export type BlendMode = 'alpha' | 'additive' | 'max' | 'replace';
 export type DepthMode = 'none' | 'read-write' | 'read-only' | 'always';
@@ -32,7 +33,7 @@ export interface LightCommand {
   shadowColor?: [number, number, number];
   shadowIntensity?: number;
   castShadow?: boolean;         // default: true
-  godRays?: boolean;            // casts god rays (default: true)
+  fogShadow?: FogShadow;        // this light's fog shadows (fog.ts; default: none)
 }
 
 export interface SpriteCommand {
@@ -106,28 +107,12 @@ export interface LightingSettings {
   pixelQuantize: boolean;
   showRawMask: boolean;         // [__DEBUG__ only]
 
-  // God rays (light shafts, godrays.wgsl); drawn only with lighting on
-  godraysEnabled: boolean;
-  godrayMode: GodrayMode;
-  godrayBlend: GodrayBlend;     // how the rays are blended over the frame
-  godrayColor: [number, number, number]; // RGB [0..1] of the rays
-  godrayAlpha: number;          // opacity of the rays where fully on (0..1)
-  godrayHeight: number;         // air column height (volumetric) / ray length (blur, silhouette), world px (8..240)
-  godrayBlur: number;           // final softening radius, world px (0..16)
-  godrayDust: number;           // 0..1 drifting dust noise that breaks the air into shafts (volumetric / blur)
-  godrayInvert: boolean;        // draw the other part (silhouette: the objects' streaks instead of the light)
-  godrayAlign: GodrayAlign;     // silhouette smear direction
-  godrayAngle: number;          // silhouette smear direction offset, degrees (clockwise on screen)
+  // Fog (fog.ts, godrays.wgsl): noise layer lit by the lights, erased by the lights' fog shadows
+  fog: FogSettings;
+  fogShadow: FogShadow;         // the scene light's fog shadows (entity lights carry their own)
 }
 
-/**
- * `volumetric`: lit air from the shadow atlas, shafts stop at the occluders' tops. `blur`: shadow atlas smeared along
- * the light. `silhouette`: the casters' screen silhouettes smeared along the light (no shadow atlas).
- */
-export type GodrayMode = 'volumetric' | 'blur' | 'silhouette';
 export type GodrayBlend = 'alpha' | 'additive' | 'screen' | 'multiply';
-/** Silhouette smear direction: `shadow` = along the ground shadows, `ray` = along the 3D light ray as seen on screen. */
-export type GodrayAlign = 'shadow' | 'ray';
 export const GODRAY_BLENDS: readonly GodrayBlend[] = ['alpha', 'additive', 'screen', 'multiply'];
 
 export interface DrawCallRecord {
@@ -232,7 +217,7 @@ interface GodrayResources {
   compositePipelines: Record<GodrayBlend, GPURenderPipeline>;
   paramsBuffer: GPUBuffer;
   paramsData: Float32Array<ArrayBuffer>;
-  lightMaskBuffer: GPUBuffer;         // per light: 1 = casts god rays (LightCommand.godRays), 0 = not
+  lightMaskBuffer: GPUBuffer;         // per light fog shadow (fog.ts writeFogShadow)
   lightMaskData: Float32Array<ArrayBuffer>;
   linearSampler: GPUSampler;
   target: GPUTexture | null;          // half-res ray amount (GODRAY_FORMAT)
@@ -243,8 +228,8 @@ interface GodrayResources {
   group1: GPUBindGroup | null;        // null = rebuild (target changed)
 }
 
-/** GodrayParams in godrays.wgsl: mode, alpha, height, dust, color.rgb + blend, blur, invert, align, angle. */
-const GODRAY_PARAM_FLOATS = 12;
+/** FogParams in godrays.wgsl (fog.ts writeFogParams). */
+const GODRAY_PARAM_FLOATS = FOG_PARAM_FLOATS;
 
 const WHITE_TINT: [number, number, number, number] = [1, 1, 1, 1];
 const FULL_SPAN_X: [number, number] = [0, 1];
@@ -598,8 +583,8 @@ export class SpriteBatcher {
 
   /**
    * Enables god rays (drawn when `lighting.godraysEnabled` and shadows are on). `code` = godrays.wgsl: `fs_rays`
-   * renders the lit-air amount at half resolution (from the shadow atlases, or from the casters' silhouettes drawn by
-   * `silhouetteCode` = godray_silhouette.wgsl), `fs_composite` blurs it and blends it onto the frame.
+   * renders the ray amount at half resolution from the casters' silhouettes drawn by
+   * `silhouetteCode` = godray_silhouette.wgsl, `fs_composite` blurs it and blends it onto the frame.
    */
   registerGodrays(rawCode: string, silhouetteCode: string): void {
     const device = this.device;
@@ -620,8 +605,6 @@ export class SpriteBatcher {
       entries: [
         { binding: 0, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
         { binding: 1, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'read-only-storage' } },
-        { binding: 2, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
-        { binding: 3, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
         { binding: 4, visibility: GPUShaderStage.FRAGMENT, sampler: { type: 'filtering' } },
         { binding: 5, visibility: GPUShaderStage.FRAGMENT, buffer: { type: 'uniform' } },
         { binding: 6, visibility: GPUShaderStage.FRAGMENT, texture: { sampleType: 'float' } },
@@ -687,11 +670,11 @@ export class SpriteBatcher {
       }),
       paramsData: new Float32Array(GODRAY_PARAM_FLOATS),
       lightMaskBuffer: device.createBuffer({
-        label: `godrays-light-mask(${MAX_LIGHTS})`,
-        size: MAX_LIGHTS * 4,
+        label: `godrays-lights(${MAX_LIGHTS})`,
+        size: MAX_LIGHTS * FOG_SHADOW_FLOATS * 4,
         usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST,
       }),
-      lightMaskData: new Float32Array(MAX_LIGHTS),
+      lightMaskData: new Float32Array(MAX_LIGHTS * FOG_SHADOW_FLOATS),
       linearSampler: device.createSampler({ label: 'godrays-linear', magFilter: 'linear', minFilter: 'linear' }),
       target: null,
       targetView: null,
@@ -703,7 +686,7 @@ export class SpriteBatcher {
   }
 
   /** Half-resolution god ray targets and their bind groups, (re)created when the screen or the atlases change. */
-  private ensureGodrayResources(screenW: number, screenH: number, mask: TextureInfo, blurred: TextureInfo): GodrayResources {
+  private ensureGodrayResources(screenW: number, screenH: number): GodrayResources {
     const gr = this.godrays!;
     const w = Math.max(1, Math.ceil(screenW / 2));
     const h = Math.max(1, Math.ceil(screenH / 2));
@@ -734,8 +717,6 @@ export class SpriteBatcher {
         entries: [
           { binding: 0, resource: { buffer: this.globalsBuffer } },
           { binding: 1, resource: { buffer: this.lightsBuffer } },
-          { binding: 2, resource: mask.view },
-          { binding: 3, resource: blurred.view },
           { binding: 4, resource: this.sampler },
           { binding: 5, resource: { buffer: gr.paramsBuffer } },
           { binding: 6, resource: gr.silhouetteView! },
@@ -1069,6 +1050,7 @@ export class SpriteBatcher {
       shadowIntensity: lt.directEnabled ? lt.shadowIntensity : 0,
       // Kept casting even when disabled: light 0's shadow tile also carries the ground contact AO
       castShadow: true,
+      fogShadow: lt.fogShadow,
     };
 
     const allLights: LightCommand[] = [primaryLight, ...this.extraLights];
@@ -1515,32 +1497,26 @@ export class SpriteBatcher {
       }
     }
 
-    // 8b. God rays, half resolution (shadow atlases or caster silhouettes); blended onto the frame after Pass 3
+    // 8b. Fog, half resolution (noise lit by the lights, erased by the caster silhouettes smeared along each light with
+    //     fog shadows); blended onto the frame after Pass 3
     const showsAtlasPreview = __DEBUG__ && (lt.showRawMask || (maxStep >= 1 && maxStep <= p1Count + p2Count));
-    const godrays = this.godrays && useShadows && targets && lt.godraysEnabled && lt.godrayAlpha > 0 &&
+    const godrays = this.godrays && lt.fog.enabled &&
       !showsAtlasPreview
-      ? this.ensureGodrayResources(params.screenW, params.screenH, targets.mask, targets.blurred)
+      ? this.ensureGodrayResources(params.screenW, params.screenH)
       : null;
     if (godrays) {
       const p = godrays.paramsData;
-      p[0] = lt.godrayMode === 'silhouette' ? 2 : lt.godrayMode === 'blur' ? 1 : 0;
-      p[1] = lt.godrayAlpha;
-      p[2] = Math.max(1, Math.min(250, lt.godrayHeight));
-      p[3] = lt.godrayDust;
-      p[4] = lt.godrayColor[0];
-      p[5] = lt.godrayColor[1];
-      p[6] = lt.godrayColor[2];
-      p[7] = Math.max(0, GODRAY_BLENDS.indexOf(lt.godrayBlend));
-      p[8] = Math.max(0, lt.godrayBlur);
-      p[9] = lt.godrayInvert ? 1 : 0;
-      p[10] = lt.godrayAlign === 'ray' ? 1 : 0;
-      p[11] = (lt.godrayAngle * Math.PI) / 180;
+      writeFogParams(p, lt.fog);
       this.device.queue.writeBuffer(godrays.paramsBuffer, 0, p);
-      for (let li = 0; li < lightCount; li++) godrays.lightMaskData[li] = allLights[li].godRays === false ? 0 : 1;
-      this.device.queue.writeBuffer(godrays.lightMaskBuffer, 0, godrays.lightMaskData, 0, lightCount);
+      let anyFogShadow = false;
+      for (let li = 0; li < lightCount; li++) {
+        writeFogShadow(godrays.lightMaskData, li, allLights[li].fogShadow);
+        if (godrays.lightMaskData[li * FOG_SHADOW_FLOATS] > 0) anyFogShadow = true;
+      }
+      this.device.queue.writeBuffer(godrays.lightMaskBuffer, 0, godrays.lightMaskData, 0, lightCount * FOG_SHADOW_FLOATS);
 
-      // Silhouette mode: the shadow casters' screen silhouettes (one draw per run of casters sharing a texture)
-      if (lt.godrayMode === 'silhouette') {
+      // The shadow casters' screen silhouettes (one draw per run of casters sharing a texture)
+      {
         const silPass = encoder.beginRenderPass({
           label: 'godrays-silhouette',
           colorAttachments: [{
@@ -1551,7 +1527,7 @@ export class SpriteBatcher {
           }],
         });
         const silPipe = this.pipelines.get('godray-silhouette');
-        if (silPipe) {
+        if (silPipe && anyFogShadow) {
           silPass.setPipeline(silPipe.gpuPipeline);
           silPass.setBindGroup(0, this.pass12Group0BindGroup);
           let runStart = -1;
@@ -1668,13 +1644,13 @@ export class SpriteBatcher {
     }
     pass3.end();
 
-    // 10. God rays composite: blurred upscale of the half-res ray amount, blended in the god ray color (godrayBlend)
+    // 10. Fog composite: blurred upscale of the half-res fog, alpha-blended over the frame
     if (godrays) {
       const compositePass = encoder.beginRenderPass({
         label: 'godrays-composite',
         colorAttachments: [{ view: mainTargetView, loadOp: 'load', storeOp: 'store' }],
       });
-      compositePass.setPipeline(godrays.compositePipelines[lt.godrayBlend] ?? godrays.compositePipelines.alpha);
+      compositePass.setPipeline(godrays.compositePipelines.alpha); // fog: alpha blend for now
       compositePass.setBindGroup(0, godrays.group0!);
       compositePass.setBindGroup(1, godrays.group1!);
       compositePass.draw(3);

@@ -46,6 +46,7 @@ import {
   type FacingDir,
 } from './entities';
 import { EntityPreviewViewport, type PreviewEditMode } from './entityPreviewViewport';
+import { fogShadowHtml, wireFogShadow } from './fog';
 import { sheetImage } from './entityThumbs';
 import type { VillageLevel } from './level';
 import type { SpriteBatcher, VolumeShape } from './spriteBatcher';
@@ -656,9 +657,10 @@ export class BaseEntityInspector {
         ${slider('flickerSpeed', 'Flicker Hz', 0.5, 20, 0.5, 1)}
         <label class="chk-row"><input type="checkbox" data-li="${li}" data-lk="glow"${l.glow ? ' checked' : ''} /><span>Glow orb</span></label>
         ${slider('glowSize', 'Glow size', 2, 48, 1, 0)}
-        <label class="chk-row" title="This light casts god rays when the scene has them on (Lighting → God Rays)"><input type="checkbox" data-li="${li}" data-lk="godRays"${l.godRays ? ' checked' : ''} /><span>God rays</span></label>
         <label class="chk-row" title="Each shadow-casting light costs one shadow-atlas tile"><input type="checkbox" data-li="${li}" data-lk="castShadow"${l.castShadow ? ' checked' : ''} /><span>Cast shadows</span></label>
         ${slider('shadowIntensity', 'Shadow int.', 0, 1.5, 0.05, 2)}
+        <label class="chk-row" title="Fog shadows: the shadow casters' silhouettes, smeared along this light, remove fog (when the scene has Fog on). Each one costs a smear per pixel."><input type="checkbox" data-lfog="${li}"${l.fogShadow.enabled ? ' checked' : ''} /><span>Affects fog</span></label>
+        <div data-fs-root="${li}"${l.fogShadow.enabled ? '' : ' style="display:none"'}>${fogShadowHtml(l.fogShadow)}</div>
       </div>`;
   }
 
@@ -707,6 +709,18 @@ export class BaseEntityInspector {
         if (this.editMode === 'light' && this.selectedLight < 0) this.editMode = null;
         this.edited(false);
         this.render();
+      });
+    }
+    // Each light's fog shadows (fog.ts), live; the options show only while "Affects fog" is ticked
+    for (const root of el.querySelectorAll<HTMLElement>('[data-fs-root]')) {
+      const li = Number(root.dataset.fsRoot);
+      wireFogShadow(root, () => def.lights?.[li]?.fogShadow, () => this.edited(false));
+      el.querySelector<HTMLInputElement>(`input[data-lfog="${li}"]`)?.addEventListener('change', (e) => {
+        const on = (e.target as HTMLInputElement).checked;
+        const l = def.lights?.[li];
+        if (l) l.fogShadow.enabled = on;
+        root.style.display = on ? '' : 'none';
+        this.edited(false);
       });
     }
     for (const input of el.querySelectorAll<HTMLInputElement>('input[data-lk]')) {
