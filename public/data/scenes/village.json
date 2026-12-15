@@ -109,7 +109,7 @@
   ],
   "variables": [{ "name": "pigKilled", "value": 0 }, { "name": "piggyCameBack", "value": 0 }],
   "entities": [
-    { "entity": "player", "uid": "player-1", "x": 485.67, "y": 213.33 },
+    { "entity": "player", "uid": "player-1", "x": 268.91, "y": 226.47 },
     { "entity": "cabinWood", "uid": "cabinWood-1", "x": 160, "y": 168 },
     { "entity": "cottageMoss", "uid": "cottageMoss-1", "x": 376, "y": 168 },
     { "entity": "stoneArch", "uid": "stoneArch-1", "x": 280.4, "y": 73.13 },
@@ -582,7 +582,7 @@
       "lightIntensity": 1,
       "shadowColor": [0.27450980392156865, 0.403921568627451, 0.7647058823529411],
       "shadowIntensity": 1,
-      "sunAngleDeg": 144,
+      "sunAngleDeg": 44,
       "sunLength": 0.65,
       "pointLightX": 272,
       "pointLightY": 195,
@@ -592,17 +592,18 @@
       "volumeDepthScale": 1,
       "pixelQuantize": false,
       "showRawMask": false,
-      "godraysEnabled": true,
-      "godrayMode": "silhouette",
-      "godrayBlend": "screen",
-      "godrayColor": [1, 0.9254901960784314, 0.7450980392156863],
-      "godrayAlpha": 0.55,
-      "godrayHeight": 56,
-      "godrayBlur": 1.5,
-      "godrayDust": 0,
-      "godrayInvert": false,
-      "godrayAlign": "shadow",
-      "godrayAngle": 0
+      "fog": {
+        "enabled": true,
+        "color": [0.86, 0.9, 1],
+        "opacity": 0.35,
+        "blur": 1.5,
+        "noise": 0.6,
+        "noiseSpeed": 0.3,
+        "noiseSize": 96,
+        "noiseAspect": 4,
+        "noiseScroll": [8, 0]
+      },
+      "fogShadow": { "enabled": true, "erase": 0.65, "length": 64, "align": "shadow", "angle": -1 }
     }
   }
 }
