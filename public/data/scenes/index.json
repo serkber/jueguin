@@ -1,5 +1,6 @@
 [
   { "id": "village", "name": "Abandoned Village" },
   { "id": "preview", "name": "Preview (3 Props)" },
-  { "id": "new-scene", "name": "New Scene" }
+  { "id": "new-scene", "name": "New Scene" },
+  { "id": "new-scene-2", "name": "SceneTest" }
 ]
