@@ -92,6 +92,15 @@ function folderFs(root: FileSystemDirectoryHandle): ProjectFs {
       if (dir) for await (const entry of dir.values()) if (entry.kind === 'file') names.push(entry.name);
       return names;
     },
+    async deleteFile(rel) {
+      const segments = splitPath(rel);
+      const dir = await dirAt(root, segments.slice(0, -1), false);
+      try {
+        await dir?.removeEntry(segments[segments.length - 1]);
+      } catch (err) {
+        if ((err as DOMException)?.name !== 'NotFoundError') throw err;
+      }
+    },
   };
 }
 

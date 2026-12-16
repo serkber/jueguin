@@ -16,6 +16,8 @@ export interface ProjectFs {
   writeBytes(rel: string, bytes: Uint8Array): Promise<void>;
   /** File names (not folders) directly inside `rel`, or [] if the folder does not exist. */
   listFiles(rel: string): Promise<string[]>;
+  /** Deletes a file; does nothing if it does not exist. */
+  deleteFile(rel: string): Promise<void>;
 }
 
 export interface ProjectApiResponse {
@@ -149,6 +151,20 @@ export async function handleProjectApi(
         if (entry) entry.name = name;
         else list.push({ id, name });
         await pfs.writeText(indexRel, `${formatJson(list)}\n`);
+        return ok();
+      }
+
+      // POST ?id=<id>: deletes the scene file and its entry in index.json (the last scene can't be deleted)
+      case 'scene-delete': {
+        if (method !== 'POST') return fail(405, 'Use POST.');
+        const id = url.searchParams.get('id') ?? '';
+        if (!ID_RE.test(id)) return fail(400, `Invalid scene id '${id}'.`);
+        const indexRel = 'public/data/scenes/index.json';
+        const list = JSON.parse((await pfs.readText(indexRel)) ?? '[]') as { id: string; name: string }[];
+        const rest = list.filter((e) => e.id !== id);
+        if (rest.length === 0) return fail(400, 'The last scene can\'t be deleted.');
+        await pfs.writeText(indexRel, `${formatJson(rest)}\n`);
+        await pfs.deleteFile(`public/data/scenes/${id}.json`);
         return ok();
       }
 

@@ -19,9 +19,11 @@
 // is finished: when the mouse button is released (viewport drags, sliders, painting) or after a short quiet time
 // (typing, colour pickers, buttons).
 //
-// Create New Scene (top bar) writes a new scene file (grass-filled, same size prompt, lighting and ground tileset as
-// the open scene, the player in the middle) and index.json, then opens it. Rename Current Scene renames it on disk
-// right away (index.json + the file's `name`), so the name is not part of undo / dirty tracking.
+// Scene dropdown (top bar, src/sceneDialogs.ts): Create New Scene asks for a name and a size, writes a new scene file
+// (grass-filled, same lighting and ground tileset as the open scene, the player in the middle) and index.json, then
+// opens it. A scene's pencil asks for its name and size: the name is renamed on disk right away (index.json + the
+// file's `name`), so it is not part of undo / dirty tracking; a new size is an ordinary scene edit. Its trash can
+// deletes the file and its index entry after a confirmation.
 //
 // Unsaved changes are never dropped by moving around: switching scenes (picker, Create New Scene) keeps the open
 // scene's changes as its draft (` *` in the picker, back when it is opened again; base entity and variable edits
@@ -43,6 +45,7 @@ import {
 } from './editorDrafts';
 import {
   cloneEntity,
+  ENTITY_TILE,
   entityBaseline,
   loadEntitiesAsync,
   mergeEntityDefs,
@@ -50,13 +53,14 @@ import {
   saveEntitiesToDisk,
   type EntityDef,
 } from './entities';
-import { loadTerrainSet, TerrainCorners } from './groundTerrain';
+import { loadTerrainSet, resizeSceneData, TerrainCorners } from './groundTerrain';
 import type { VillageLevel } from './level';
 import { cloneLightingSettings, lightingKey, sceneLightingSettings, storableLightingSettings } from './lightingPresets';
 import {
   cloneSceneData,
   loadSceneData,
   renameSceneOnDisk,
+  deleteSceneOnDisk,
   saveSceneData,
   saveSceneIndex,
   SCENE_VERSION,
@@ -65,6 +69,7 @@ import {
   type SceneIndexEntry,
 } from './scene';
 import type { LightingSettings, SpriteBatcher } from './spriteBatcher';
+import { askSceneSize, ScenePicker } from './sceneDialogs';
 import { setTopbarDirty, type TopbarSlots } from './topbar';
 import { UndoHistory, isTextEditing } from './undoHistory';
 import { loadVariablesForEditor, saveVariablesFile, type VariableDef } from './variables';
@@ -179,12 +184,10 @@ export class SceneSession {
   private elReset!: HTMLButtonElement;
   private elStop!: HTMLButtonElement;
   private elMode!: HTMLElement;
-  private elScene!: HTMLSelectElement;
+  private picker!: ScenePicker;
   private elStatus!: HTMLElement;
   private elSave!: HTMLButtonElement;
   private elDiscard!: HTMLButtonElement;
-  private elNewScene!: HTMLButtonElement;
-  private elRenameScene!: HTMLButtonElement;
   private elUndo!: HTMLButtonElement;
   private elRedo!: HTMLButtonElement;
 
@@ -197,7 +200,7 @@ export class SceneSession {
     private readonly hooks: SceneSessionHooks,
     signal: AbortSignal,
   ) {
-    this.buildToolbar(slots);
+    this.buildToolbar(slots, signal);
     this.installShortcuts(signal);
     // Base entities saved by another page (the Sequence editor edits participants) are picked up on focus
     window.addEventListener('focus', () => { void this.refreshEntitiesFromDisk(); }, { signal });
@@ -310,7 +313,7 @@ export class SceneSession {
     url.searchParams.set('scene', id);
     history.replaceState(null, '', url);
     writeViewState('scene', id);
-    this.elScene.value = id;
+    this.syncSceneOptions();
     this.syncToolbar();
   }
 
@@ -558,17 +561,18 @@ export class SceneSession {
     await this.open(this.sceneId);
   }
 
-  /** Create New Scene: asks for a name and a size, writes the scene file + index.json, then opens it. */
+  /** Create New Scene: asks for a name and a size (dialog), writes the scene file + index.json, then opens it. */
   async createScene(): Promise<void> {
     if (this.mode !== 'edit') return;
-    const name = window.prompt('New scene name:', 'New Scene')?.trim();
-    if (!name) return;
-    const sizeTxt = window.prompt('Size in tiles (columns x rows):', `${this.level.mapCols}x${this.level.mapRows}`);
-    if (sizeTxt === null) return;
-    const m = /(\d+)\s*[x×*, ]\s*(\d+)/i.exec(sizeTxt);
-    const clamp = (n: number) => Math.max(4, Math.min(256, Math.round(n)));
-    const cols = clamp(m ? Number(m[1]) : this.level.mapCols);
-    const rows = clamp(m ? Number(m[2]) : this.level.mapRows);
+    const answer = await askSceneSize({
+      title: 'Create New Scene',
+      name: 'New Scene',
+      cols: this.level.mapCols,
+      rows: this.level.mapRows,
+      okLabel: 'Create',
+    });
+    if (!answer || this.mode !== 'edit') return;
+    const { name, cols, rows } = answer;
     const id = sceneIdFromName(name, this.scenes.map((s) => s.id));
 
     // Ground: the open scene's tileset, filled with grass (or its first terrain) through the terrain set
@@ -612,45 +616,94 @@ export class SceneSession {
       return;
     }
     this.scenes.push({ id, name });
-    this.rebuildSceneOptions();
+    this.syncSceneOptions();
     // The old scene's unsaved edits stay as its draft; base entity and variable edits carry on
     // Same preset as the open scene: its unsaved edits carry on too
     await this.switchScene(id);
     this.elStatus.textContent = `Created ${id}.json`;
   }
 
-  /** Rename Current Scene: renames it on disk right away (index.json and the scene file's name). */
-  async renameScene(): Promise<void> {
+  /**
+   * The scene picker's pencil: asks for a new name and size (dialog), opening the scene first if it isn't the open
+   * one. The name is renamed on disk right away (index.json and the scene file's name, not part of undo); a new size
+   * is a scene edit (undo, Save), see resizeSceneData().
+   */
+  async editScene(id: string): Promise<void> {
     if (this.mode !== 'edit') return;
-    const entry = this.scenes.find((s) => s.id === this.sceneId);
-    const name = window.prompt('Rename scene:', entry?.name ?? this.level.sceneName)?.trim();
-    if (!name || name === (entry?.name ?? this.level.sceneName)) return;
-    const res = await renameSceneOnDisk(this.sceneId, name);
-    if (!res.ok) {
-      this.elStatus.textContent = `Rename failed: ${res.error ?? 'unknown'}`;
-      return;
+    if (id !== this.sceneId && !(await this.switchScene(id))) return;
+    const entry = this.scenes.find((s) => s.id === id);
+    const oldName = entry?.name ?? this.level.sceneName;
+    const answer = await askSceneSize({
+      title: 'Edit Scene',
+      name: oldName,
+      cols: this.level.mapCols,
+      rows: this.level.mapRows,
+      okLabel: 'Apply',
+      note: 'The name is saved right away. A new size keeps the top-left corner and is a scene edit (Undo, Save).',
+    });
+    if (!answer || this.mode !== 'edit' || this.sceneId !== id) return;
+    const done: string[] = [];
+    if (answer.name !== oldName) {
+      const res = await renameSceneOnDisk(id, answer.name);
+      if (!res.ok) {
+        this.elStatus.textContent = `Rename failed: ${res.error ?? 'unknown'}`;
+        return;
+      }
+      if (entry) entry.name = answer.name;
+      else this.scenes.push({ id, name: answer.name });
+      this.level.sceneName = answer.name;
+      done.push(`renamed to "${answer.name}"`);
     }
-    if (entry) entry.name = name;
-    else this.scenes.push({ id: this.sceneId, name });
-    this.level.sceneName = name;
-    this.rebuildSceneOptions();
-    this.elStatus.textContent = `Renamed to "${name}"`;
+    if (answer.cols !== this.level.mapCols || answer.rows !== this.level.mapRows) {
+      const data = this.serialize();
+      const set = await loadTerrainSet(data.ground.tileset).catch(() => null);
+      if (this.mode !== 'edit' || this.sceneId !== id) return;
+      const resized = resizeSceneData(data, answer.cols, answer.rows, set, ENTITY_TILE);
+      // Same scene, same lighting (unsaved preset edits stay)
+      this.apply(resized, cloneLightingSettings(this.batcher.lighting));
+      this.markDirty();
+      this.flushCommit();
+      done.push(`resized to ${answer.cols}×${answer.rows}`);
+    }
+    this.syncSceneOptions();
+    if (done.length) this.elStatus.textContent = `Scene ${done.join(', ')}`;
   }
 
-  private rebuildSceneOptions(): void {
-    this.elScene.replaceChildren(...this.scenes.map((s) => new Option(s.name, s.id)));
-    this.elScene.value = this.sceneId;
+  /**
+   * The scene picker's trash can: after a confirmation, deletes the scene's file and its index.json entry right away
+   * (no undo) and drops its unsaved changes; deleting the open scene opens the first remaining one. The last scene
+   * can't be deleted.
+   */
+  async deleteScene(id: string): Promise<void> {
+    if (this.mode !== 'edit') return;
+    const rest = this.scenes.filter((s) => s.id !== id);
+    if (rest.length === 0) {
+      this.elStatus.textContent = 'The last scene can\'t be deleted';
+      return;
+    }
+    const name = this.scenes.find((s) => s.id === id)?.name ?? id;
+    if (!window.confirm(`Delete the scene "${name}" (public/data/scenes/${id}.json)?\n\nThe file is deleted from disk right away and this can't be undone. Scene exits and sequences that point at it will stop working.`)) return;
+    const res = await deleteSceneOnDisk(id);
+    if (!res.ok) {
+      this.elStatus.textContent = `Delete failed: ${res.error ?? 'unknown'}`;
+      return;
+    }
+    this.scenes.splice(0, this.scenes.length, ...rest);
+    this.sceneDrafts.delete(id);
+    // Not stashed: the deleted scene's unsaved changes go with it
+    if (id === this.sceneId) await this.open(rest[0].id);
     this.syncSceneOptions();
+    this.storeDraft();
+    this.elStatus.textContent = `Deleted ${id}.json`;
   }
 
   /** Scenes with unsaved changes (the open one, or kept as drafts) end with ` *` in the scene picker. */
   private syncSceneOptions(): void {
-    for (const opt of this.elScene.options) {
-      const s = this.scenes.find((e) => e.id === opt.value);
-      const unsaved = opt.value === this.sceneId ? this.sceneUnsaved() : this.sceneDrafts.has(opt.value);
-      const text = `${s?.name ?? opt.value}${unsaved ? ' *' : ''}`;
-      if (opt.text !== text) opt.text = text;
-    }
+    this.picker.set(this.scenes.map((s) => ({
+      id: s.id,
+      name: s.name,
+      unsaved: s.id === this.sceneId ? this.sceneUnsaved() : this.sceneDrafts.has(s.id),
+    })), this.sceneId);
   }
 
   /** The open scene differs from its file (base entities and variables aside). */
@@ -698,7 +751,7 @@ export class SceneSession {
 
   /** Comparison key of a scene file (the lighting in it is only the preset's name). */
   private sceneKey(data: SceneData): string {
-    // The name is renamed on disk right away (Rename Current Scene): not an edit to save or undo
+    // The name is renamed on disk right away (the scene picker's pencil): not an edit to save or undo
     return JSON.stringify({ ...data, name: '' });
   }
 
@@ -831,9 +884,7 @@ export class SceneSession {
     this.elMode.textContent = m === 'edit' ? 'Editing' : m === 'play' ? 'Playing · scene edits revert' : 'Paused · scene edits revert';
     this.elSave.disabled = m !== 'edit';
     this.elDiscard.disabled = m !== 'edit' || !this.dirty;
-    this.elScene.disabled = m !== 'edit';
-    this.elNewScene.disabled = m !== 'edit';
-    this.elRenameScene.disabled = m !== 'edit';
+    this.picker.setDisabled(m !== 'edit');
     const h = this.history;
     // A pending edit is undoable too (undo() commits it first)
     this.elUndo.disabled = m !== 'edit' || !h || (!h.canUndo && !this.commitPending);
@@ -842,7 +893,7 @@ export class SceneSession {
     this.elRedo.title = `Redo (Ctrl+Y / Ctrl+Shift+Z)${h ? ` · ${h.redoCount} steps` : ''}`;
   }
 
-  private buildToolbar(slots: TopbarSlots): void {
+  private buildToolbar(slots: TopbarSlots, signal: AbortSignal): void {
     if (!document.getElementById('scene-toolbar-style')) {
       const style = document.createElement('style');
       style.id = 'scene-toolbar-style';
@@ -858,9 +909,7 @@ export class SceneSession {
       </div>
       <span id="sc-mode" class="mode-label"></span>`;
     slots.right.innerHTML = `
-      <button id="sc-new-scene" class="tb-btn" title="Create a new scene file (public/data/scenes/<id>.json) and open it">Create New Scene</button>
-      <button id="sc-rename-scene" class="tb-btn" title="Rename the open scene (index.json and its scene file, right away)">Rename Current Scene</button>
-      <select id="sc-scene" title="Open scene"></select>
+      <span id="sc-scene"></span>
       <button id="sc-undo" class="tb-btn" title="Undo (Ctrl+Z)" disabled>&#8630;</button>
       <button id="sc-redo" class="tb-btn" title="Redo (Ctrl+Y / Ctrl+Shift+Z)" disabled>&#8631;</button>
       <span id="sc-status" class="save-pill">Saved</span>
@@ -873,22 +922,25 @@ export class SceneSession {
     this.elReset = q('sc-reset');
     this.elStop = q('sc-stop');
     this.elMode = q('sc-mode');
-    this.elScene = q('sc-scene');
     this.elStatus = q('sc-status');
     this.elSave = q('sc-save');
     this.elDiscard = q('sc-discard');
     this.elUndo = q('sc-undo');
     this.elRedo = q('sc-redo');
-    this.elNewScene = q('sc-new-scene');
-    this.elRenameScene = q('sc-rename-scene');
-    this.rebuildSceneOptions();
-    this.elNewScene.addEventListener('click', () => {
-      this.createScene().catch((err) => {
-        console.error(err);
-        this.elStatus.textContent = `Create failed: ${err instanceof Error ? err.message : String(err)}`;
-      });
-    });
-    this.elRenameScene.addEventListener('click', () => { void this.renameScene(); });
+    // Scene dropdown (src/sceneDialogs.ts): open, edit (name and size), delete, create
+    const report = (what: string) => (err: unknown) => {
+      console.error(err);
+      this.elStatus.textContent = `${what} failed: ${err instanceof Error ? err.message : String(err)}`;
+    };
+    this.picker = new ScenePicker({
+      // The open scene's unsaved changes are kept as its draft (` *` in the list) and come back when it is opened again
+      open: (id) => { this.switchScene(id).catch(report('Load')); },
+      edit: (id) => { this.editScene(id).catch(report('Edit')); },
+      remove: (id) => { this.deleteScene(id).catch(report('Delete')); },
+      create: () => { this.createScene().catch(report('Create')); },
+    }, signal);
+    q('sc-scene').replaceWith(this.picker.el);
+    this.syncSceneOptions();
 
     // Unity-style: Play toggles between playing and stopped
     this.elPlay.addEventListener('click', () => (this.mode === 'edit' ? this.play() : this.stop()));
@@ -899,18 +951,8 @@ export class SceneSession {
     this.elDiscard.addEventListener('click', () => { void this.discard(); });
     this.elUndo.addEventListener('click', () => this.undo());
     this.elRedo.addEventListener('click', () => this.redo());
-    this.elScene.addEventListener('change', () => {
-      // The open scene's unsaved changes are kept as its draft (` *` in the list) and come back when it is opened again
-      this.switchScene(this.elScene.value).then((ok) => {
-        if (!ok) this.elScene.value = this.sceneId;
-      }).catch((err) => {
-        console.error(err);
-        this.elStatus.textContent = `Load failed: ${err instanceof Error ? err.message : String(err)}`;
-        this.elScene.value = this.sceneId;
-      });
-    });
     // Buttons shouldn't keep keyboard focus (Space would press them again while playing)
-    for (const b of [this.elPlay, this.elPause, this.elReset, this.elStop, this.elSave, this.elDiscard, this.elUndo, this.elRedo, this.elNewScene, this.elRenameScene]) {
+    for (const b of [this.elPlay, this.elPause, this.elReset, this.elStop, this.elSave, this.elDiscard, this.elUndo, this.elRedo, ]) {
       b.addEventListener('mousedown', (e) => e.preventDefault());
     }
   }

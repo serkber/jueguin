@@ -10,7 +10,7 @@
 // Tiles can be listed mirrored ("flip": h / v / hv) and turned ("rot": quarter turns clockwise, after the mirror);
 // tile values handed out here are the scene's ground tile values: tile index + mirror flags + turns (src/scene.ts).
 
-import { GROUND_FLIP_H, GROUND_FLIP_V, GROUND_ROT_SHIFT } from './scene';
+import { cloneSceneData, GROUND_FLIP_H, GROUND_FLIP_V, GROUND_ROT_SHIFT, type SceneData } from './scene';
 
 export interface TerrainDef {
   id: string;
@@ -321,4 +321,59 @@ export function planTerrainPaintCells(
     maxOptions = Math.max(maxOptions, cands.length);
   }
   return { corners: painted, cells, blocked, maxOptions };
+}
+
+/**
+ * The scene resized to cols x rows tiles, keeping its top-left corner: rows / columns past the new size are cut, new
+ * ones are filled with the scene's most common terrain (through `set`; without terrain data, the nearest edge tile),
+ * background collision is cut / padded free, entities are moved inside the new bounds and decos left outside dropped.
+ */
+export function resizeSceneData(data: SceneData, cols: number, rows: number, set: TerrainSet | null, tilePx: number): SceneData {
+  const out = cloneSceneData(data);
+  const oldCols = data.size.cols;
+  const oldRows = data.size.rows;
+  const g = out.ground;
+  const oldCorners = g.terrain ? TerrainCorners.parse(oldCols, oldRows, g.terrain, set ?? undefined) : null;
+  // Most common terrain of the old corners
+  let common = '';
+  if (oldCorners) {
+    const count = new Map<string, number>();
+    for (const id of oldCorners.ids) if (id) count.set(id, (count.get(id) ?? 0) + 1);
+    let best = -1;
+    for (const [id, n] of count) if (n > best) [common, best] = [id, n];
+  }
+  const fill = (c: number, r: number): number => {
+    if (set && common) {
+      const t = set.fillTile(common, c, r);
+      if (t >= 0) return t;
+    }
+    const src = data.ground.tiles[Math.min(r, oldRows - 1)] ?? [];
+    return src[Math.min(c, src.length - 1)] ?? 0;
+  };
+  g.tiles = Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) =>
+    r < oldRows && c < oldCols ? data.ground.tiles[r]?.[c] ?? fill(c, r) : fill(c, r)));
+  if (oldCorners) {
+    const corners = new TerrainCorners(cols, rows);
+    for (let y = 0; y < corners.h; y++) {
+      for (let x = 0; x < corners.w; x++) {
+        const inside = x <= oldCols && y <= oldRows;
+        corners.ids[y * corners.w + x] = (inside ? oldCorners.get(x, y) : '') || common;
+      }
+    }
+    g.terrain = corners.serialize();
+  }
+  if (g.collision) {
+    // Two 8px collision cells per tile
+    const cw = cols * 2;
+    g.collision = Array.from({ length: rows * 2 }, (_, r) => (g.collision![r] ?? '').slice(0, cw).padEnd(cw, '0'));
+  }
+  const w = cols * tilePx;
+  const h = rows * tilePx;
+  for (const e of out.entities) {
+    e.x = Math.max(0, Math.min(w, e.x));
+    e.y = Math.max(0, Math.min(h, e.y));
+  }
+  out.decos = out.decos.filter((d) => d.x < w && d.y < h);
+  out.size = { cols, rows };
+  return out;
 }

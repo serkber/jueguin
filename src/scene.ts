@@ -179,6 +179,11 @@ export async function renameSceneOnDisk(id: string, name: string): Promise<{ ok:
   return postJson(`/__api/scene-rename?id=${encodeURIComponent(id)}`, { name });
 }
 
+/** Deletes a scene on disk: its file and its entry in index.json. */
+export async function deleteSceneOnDisk(id: string): Promise<{ ok: boolean; error?: string }> {
+  return postJson(`/__api/scene-delete?id=${encodeURIComponent(id)}`, {});
+}
+
 /** Scene id from a display name: lowercase words joined by '-', unique among `taken`. */
 export function sceneIdFromName(name: string, taken: readonly string[]): string {
   const base = name.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')

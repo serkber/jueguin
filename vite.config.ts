@@ -32,11 +32,14 @@ function nodeProjectFs(root: string): ProjectFs {
       const dir = abs(rel);
       return fs.existsSync(dir) ? fs.readdirSync(dir).filter((f) => fs.statSync(path.join(dir, f)).isFile()) : [];
     },
+    async deleteFile(rel) {
+      fs.rmSync(abs(rel), { force: true });
+    },
   };
 }
 
 /**
- * Dev-only project save API (`/__api/entities`, `scene`, `scene-index`, `scene-rename`, `catalog-overrides`,
+ * Dev-only project save API (`/__api/entities`, `scene`, `scene-index`, `scene-rename`, `scene-delete`, `catalog-overrides`,
  * `font-atlas`, `font-atlases`, `text-styles`, `sequences`, `variables`, `lighting-presets`). The routes live in
  * src/projectApi.ts, shared with the folder service worker used when the editors run without this server.
  */
