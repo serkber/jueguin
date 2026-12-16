@@ -6,7 +6,8 @@
 //                 smear the silhouettes along themselves over their length (max along the way with a fading tail,
 //                 so each silhouette stays whole and sharp) and remove `erase` of the fog under the smear (point
 //                 lights only within their range). Output premultiplied: (color * a, a), rgba16float.
-//   fs_composite: bilinear upscale + disc blur (grp.blur), alpha-blended (premultiplied) onto the finished frame.
+//   fs_composite: bilinear upscale + disc blur (grp.blur), blended onto the finished frame by grp.blend: premultiplied
+//                 color for alpha / additive / screen, the multiply factor (1 where there is no fog) for multiply.
 
 struct Globals {
   screenSize       : vec2f,
@@ -48,7 +49,7 @@ struct FogParams {
   noiseAspect : f32,   // vertical squish (cell is noiseSize / noiseAspect tall)
   noiseScroll : vec2f, // drift, px/s (screen x / y)
   blur        : f32,   // composite disc blur radius, world px
-  _pad        : f32,
+  blend       : f32,   // 0 alpha, 1 additive, 2 screen, 3 multiply (fog.ts FOG_BLENDS)
 };
 
 // Per light (fog.ts writeFogShadow), 32 bytes
@@ -235,5 +236,11 @@ fn fs_composite(in : VsOut) -> @location(0) vec4f {
     }
     fog = acc / f32(TAPS + 1u);
   }
-  return vec4f(fog.rgb, clamp(fog.a, 0.0, 1.0));
+  let a = clamp(fog.a, 0.0, 1.0);
+  // Multiply (blend: dst * src): white (no change) where there is no fog, fading to the fog color as it thickens
+  if (grp.blend > 2.5) {
+    return vec4f(fog.rgb + vec3f(1.0 - a), a);
+  }
+  // Alpha / additive / screen: premultiplied (the blend state does the rest)
+  return vec4f(fog.rgb, a);
 }

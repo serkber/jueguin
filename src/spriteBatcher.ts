@@ -8,7 +8,16 @@ import type { TextureInfo } from './gpu';
 import { reportError } from './errorOverlay';
 import { preprocessWgsl } from './wgslPreprocessor';
 import { cloneLightingSettings, DEFAULT_LIGHTING_SETTINGS } from './lightingPresets';
-import { FOG_PARAM_FLOATS, FOG_SHADOW_FLOATS, writeFogParams, writeFogShadow, type FogSettings, type FogShadow } from './fog';
+import {
+  FOG_BLENDS,
+  FOG_PARAM_FLOATS,
+  FOG_SHADOW_FLOATS,
+  writeFogParams,
+  writeFogShadow,
+  type FogBlend,
+  type FogSettings,
+  type FogShadow,
+} from './fog';
 
 export type BlendMode = 'alpha' | 'additive' | 'max' | 'replace';
 export type DepthMode = 'none' | 'read-write' | 'read-only' | 'always';
@@ -112,8 +121,8 @@ export interface LightingSettings {
   fogShadow: FogShadow;         // the scene light's fog shadows (entity lights carry their own)
 }
 
-export type GodrayBlend = 'alpha' | 'additive' | 'screen' | 'multiply';
-export const GODRAY_BLENDS: readonly GodrayBlend[] = ['alpha', 'additive', 'screen', 'multiply'];
+export type GodrayBlend = FogBlend;
+export const GODRAY_BLENDS = FOG_BLENDS;
 
 export interface DrawCallRecord {
   index: number;
@@ -1644,13 +1653,13 @@ export class SpriteBatcher {
     }
     pass3.end();
 
-    // 10. Fog composite: blurred upscale of the half-res fog, alpha-blended over the frame
+    // 10. Fog composite: blurred upscale of the half-res fog, blended over the frame with the fog's blend mode
     if (godrays) {
       const compositePass = encoder.beginRenderPass({
         label: 'godrays-composite',
         colorAttachments: [{ view: mainTargetView, loadOp: 'load', storeOp: 'store' }],
       });
-      compositePass.setPipeline(godrays.compositePipelines.alpha); // fog: alpha blend for now
+      compositePass.setPipeline(godrays.compositePipelines[lt.fog.blend] ?? godrays.compositePipelines.alpha);
       compositePass.setBindGroup(0, godrays.group0!);
       compositePass.setBindGroup(1, godrays.group1!);
       compositePass.draw(3);
