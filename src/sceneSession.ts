@@ -141,6 +141,11 @@ export class SceneSession {
   dirty = false;
   /** entities.json has unsaved edits. */
   entitiesDirty = false;
+  /**
+   * The preset's dirty state when the drafts were last brought up to date. Not `body.preset-dirty`: the panel turns
+   * that off itself right after its preset Save, which would leave the stale preset edits in the draft.
+   */
+  private draftPresetDirty = false;
   /** Set right after construction (the panel needs the session's hooks first). */
   panel: DebugPanel | null = null;
 
@@ -268,7 +273,8 @@ export class SceneSession {
     const data = await loadSceneData(id);
     const draft = this.sceneDrafts.get(id);
     const presetId = (draft ?? data).lighting?.preset ?? 'default';
-    const keepLighting = this.presetDirty && presetId === this.panel?.presetId
+    // Before the first scene opens, the lighting is still the code defaults: not preset edits to keep
+    const keepLighting = this.history && this.presetDirty && presetId === this.panel?.presetId
       ? cloneLightingSettings(this.batcher.lighting)
       : this.presetDraft?.id === presetId
         ? cloneLightingSettings({ ...sceneLightingSettings({ preset: presetId }), ...this.presetDraft.settings } as LightingSettings)
@@ -741,8 +747,9 @@ export class SceneSession {
     const entitiesDirty = (entry?.entitiesKey ?? this.entitiesKey()) !== this.savedEntitiesKey;
     const presetDirty = this.presetDirty;
     const changed = sceneDirty !== this.dirty || entitiesDirty !== this.entitiesDirty
-      || presetDirty !== document.body.classList.contains('preset-dirty');
+      || presetDirty !== this.draftPresetDirty;
     this.dirty = sceneDirty;
+    this.draftPresetDirty = presetDirty;
     this.entitiesDirty = entitiesDirty;
     this.elSave.classList.toggle('dirty', sceneDirty);
     document.body.classList.toggle('entities-dirty', entitiesDirty);
