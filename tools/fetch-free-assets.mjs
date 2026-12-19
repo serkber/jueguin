@@ -158,14 +158,15 @@ function inferGridHint(w, h, relPath, category) {
   return null;
 }
 
-/** Grid hint from a sidecar JSON next to the PNG ({ spritesheet: { cell_size: {width,height}, columns, rows } }). */
+/** Grid hint from a sidecar JSON next to the PNG ({ spritesheet: { cell_size: {width,height} } } or { cell: {w,h} }). */
 function sidecarGridHint(pngPath, w, h) {
   const jsonPath = pngPath.replace(/\.png$/i, '.json');
   if (!fs.existsSync(jsonPath)) return null;
   try {
     const meta = JSON.parse(fs.readFileSync(jsonPath, 'utf8'));
-    const fw = Number(meta?.spritesheet?.cell_size?.width);
-    const fh = Number(meta?.spritesheet?.cell_size?.height);
+    // PixelLab-style export (spritesheet.cell_size) or the native sprite format (cell, src/spriteAnimations.ts)
+    const fw = Number(meta?.spritesheet?.cell_size?.width ?? meta?.cell?.w);
+    const fh = Number(meta?.spritesheet?.cell_size?.height ?? meta?.cell?.h);
     if (!(fw > 0 && fh > 0) || w % fw !== 0 || h % fh !== 0) return null;
     const cols = w / fw, rows = h / fh;
     return { cols, rows, frameW: fw, frameH: fh, axis: 'row', frameCount: cols, layout: `${cols}x${rows} (${fw}x${fh})` };

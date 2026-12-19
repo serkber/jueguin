@@ -13,7 +13,7 @@
 
 import { cloneEntity, mergeEntityDefs, type EntityDef } from './entities';
 
-export type DraftKey = 'scene' | 'entities' | 'sequences' | 'text' | 'catalog';
+export type DraftKey = 'scene' | 'entities' | 'sequences' | 'text' | 'catalog' | 'sprites';
 
 const PREFIX = 'jueguin.draft.';
 const VIEW_PREFIX = 'jueguin.view.';

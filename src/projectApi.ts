@@ -188,6 +188,54 @@ export async function handleProjectApi(
         return ok({ path: `public/fonts/baked/${name}` });
       }
 
+      // POST { path: 'library/<...>.png', png: base64, data: object, register?: { fromUrl } }: a spritesheet and its
+      // animation sidecar (<name>.json, src/spriteAnimations.ts) from the Sprite editor. `register` (Save as) adds the
+      // new image to public/library/catalog.json, copying the catalog entry of the sheet it was made from.
+      case 'sprite-sheet': {
+        if (method !== 'POST') return fail(405, 'Use POST.');
+        const parsed = JSON.parse(body);
+        const path = String(parsed?.path ?? '');
+        if (!/^library\/[A-Za-z0-9_\-./ ]+\.png$/.test(path) || path.split('/').some((p) => p === '..' || p === '.' || !p)) {
+          return fail(400, `Invalid sheet path '${path}' (expected library/<folders>/<name>.png).`);
+        }
+        if (typeof parsed.png !== 'string' || !parsed.data || typeof parsed.data !== 'object') {
+          return fail(400, 'Expected { path, png: base64, data: object }.');
+        }
+        const bytes = base64ToBytes(parsed.png);
+        await pfs.writeBytes(`public/${path}`, bytes);
+        await pfs.writeText(`public/${path.replace(/\.png$/, '.json')}`, `${formatJson(parsed.data)}\n`);
+        const fromUrl = typeof parsed.register?.fromUrl === 'string' ? parsed.register.fromUrl as string : null;
+        if (fromUrl) {
+          const catRel = 'public/library/catalog.json';
+          const catText = await pfs.readText(catRel);
+          if (catText !== null) {
+            const cat = JSON.parse(catText);
+            const items = Array.isArray(cat.items) ? cat.items as Record<string, unknown>[] : [];
+            const id = path.slice('library/'.length);
+            const from = items.find((i) => i.url === fromUrl);
+            if (from && !items.some((i) => i.id === id)) {
+              const cell = parsed.data.cell as { w?: number; h?: number } | undefined;
+              const w = Number(parsed.width) || Number(from.width), h = Number(parsed.height) || Number(from.height);
+              const fw = Number(cell?.w), fh = Number(cell?.h);
+              const grid = fw > 0 && fh > 0 && w % fw === 0 && h % fh === 0
+                ? { cols: w / fw, rows: h / fh, frameW: fw, frameH: fh, axis: 'row', frameCount: w / fw, layout: `${w / fw}x${h / fh} (${fw}x${fh})` }
+                : from.gridHint ?? null;
+              const parts = id.replace(/\.png$/, '').split('/');
+              items.push({
+                ...from, id, name: parts.slice(-2).join(' / '), path: `public/${path}`, url: `/${path}`,
+                width: w, height: h, sizeBytes: bytes.length, gridHint: grid,
+              });
+              items.sort((a, b) => String(a.category).localeCompare(String(b.category))
+                || String(a.packId).localeCompare(String(b.packId)) || String(a.id).localeCompare(String(b.id)));
+              cat.items = items;
+              cat.totalCount = items.length;
+              await pfs.writeText(catRel, `${JSON.stringify(cat, null, 2)}\n`);
+            }
+          }
+        }
+        return ok({ path: `public/${path}` });
+      }
+
       // GET: names of the baked atlases (a .json with its .png)
       case 'font-atlases': {
         const files = await pfs.listFiles('public/fonts/baked');

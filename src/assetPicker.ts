@@ -38,6 +38,10 @@ export interface AssetPickRequest {
    * the texture list. Falls back to step 1 when the texture is not a catalog tileset.
    */
   start?: 'texture' | 'area';
+  /** Replaces the step 1 title ("Select the texture for entity <name>"), as plain text. */
+  title?: string;
+  /** Never ask for a tileset area: any image is accepted as it is (e.g. the Sprite editor opening a spritesheet). */
+  noArea?: boolean;
 }
 
 const STYLE_ID = 'asset-picker-style';
@@ -179,7 +183,7 @@ async function runPicker(req: AssetPickRequest): Promise<AssetPickResult | null>
     }
     selThumb.innerHTML = `<img src="${esc(selected.url)}" alt="" />`;
     selName.textContent = selected.name;
-    const tileset = isTilesetAsset(selected);
+    const tileset = !req.noArea && isTilesetAsset(selected);
     if (step === 'area') {
       const a = area?.area;
       selMeta.textContent = a
@@ -199,8 +203,8 @@ async function runPicker(req: AssetPickRequest): Promise<AssetPickResult | null>
     area?.destroy();
     area = null;
     stepEl.textContent = '1 / texture';
-    titleEl.innerHTML = `Select the texture for entity <b>${esc(req.entityName)}</b>`;
-    subEl.textContent = 'Tilesets ask for the entity\'s area next.';
+    titleEl.innerHTML = req.title ? esc(req.title) : `Select the texture for entity <b>${esc(req.entityName)}</b>`;
+    subEl.textContent = req.noArea ? '' : 'Tilesets ask for the entity\'s area next.';
     btnBack.style.display = 'none';
     bodyEl.innerHTML = '';
     const filters = document.createElement('div');
@@ -230,7 +234,7 @@ async function runPicker(req: AssetPickRequest): Promise<AssetPickResult | null>
   const accept = () => {
     if (btnAccept.disabled || !selected) return;
     if (step === 'asset') {
-      if (isTilesetAsset(selected)) {
+      if (!req.noArea && isTilesetAsset(selected)) {
         showAreaStep(selected);
         return;
       }

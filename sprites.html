@@ -1,0 +1,330 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Jueguin — Sprites</title>
+    <style>
+      :root {
+        /* Sprite editor: Tools (left strip), Spritesheet + Animation (right dock, F1); the frame view fills the rest */
+        --dock-gap: 8px;
+        --outliner-w: 0px;
+        --toolbar-w: 44px;
+        --inspector-w: 460px;
+        --bg-panel: rgba(20, 20, 22, 0.94);
+        --bg-input: #1f1f23;
+        --bg-hover: #28282d;
+        --line: rgba(255, 255, 255, 0.06);
+        --line-outer: rgba(255, 255, 255, 0.09);
+        --line-input: rgba(255, 255, 255, 0.10);
+        --text: #e4e4e7;
+        --muted: #82828b;
+        --dim: #5c5c66;
+        --warn: #e0a458;
+        --err: #e57373;
+      }
+      * { box-sizing: border-box; }
+      html, body {
+        margin: 0; width: 100%; height: 100%; overflow: hidden;
+        background: #0e0e10; color: var(--text);
+        font: 12px/1.4 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, sans-serif;
+        font-variant-numeric: tabular-nums;
+      }
+
+      /* Left: tool strip (categories of tool buttons) */
+      #toolbar {
+        position: fixed; z-index: 10; top: calc(var(--topbar-h, 0px) + var(--dock-gap)); left: var(--dock-gap); bottom: var(--dock-gap);
+        width: var(--toolbar-w); background: var(--bg-panel); border: 1px solid var(--line-outer); border-radius: 4px;
+        display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 6px 0; overflow-y: auto;
+      }
+      .tool-cat {
+        width: 100%; text-align: center; font-size: 8.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+        color: var(--dim); padding: 4px 0 2px; border-top: 1px solid var(--line); margin-top: 3px;
+      }
+      .tool-cat:first-child { border-top: none; margin-top: 0; padding-top: 0; }
+      .tool-btn {
+        width: 32px; height: 30px; display: flex; align-items: center; justify-content: center;
+        background: transparent; border: 1px solid transparent; border-radius: 3px; color: #b4b4bc; cursor: pointer; padding: 0;
+      }
+      .tool-btn:hover { background: var(--bg-hover); color: #fff; }
+      .tool-btn.active { background: #2f3a4a; border-color: rgba(122, 180, 255, 0.6); color: #fff; }
+      .tool-btn svg { width: 17px; height: 17px; }
+
+      /* Centre: the selected animation's frame, large (placed between the docks by .dock-viewport, right of the tools) */
+      #frame-view.dock-viewport { --view-left: calc(var(--toolbar-w) + 2 * var(--dock-gap)); overflow: hidden; }
+      #frame-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+      #frame-canvas.tool-rect, #frame-canvas.tool-lasso, #frame-canvas.tool-mask { cursor: crosshair; }
+      #frame-canvas.tool-move { cursor: move; }
+      /* Tool options: changes with the selected tool */
+      .opt-bar {
+        position: absolute; left: var(--dock-gap); right: var(--dock-gap); top: var(--dock-gap); z-index: 3;
+        display: flex; align-items: center; gap: 8px; flex-wrap: wrap; min-height: 30px;
+        background: var(--bg-panel); border: 1px solid var(--line-outer); border-radius: 4px; padding: 3px 8px;
+        font-size: 11px;
+      }
+      .opt-name { font-weight: 600; color: #fff; font-size: 11.5px; padding-right: 2px; }
+      .opt-sep { width: 1px; height: 16px; background: var(--line-outer); }
+      .opt-lbl { color: var(--muted); }
+      .opt-group { display: inline-flex; align-items: center; gap: 5px; }
+      .opt-group input[type="range"] { width: 110px; }
+      .opt-group input.slider-num { width: 48px; }
+      .seg { display: inline-flex; }
+      .seg .dbg-btn { border-radius: 0; margin-left: -1px; }
+      .seg .dbg-btn:first-child { border-radius: 3px 0 0 3px; margin-left: 0; }
+      .seg .dbg-btn:last-child { border-radius: 0 3px 3px 0; }
+      /* Pencil palette: 4 round swatches in a rhombus, bottom left of the frame view */
+      .palette {
+        position: absolute; left: calc(var(--dock-gap) + 6px); bottom: calc(var(--dock-gap) + 6px); z-index: 3;
+        width: 118px; height: 118px;
+      }
+      .palette.hidden { display: none; }
+      .palette .sw {
+        position: absolute; width: 42px; height: 42px; border-radius: 50%; padding: 0; cursor: pointer;
+        border: 2px solid rgba(10, 10, 12, 0.9); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16), 0 2px 6px rgba(0, 0, 0, 0.45);
+        transition: transform 0.08s ease, box-shadow 0.08s ease;
+      }
+      .palette .sw[data-i="0"] { left: 38px; top: 0; }
+      .palette .sw[data-i="1"] { left: 76px; top: 38px; }
+      .palette .sw[data-i="2"] { left: 38px; top: 76px; }
+      .palette .sw[data-i="3"] { left: 0; top: 38px; }
+      .palette .sw:hover { transform: scale(1.06); }
+      .palette .sw.active {
+        transform: scale(1.16); z-index: 1;
+        box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px rgba(122, 180, 255, 0.75), 0 2px 8px rgba(0, 0, 0, 0.6);
+      }
+      .palette input[type="color"] { position: absolute; left: 38px; top: 38px; width: 1px; height: 1px; opacity: 0; pointer-events: none; border: 0; padding: 0; }
+      #frame-canvas.tool-pencil { cursor: crosshair; }
+      .opt-hint { color: var(--dim); font-size: 10.5px; margin-left: auto; white-space: nowrap; }
+      .frame-empty {
+        position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+        color: var(--muted); font-size: 12.5px; text-align: center; padding: 24px; pointer-events: none;
+      }
+      .frame-empty:empty { display: none; }
+      .frame-bar {
+        position: absolute; left: 50%; bottom: var(--dock-gap); transform: translateX(-50%); z-index: 2;
+        display: flex; align-items: center; gap: 4px;
+        background: var(--bg-panel); border: 1px solid var(--line-outer); border-radius: 4px; padding: 4px 6px;
+      }
+      .frame-bar.hidden { display: none; }
+      .frame-bar .dbg-btn { min-width: 28px; }
+      .frame-readout {
+        font: 11px ui-monospace, Consolas, monospace; color: #d4d4d8; padding: 0 6px; min-width: 128px; text-align: center;
+        white-space: nowrap;
+      }
+      .frame-top {
+        position: absolute; left: var(--dock-gap); top: calc(var(--dock-gap) + 44px); z-index: 2;
+        display: flex; align-items: center; gap: 6px;
+        background: var(--bg-panel); border: 1px solid var(--line-outer); border-radius: 4px; padding: 4px 8px;
+      }
+      .frame-top.hidden { display: none; }
+      .frame-top .lbl { color: var(--muted); font-size: 11px; }
+      .frame-title { font-weight: 600; font-size: 12px; color: #fff; }
+      .frame-dir { font: 11px ui-monospace, Consolas, monospace; color: #9cc7ff; }
+
+      /* Selectable Error Console */
+      #error-panel {
+        position: fixed; top: calc(var(--topbar-h, 0px) + 60px); left: 8px; z-index: 40;
+        width: min(580px, calc(100vw - 400px)); max-height: calc(100vh - var(--topbar-h, 0px) - 76px);
+        background: #181214; border: 1px solid rgba(229, 115, 115, 0.35); border-radius: 4px;
+        display: flex; flex-direction: column; overflow: hidden;
+      }
+      #error-panel.hidden { display: none; }
+      .err-header {
+        display: flex; justify-content: space-between; align-items: center; gap: 8px;
+        padding: 6px 10px; background: #241618; border-bottom: 1px solid rgba(229, 115, 115, 0.2);
+        font-weight: 600; color: #f2b8b5; font-size: 11.5px;
+      }
+      #error-list {
+        overflow-y: auto; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px;
+        user-select: text; -webkit-user-select: text;
+      }
+      .err-item { border-bottom: 1px solid rgba(255, 255, 255, 0.05); padding-bottom: 6px; }
+      .err-item:last-child { border-bottom: none; padding-bottom: 0; }
+      .err-item-head { display: flex; align-items: center; gap: 6px; margin-bottom: 3px; }
+      .err-src { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em; color: #e57373; }
+      .err-count { font-family: ui-monospace, Consolas, monospace; font-size: 10px; color: var(--muted); }
+      .err-pre {
+        margin: 0; font: 11px/1.45 ui-monospace, SFMono-Regular, Consolas, monospace;
+        color: #f2b8b5; white-space: pre-wrap; word-break: break-word;
+        user-select: text; -webkit-user-select: text; cursor: text;
+      }
+
+      /* Floating docks (Scene editor style) */
+      .dock {
+        position: fixed; z-index: 10;
+        background: var(--bg-panel); border: 1px solid var(--line-outer); border-radius: 4px;
+        display: flex; flex-direction: column; overflow: hidden; font-variant-numeric: tabular-nums;
+      }
+      .dock-header {
+        display: flex; align-items: center; gap: 10px; padding: 6px 8px 6px 11px;
+        border-bottom: 1px solid var(--line); flex-shrink: 0;
+      }
+      .dock-title {
+        font-weight: 600; font-size: 11.5px; color: #f4f4f5;
+        display: flex; align-items: center; gap: 6px; white-space: nowrap; min-width: 0;
+      }
+      .dock-hint {
+        color: var(--dim); font-weight: 400; font-size: 10.5px;
+        font-family: ui-monospace, Consolas, monospace; overflow: hidden; text-overflow: ellipsis;
+      }
+      .dock-collapse { margin-left: auto; }
+      .dock-body { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+      .dock-tools {
+        padding: 5px 8px; border-bottom: 1px solid var(--line);
+        display: flex; align-items: center; gap: 4px; flex-shrink: 0;
+      }
+      .dock-tools .grow { flex: 1; }
+      .dock.collapsed .dock-body { display: none; }
+      .dock.collapsed .dock-header { border-bottom: none; }
+
+      /* Right dock, lower half: the selected strip's data */
+      .info-pane { flex: 1 1 50%; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line-outer); }
+      .info-head {
+        display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line);
+        font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted);
+      }
+      .info-head .grow { flex: 1; }
+      .info-head .dbg-btn { text-transform: none; letter-spacing: 0; font-weight: 400; }
+      .info-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px; }
+      .info-empty { color: var(--muted); font-size: 11.5px; }
+      .info-grid {
+        display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 18px;
+      }
+      .info-item { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+      .info-k { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); }
+      .info-v {
+        font: 12px ui-monospace, SFMono-Regular, Consolas, monospace; color: #f4f4f5;
+        overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text;
+      }
+      .info-v.small { font-size: 11px; color: #d4d4d8; white-space: normal; word-break: break-word; }
+      .info-sep { grid-column: 1 / -1; height: 1px; background: var(--line); margin: 4px 0; }
+
+      /* Right dock: Spritesheet (F1) */
+      #debug-root {
+        top: calc(var(--topbar-h, 0px) + var(--dock-gap));
+        right: var(--dock-gap);
+        bottom: var(--dock-gap);
+        width: var(--inspector-w);
+        max-width: calc(100vw - 16px);
+      }
+      #debug-root.collapsed { bottom: auto; }
+      /* Always room for the scrollbar: the fit-to-width zoom must not change when the sheet starts to scroll */
+      .sheet-scroll { flex: 1 1 50%; min-height: 0; overflow: auto; scrollbar-gutter: stable; position: relative; background: #121215; }
+      #sheet-canvas { display: block; cursor: pointer; }
+      .sheet-empty { padding: 12px; color: var(--muted); font-size: 11.5px; }
+      .zoom-readout { font: 10.5px ui-monospace, Consolas, monospace; color: #d4d4d8; min-width: 38px; text-align: center; }
+      .chk { display: flex; align-items: center; gap: 5px; cursor: pointer; font-size: 11px; color: #d4d4d8; }
+      .chk input { margin: 0; accent-color: #a1a1aa; }
+
+      .dbg-btn, select {
+        font: inherit; font-size: 11px; color: var(--text); background: var(--bg-input);
+        border: 1px solid var(--line-input); border-radius: 3px; padding: 3px 7px; cursor: pointer;
+      }
+      .dbg-btn:hover:not(:disabled), select:hover { background: var(--bg-hover); border-color: rgba(255, 255, 255, 0.18); }
+      .dbg-btn:disabled { opacity: 0.4; cursor: default; }
+      .dbg-btn.mini { padding: 2px 6px; font-size: 11px; }
+      .dbg-btn.active { background: #323238; border-color: rgba(255, 255, 255, 0.28); color: #fff; }
+      .btn-row { display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+      .tb-file { font: 11px ui-monospace, Consolas, monospace; color: var(--muted); max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    </style>
+  </head>
+  <body>
+    <header id="app-topbar"></header>
+
+    <nav id="toolbar">
+      <div class="tool-cat">Select</div>
+      <button class="tool-btn" data-tool="rect" title="Rectangle select (M)">
+        <svg viewBox="0 0 16 16"><rect x="2.5" y="3.5" width="11" height="9" fill="none" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2 1.6"/></svg>
+      </button>
+      <button class="tool-btn" data-tool="mask" title="Mask: paint the selection (B)">
+        <svg viewBox="0 0 16 16"><path d="M13.6 1.8a.9.9 0 0 0-1.3 0L7.4 6.7l1.9 1.9 4.9-4.9a.9.9 0 0 0 0-1.3zM6.6 7.6C5 7.6 3.9 8.6 3.9 10.2c0 1.3-.7 2.2-1.9 2.7 1 .9 2.3 1.3 3.6 1.1 2-.3 3.3-1.8 3.2-3.8z" fill="currentColor"/></svg>
+      </button>
+      <button class="tool-btn" data-tool="lasso" title="Lasso select (L)">
+        <svg viewBox="0 0 16 16"><ellipse cx="8.7" cy="6.4" rx="5.4" ry="3.7" fill="none" stroke="currentColor" stroke-width="1.3" stroke-dasharray="2 1.6"/><path d="M5.2 9.4c-1.3 1.2-1.2 3 .3 3.8" fill="none" stroke="currentColor" stroke-width="1.3"/></svg>
+      </button>
+      <div class="tool-cat">Draw</div>
+      <button class="tool-btn" data-tool="pencil" title="Pencil (P): left button paints, right button picks a colour">
+        <svg viewBox="0 0 16 16"><path d="M11.3 1.6a1.3 1.3 0 0 1 1.8 0l1.3 1.3a1.3 1.3 0 0 1 0 1.8L5.6 13.5 1.8 14.2l.7-3.8zM10.4 4l1.6 1.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
+      </button>
+      <div class="tool-cat">Edit</div>
+      <button class="tool-btn" data-tool="move" title="Move the selection (V)">
+        <svg viewBox="0 0 16 16"><path d="M8 1l2.3 2.5H8.8v3.7h3.7V5.7L15 8l-2.5 2.3V8.8H8.8v3.7h1.5L8 15l-2.3-2.5h1.5V8.8H3.5v1.5L1 8l2.5-2.3v1.5h3.7V3.5H5.7z" fill="currentColor"/></svg>
+      </button>
+    </nav>
+
+    <div id="frame-view" class="dock-viewport">
+      <canvas id="frame-canvas"></canvas>
+      <div id="tool-options" class="opt-bar"></div>
+      <div id="palette" class="palette hidden" title="Pencil colours: click picks, double-click edits, mouse wheel cycles (Pencil), right button on the frame picks a colour into the active one">
+        <button class="sw" data-i="0"></button>
+        <button class="sw" data-i="1"></button>
+        <button class="sw" data-i="2"></button>
+        <button class="sw" data-i="3"></button>
+        <input id="palette-input" type="color" tabindex="-1" />
+      </div>
+      <div id="frame-empty" class="frame-empty"></div>
+      <div id="frame-top" class="frame-top hidden">
+        <span id="frame-title" class="frame-title"></span>
+        <span id="frame-dir" class="frame-dir"></span>
+        <span class="opt-sep"></span>
+        <span id="view-zoom" class="zoom-readout" title="Frame zoom (Ctrl + mouse wheel; middle button or Space + drag pans)"></span>
+        <button id="view-fit" class="dbg-btn mini" title="Fit the frame in the view (double-click with the middle button, or Ctrl+0)">Fit</button>
+      </div>
+      <div id="frame-bar" class="frame-bar hidden">
+        <button class="dbg-btn" data-act="first" title="First frame (Home)">&#9198;</button>
+        <button class="dbg-btn" data-act="prev" title="Previous frame (&larr;)">&lsaquo;</button>
+        <button class="dbg-btn" data-act="play" title="Play / pause (Space)">&#9654;</button>
+        <button class="dbg-btn" data-act="next" title="Next frame (&rarr;)">&rsaquo;</button>
+        <button class="dbg-btn" data-act="last" title="Last frame (End)">&#9197;</button>
+        <span id="frame-readout" class="frame-readout"></span>
+      </div>
+    </div>
+
+    <section id="error-panel" class="hidden">
+      <div class="err-header">
+        <span>Errors</span>
+        <div class="btn-row">
+          <button id="err-copy" class="dbg-btn mini">Copy</button>
+          <button id="err-clear" class="dbg-btn mini">Dismiss</button>
+        </div>
+      </div>
+      <div id="error-list"></div>
+    </section>
+
+    <aside id="debug-root" class="dock">
+      <div class="dock-header">
+        <div class="dock-title">
+          <span>Spritesheet</span>
+          <span id="sheet-name" class="dock-hint"></span>
+          <span class="dock-hint">F1</span>
+        </div>
+        <button class="dbg-btn mini dock-collapse" title="Collapse (F1)">&ndash;</button>
+      </div>
+      <div class="dock-body">
+        <div class="dock-tools">
+          <button id="zoom-out" class="dbg-btn mini" title="Zoom out">&minus;</button>
+          <span id="zoom-readout" class="zoom-readout"></span>
+          <button id="zoom-in" class="dbg-btn mini" title="Zoom in">+</button>
+          <button id="zoom-fit" class="dbg-btn mini" title="Fit the sheet's width">Fit</button>
+          <span class="grow"></span>
+          <label class="chk" title="Outline every animation strip"><input id="show-boxes" type="checkbox" checked /> Boxes</label>
+          <label class="chk" title="Show every frame's cell inside the strips"><input id="show-cells" type="checkbox" /> Frames</label>
+        </div>
+        <div id="sheet-scroll" class="sheet-scroll">
+          <canvas id="sheet-canvas"></canvas>
+          <div id="sheet-empty" class="sheet-empty"></div>
+        </div>
+        <div class="info-pane">
+          <div class="info-head">
+            <span>Animation</span>
+            <span class="grow"></span>
+            <button id="btn-mirror" class="dbg-btn mini" hidden></button>
+          </div>
+          <div id="info" class="info-body"></div>
+        </div>
+      </div>
+    </aside>
+
+    <script type="module" src="/src/spriteEditor.ts"></script>
+  </body>
+</html>

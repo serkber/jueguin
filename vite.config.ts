@@ -167,6 +167,7 @@ export default defineConfig(({ mode }) => {
         input: isDebug
           ? {
             main: 'index.html', catalog: 'catalog.html', text: 'text.html', texts: 'texts.html', sequences: 'sequences.html',
+            sprites: 'sprites.html',
             // Folder service worker (src/projectStorage.ts): must sit at the site root to control every page
             'storage-sw': 'src/storageSw.ts',
           }

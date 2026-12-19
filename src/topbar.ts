@@ -1,4 +1,4 @@
-// Shared top bar for the dev tools: Scene · Catalog · Text navigation on the left, a centered slot
+// Shared top bar for the dev tools: Scene · Catalog · Text · Sequences · Sprites navigation on the left, a centered slot
 // (e.g. the Scene's Play / Pause / Reset / Stop toolbar) and a right slot for page actions (Save, Discard...).
 //
 // Usage: put `<header id="app-topbar"></header>` (optionally with `.tb-center` / `.tb-right` children holding
@@ -10,7 +10,7 @@
 import { hasDraft, onDraftsChanged, type DraftKey } from './editorDrafts';
 import { createStorageBadge, STORAGE_BADGE_CSS } from './projectStorage';
 
-export type TopbarPage = 'scene' | 'catalog' | 'text' | 'sequences';
+export type TopbarPage = 'scene' | 'catalog' | 'text' | 'sequences' | 'sprites';
 
 // Relative to the site's base path ('/' in dev, '/<repo>/' on GitHub Pages)
 const BASE = import.meta.env.BASE_URL;
@@ -19,6 +19,7 @@ const NAV: { page: TopbarPage; label: string; href: string }[] = [
   { page: 'catalog', label: 'Catalog', href: `${BASE}catalog.html` },
   { page: 'text', label: 'Text', href: `${BASE}texts.html` },
   { page: 'sequences', label: 'Sequences', href: `${BASE}sequences.html` },
+  { page: 'sprites', label: 'Sprites', href: `${BASE}sprites.html` },
 ];
 
 /** The drafts each page restores on load (base entities are edited by the Scene and the Sequence editor). */
@@ -27,6 +28,7 @@ const PAGE_DRAFTS: Record<TopbarPage, DraftKey[]> = {
   catalog: ['catalog'],
   text: ['text'],
   sequences: ['sequences', 'entities'],
+  sprites: ['sprites'],
 };
 
 export const TOPBAR_HEIGHT = 40;

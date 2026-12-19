@@ -1,0 +1,252 @@
+// Generic sprite animation data: a spritesheet holds N named animations, each drawn for one or more facing
+// directions. It lives in a sidecar JSON next to the image (`<image name>.json`, e.g. public/library/jueguin/
+// characters/hero/hero.json for hero.png), read by the Sprite editor (sprites.html, src/spriteEditor.ts).
+//
+// Native format ("jueguin-sprite", version 1):
+//   {
+//     "format": "jueguin-sprite", "version": 1, "image": "hero.png",
+//     "cell": { "w": 72, "h": 72 },          // default frame size
+//     "pivot": { "x": 36, "y": 61 },         // optional: the feet inside a frame
+//     "animations": [
+//       { "name": "walk", "loop": true, "frameMs": 125,           // or "frameMs": [ms per frame]
+//         "directions": { "down": { "x": 0, "y": 72, "frames": 8 }, "up": { ... }, "left": { ... }, "right": { ... } } }
+//     ],
+//     "meta": { ... }                        // free text (description, source), kept as is
+//   }
+// A strip starts at (x, y) px and its frames go across (axis "row", default) or down (axis "col"); "w" / "h" override
+// the cell size for that strip.
+//
+// Also read: the PixelLab-style export (`spritesheet.cell_size` + `spritesheet.rows[]` of `type: "rotations"` /
+// `type: "animation"` rows, e.g. public/library/custom/animals/boar/boar.json), turned into the same model.
+
+/** Facing direction of an animation strip ('none': the animation has no direction, e.g. a torch). */
+export type SpriteDir = 'down' | 'up' | 'left' | 'right' | 'down-left' | 'down-right' | 'up-left' | 'up-right' | 'none';
+
+export const SPRITE_DIRS: readonly SpriteDir[] = ['down', 'up', 'left', 'right', 'down-left', 'down-right', 'up-left', 'up-right', 'none'];
+
+/** Compass names some exports use. */
+const DIR_ALIASES: Record<string, SpriteDir> = {
+  south: 'down', north: 'up', west: 'left', east: 'right',
+  'south-west': 'down-left', 'south-east': 'down-right', 'north-west': 'up-left', 'north-east': 'up-right',
+  southwest: 'down-left', southeast: 'down-right', northwest: 'up-left', northeast: 'up-right',
+};
+
+export interface SpriteStrip {
+  /** Top-left of the first frame, px. */
+  x: number;
+  y: number;
+  /** Frame size, px (the sheet's cell size unless the strip overrides it). */
+  w: number;
+  h: number;
+  frames: number;
+  /** Frames go across (`row`) or down (`col`). */
+  axis: 'row' | 'col';
+}
+
+export interface SpriteAnimation {
+  name: string;
+  loop: boolean;
+  /** Duration of each frame, ms (one value for all, or one per frame). */
+  frameMs: number | number[];
+  directions: Partial<Record<SpriteDir, SpriteStrip>>;
+}
+
+export interface SpriteSheetData {
+  image: string;
+  cell: { w: number; h: number };
+  pivot?: { x: number; y: number };
+  animations: SpriteAnimation[];
+  meta?: Record<string, unknown>;
+  /** Where it was read from: the native format, or an export turned into it. */
+  source: 'native' | 'pixellab';
+}
+
+/** One (animation, direction) strip, flattened (what the Sprite editor outlines and selects). */
+export interface SpriteClip {
+  anim: SpriteAnimation;
+  dir: SpriteDir;
+  strip: SpriteStrip;
+}
+
+export const DEFAULT_FRAME_MS = 100;
+
+/** Sidecar JSON URL of a spritesheet image (`.../hero.png` -> `.../hero.json`). */
+export function spriteDataUrl(imageUrl: string): string {
+  return imageUrl.replace(/\.[^./]+$/, '') + '.json';
+}
+
+export function parseSpriteDir(v: unknown): SpriteDir | null {
+  if (typeof v !== 'string') return null;
+  const s = v.trim().toLowerCase();
+  if ((SPRITE_DIRS as readonly string[]).includes(s)) return s as SpriteDir;
+  return DIR_ALIASES[s] ?? null;
+}
+
+/** Rect of frame `i` of a strip, px. */
+export function frameRect(strip: SpriteStrip, i: number): { x: number; y: number; w: number; h: number } {
+  return strip.axis === 'col'
+    ? { x: strip.x, y: strip.y + i * strip.h, w: strip.w, h: strip.h }
+    : { x: strip.x + i * strip.w, y: strip.y, w: strip.w, h: strip.h };
+}
+
+/** The whole strip's rect, px. */
+export function stripRect(strip: SpriteStrip): { x: number; y: number; w: number; h: number } {
+  return strip.axis === 'col'
+    ? { x: strip.x, y: strip.y, w: strip.w, h: strip.h * strip.frames }
+    : { x: strip.x, y: strip.y, w: strip.w * strip.frames, h: strip.h };
+}
+
+/** Duration of frame `i`, ms. */
+export function frameDuration(anim: SpriteAnimation, i: number): number {
+  const ms = Array.isArray(anim.frameMs) ? anim.frameMs[i] ?? anim.frameMs.at(-1) : anim.frameMs;
+  return ms && ms > 0 ? ms : DEFAULT_FRAME_MS;
+}
+
+/** Every (animation, direction) strip in file order. */
+export function spriteClips(data: SpriteSheetData): SpriteClip[] {
+  const out: SpriteClip[] = [];
+  for (const anim of data.animations) {
+    for (const dir of SPRITE_DIRS) {
+      const strip = anim.directions[dir];
+      if (strip) out.push({ anim, dir, strip });
+    }
+  }
+  return out;
+}
+
+const num = (v: unknown, fallback: number) => (typeof v === 'number' && Number.isFinite(v) ? v : fallback);
+const obj = (v: unknown): Record<string, unknown> | null => (v && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null);
+
+function parseFrameMs(v: unknown): number | number[] {
+  if (Array.isArray(v)) {
+    const list = v.map((x) => Math.max(1, Math.round(num(x, DEFAULT_FRAME_MS))));
+    return list.length ? list : DEFAULT_FRAME_MS;
+  }
+  return Math.max(0, Math.round(num(v, DEFAULT_FRAME_MS)));
+}
+
+function parseNative(json: Record<string, unknown>, imageName: string): SpriteSheetData {
+  const cellJ = obj(json.cell);
+  const cell = { w: Math.max(1, Math.round(num(cellJ?.w, 16))), h: Math.max(1, Math.round(num(cellJ?.h, 16))) };
+  const pivotJ = obj(json.pivot);
+  const animations: SpriteAnimation[] = [];
+  for (const a of Array.isArray(json.animations) ? json.animations : []) {
+    const aj = obj(a);
+    if (!aj) continue;
+    const directions: Partial<Record<SpriteDir, SpriteStrip>> = {};
+    const dirsJ = obj(aj.directions) ?? {};
+    for (const [key, s] of Object.entries(dirsJ)) {
+      const dir = parseSpriteDir(key);
+      const sj = obj(s);
+      if (!dir || !sj) continue;
+      directions[dir] = {
+        x: Math.round(num(sj.x, 0)),
+        y: Math.round(num(sj.y, 0)),
+        w: Math.max(1, Math.round(num(sj.w, cell.w))),
+        h: Math.max(1, Math.round(num(sj.h, cell.h))),
+        frames: Math.max(1, Math.round(num(sj.frames, 1))),
+        axis: sj.axis === 'col' ? 'col' : 'row',
+      };
+    }
+    animations.push({
+      name: typeof aj.name === 'string' && aj.name.trim() ? aj.name.trim() : `anim${animations.length + 1}`,
+      loop: aj.loop !== false,
+      frameMs: parseFrameMs(aj.frameMs),
+      directions,
+    });
+  }
+  return {
+    image: typeof json.image === 'string' ? json.image : imageName,
+    cell,
+    pivot: pivotJ ? { x: num(pivotJ.x, 0), y: num(pivotJ.y, 0) } : undefined,
+    animations,
+    meta: obj(json.meta) ?? undefined,
+    source: 'native',
+  };
+}
+
+/** PixelLab-style export: `spritesheet.cell_size` + `spritesheet.rows[]`. */
+function parsePixelLab(json: Record<string, unknown>, imageName: string): SpriteSheetData {
+  const sheet = obj(json.spritesheet) ?? {};
+  const cs = obj(sheet.cell_size);
+  const cell = { w: Math.max(1, Math.round(num(cs?.width, 16))), h: Math.max(1, Math.round(num(cs?.height, 16))) };
+  const byName = new Map<string, SpriteAnimation>();
+  const animFor = (name: string, loop: boolean) => {
+    let a = byName.get(name);
+    if (!a) {
+      a = { name, loop, frameMs: DEFAULT_FRAME_MS, directions: {} };
+      byName.set(name, a);
+    }
+    return a;
+  };
+  for (const r of Array.isArray(sheet.rows) ? sheet.rows : []) {
+    const rj = obj(r);
+    if (!rj) continue;
+    const row = Math.round(num(rj.row, 0));
+    const y = row * cell.h;
+    if (rj.type === 'rotations' && Array.isArray(rj.directions)) {
+      // One standing frame per direction, one per column
+      const a = animFor(typeof rj.animation === 'string' ? rj.animation : 'idle', false);
+      rj.directions.forEach((d, col) => {
+        const dir = parseSpriteDir(d);
+        if (dir) a.directions[dir] = { x: col * cell.w, y, w: cell.w, h: cell.h, frames: 1, axis: 'row' };
+      });
+    } else {
+      const name = typeof rj.animation === 'string' && rj.animation.trim() ? rj.animation.trim().toLowerCase() : `row${row}`;
+      const dir = parseSpriteDir(rj.direction) ?? 'none';
+      animFor(name, true).directions[dir] = {
+        x: 0, y, w: cell.w, h: cell.h, frames: Math.max(1, Math.round(num(rj.frame_count, 1))), axis: 'row',
+      };
+    }
+  }
+  const pathName = typeof sheet.path === 'string' ? sheet.path : imageName;
+  return { image: imageName || pathName, cell, animations: [...byName.values()], source: 'pixellab' };
+}
+
+/** Reads a sidecar JSON in any supported format; null when it isn't one. */
+export function parseSpriteSheetData(json: unknown, imageName = ''): SpriteSheetData | null {
+  const j = obj(json);
+  if (!j) return null;
+  if (j.format === 'jueguin-sprite' || Array.isArray(j.animations) && j.cell) return parseNative(j, imageName);
+  if (obj(j.spritesheet)) return parsePixelLab(j, imageName);
+  return null;
+}
+
+/** The native file content of a sheet (what the Sprite editor will save). */
+export function serializeSpriteSheetData(data: SpriteSheetData): Record<string, unknown> {
+  return {
+    format: 'jueguin-sprite',
+    version: 1,
+    image: data.image,
+    cell: { ...data.cell },
+    ...(data.pivot ? { pivot: { ...data.pivot } } : {}),
+    animations: data.animations.map((a) => ({
+      name: a.name,
+      loop: a.loop,
+      frameMs: Array.isArray(a.frameMs) ? [...a.frameMs] : a.frameMs,
+      directions: Object.fromEntries(SPRITE_DIRS.filter((d) => a.directions[d]).map((d) => {
+        const s = a.directions[d]!;
+        return [d, {
+          x: s.x, y: s.y, frames: s.frames,
+          ...(s.w !== data.cell.w ? { w: s.w } : {}),
+          ...(s.h !== data.cell.h ? { h: s.h } : {}),
+          ...(s.axis === 'col' ? { axis: 'col' } : {}),
+        }];
+      })),
+    })),
+    ...(data.meta ? { meta: data.meta } : {}),
+  };
+}
+
+/** Loads the sidecar JSON of a spritesheet image: null when there is none (404) or it isn't a known format. */
+export async function loadSpriteSheetData(imageUrl: string): Promise<SpriteSheetData | null> {
+  const resp = await fetch(spriteDataUrl(imageUrl), { cache: 'no-store' });
+  if (!resp.ok) return null;
+  let json: unknown;
+  try {
+    json = await resp.json();
+  } catch {
+    return null;
+  }
+  return parseSpriteSheetData(json, imageUrl.split('/').pop() ?? '');
+}

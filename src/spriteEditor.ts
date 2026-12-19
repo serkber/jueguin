@@ -1,0 +1,1799 @@
+// Sprite editor (sprites.html): opens a spritesheet from the asset catalog, shows the animations its sidecar JSON
+// describes (src/spriteAnimations.ts: N named animations x N facing directions) and edits its pixels.
+//   - Top bar (right): Undo / Redo, status, Open... (Ctrl+O, the catalog picker the Scene editor uses for entity
+//     textures), Save (Ctrl+S), Save as..., Discard.
+//   - Left strip, Tools: Select (Rectangle M, Mask B: paint the selection, Lasso L), Draw (Pencil P), Edit (Move V).
+//   - Pencil palette (bottom left of the centre): 4 round colours in a rhombus; the mouse wheel cycles them (Pencil),
+//     left button paints with the active one, right button picks the colour under the cursor into it.
+//   - Tool options bar (top of the centre): changes with the tool (selection mode, brush size / shape, All frames and
+//     its layer intensity...).
+//   - Right dock (F1, Spritesheet): the whole sheet with one labelled box per animation / direction strip; click a box
+//     to select it, a second click picks the frame under the cursor.
+//   - Same dock, lower half (Animation): the selected strip's data; for a left / right strip, a button that replaces it
+//     with a mirrored copy of the other side (around the pivot).
+//   - Centre: the selected strip's current frame, large; frame stepping and playback below it. With "All frames" on,
+//     every frame of the strip is drawn on top of the others (additive, each at the chosen intensity) and selecting,
+//     moving and deleting act on the same pixels of every frame.
+//
+// Pixels: the whole sheet is one ImageData (the source of truth) mirrored into an offscreen canvas for drawing; a frame
+// is just a rect of it, so no per-frame textures are needed. Undo stores the changed rects (before / after), not
+// whole-sheet snapshots; selection changes are undo steps too. The selection is a mask in frame-local pixels, shared
+// by every frame of the strip. The frame view zooms with Ctrl + wheel (toward the cursor; the page itself never zooms)
+// and pans with the middle button.
+import './projectBoot';
+import { pickEntityTexture } from './assetPicker';
+import { installDockResizers } from './dockResize';
+import { installDockViewport } from './dockViewport';
+import { installDraftGuard, readDraft, writeDraft } from './editorDrafts';
+import { installGlobalErrorHandlers, reportError } from './errorOverlay';
+import { isTextEditing } from './undoHistory';
+import { mountTopbar, setTopbarDirty } from './topbar';
+import {
+  frameDuration,
+  frameRect,
+  loadSpriteSheetData,
+  parseSpriteSheetData,
+  serializeSpriteSheetData,
+  spriteClips,
+  spriteDataUrl,
+  stripRect,
+  type SpriteClip,
+  type SpriteSheetData,
+} from './spriteAnimations';
+
+const DOCK_SIZES_KEY = 'jueguin.spriteEditor.dockSizes.v1';
+const LAST_SHEET_KEY = 'jueguin.spriteEditor.lastSheet.v1';
+const VIEW_KEY = 'jueguin.spriteEditor.view.v2';
+const ZOOMS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8];
+const UNDO_LIMIT = 200;
+
+type Tool = 'rect' | 'mask' | 'lasso' | 'pencil' | 'move';
+type Rgba = [number, number, number, number];
+type SelMode = 'new' | 'add' | 'subtract';
+
+interface Prefs {
+  /** Sheet zoom in the right dock; 0 = fit the dock's width. */
+  zoom: number;
+  boxes: boolean;
+  cells: boolean;
+  tool: Tool;
+  selMode: SelMode;
+  brushSize: number;
+  brushShape: 'square' | 'round';
+  brushErase: boolean;
+  /** Select / move / delete act on every frame of the strip, all drawn on top of each other. */
+  allFrames: boolean;
+  /** Intensity of each frame layer while "All frames" is on (0..1). */
+  layerIntensity: number;
+  pencilSize: number;
+  /** The pencil's 4 colours (top, right, bottom, left of the rhombus); alpha 0 = paints transparent (erases). */
+  palette: Rgba[];
+  activeColor: number;
+}
+
+const prefs: Prefs = {
+  zoom: 0, boxes: true, cells: false, tool: 'rect', selMode: 'new', brushSize: 3, brushShape: 'square',
+  brushErase: false, allFrames: false, layerIntensity: 0.45,
+  pencilSize: 1,
+  palette: [[26, 28, 44, 255], [244, 244, 244, 255], [177, 62, 83, 255], [59, 93, 201, 255]],
+  activeColor: 0,
+};
+try {
+  Object.assign(prefs, JSON.parse(localStorage.getItem(VIEW_KEY) ?? '{}'));
+} catch { /* defaults */ }
+if (!Array.isArray(prefs.palette) || prefs.palette.length !== 4) prefs.palette = [[26, 28, 44, 255], [244, 244, 244, 255], [177, 62, 83, 255], [59, 93, 201, 255]];
+prefs.activeColor = Math.min(3, Math.max(0, Math.round(prefs.activeColor) || 0));
+const savePrefs = () => localStorage.setItem(VIEW_KEY, JSON.stringify(prefs));
+
+interface Rect { x: number; y: number; w: number; h: number }
+
+// ---------- State ----------
+
+let sheetUrl = '';
+/** Pixels of the whole sheet (source of truth) and the canvas they are drawn from. */
+let pix: ImageData | null = null;
+const src = document.createElement('canvas');
+const srcCtx = src.getContext('2d', { willReadFrequently: true })!;
+let data: SpriteSheetData | null = null;
+let clips: SpriteClip[] = [];
+let selected: SpriteClip | null = null;
+let hovered: SpriteClip | null = null;
+let frame = 0;
+let playing = false;
+let playTimer = 0;
+let loadToken = 0;
+
+/** Selection mask in frame-local pixels (1 = selected), sized like the selected strip's frames; null = nothing. */
+let sel: Uint8Array | null = null;
+let selW = 0, selH = 0;
+
+interface SelSnap { mask: Uint8Array | null; w: number; h: number }
+interface UndoPatch {
+  id: number;
+  label: string;
+  rects: { r: Rect; before: Uint8ClampedArray; after: Uint8ClampedArray }[];
+  /** Selection before / after the step (selection-only steps have no rects). */
+  sel?: { before: SelSnap; after: SelSnap };
+}
+const undoStack: UndoPatch[] = [];
+const redoStack: UndoPatch[] = [];
+let patchSeq = 0;
+/** Id of the last applied patch that changed pixels (0: the file as loaded) and the one that matches the file on disk
+ *  (-1: none). Selection-only steps don't change it, so selecting never makes the sheet unsaved. */
+let version = 0;
+let savedVersion = 0;
+let saving = false;
+
+// ---------- DOM ----------
+
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const inspectorDock = $('debug-root');
+const infoEl = $('info');
+const sheetNameEl = $('sheet-name');
+const sheetScroll = $('sheet-scroll');
+const sheetCanvas = $<HTMLCanvasElement>('sheet-canvas');
+const sheetEmpty = $('sheet-empty');
+const zoomReadout = $('zoom-readout');
+const showBoxes = $<HTMLInputElement>('show-boxes');
+const showCells = $<HTMLInputElement>('show-cells');
+const toolbarEl = $('toolbar');
+const optionsEl = $('tool-options');
+const frameView = $('frame-view');
+const frameCanvas = $<HTMLCanvasElement>('frame-canvas');
+const frameEmpty = $('frame-empty');
+const frameTop = $('frame-top');
+const frameTitle = $('frame-title');
+const frameDir = $('frame-dir');
+const frameBar = $('frame-bar');
+const frameReadout = $('frame-readout');
+const playBtn = frameBar.querySelector<HTMLButtonElement>('[data-act="play"]')!;
+const paletteEl = $('palette');
+const viewZoomEl = $('view-zoom');
+const viewFitBtn = $<HTMLButtonElement>('view-fit');
+const mirrorBtn = $<HTMLButtonElement>('btn-mirror');
+const paletteInput = $<HTMLInputElement>('palette-input');
+
+const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
+const noFocus = (b: HTMLElement) => b.addEventListener('mousedown', (e) => e.preventDefault());
+
+// ---------- Top bar ----------
+
+const topbar = mountTopbar('sprites');
+topbar.right.innerHTML = `
+  <button id="btn-undo" class="tb-btn" title="Undo (Ctrl+Z)">&#8630;</button>
+  <button id="btn-redo" class="tb-btn" title="Redo (Ctrl+Y)">&#8631;</button>
+  <span id="save-pill" class="save-pill"></span>
+  <button id="btn-open" class="tb-btn" title="Open a spritesheet from the asset catalog (Ctrl+O)">Open&hellip;</button>
+  <button id="btn-save" class="tb-btn" title="Save the sheet and its animation JSON (Ctrl+S)">Save</button>
+  <button id="btn-save-as" class="tb-btn" title="Save as a new sheet next to this one (added to the catalog)">Save as&hellip;</button>
+  <button id="btn-discard" class="tb-btn" title="Drop the unsaved changes and reload the sheet from disk">Discard</button>`;
+topbar.center.innerHTML = '<span id="tb-file" class="tb-file"></span>';
+const btnUndo = $<HTMLButtonElement>('btn-undo');
+const btnRedo = $<HTMLButtonElement>('btn-redo');
+const savePill = $('save-pill');
+const btnOpen = $<HTMLButtonElement>('btn-open');
+const btnSave = $<HTMLButtonElement>('btn-save');
+const btnSaveAs = $<HTMLButtonElement>('btn-save-as');
+const btnDiscard = $<HTMLButtonElement>('btn-discard');
+const tbFile = $('tb-file');
+for (const b of [btnUndo, btnRedo, btnOpen, btnSave, btnSaveAs, btnDiscard]) noFocus(b);
+btnUndo.addEventListener('click', () => undo());
+btnRedo.addEventListener('click', () => redo());
+btnOpen.addEventListener('click', () => void openFromCatalog());
+btnSave.addEventListener('click', () => void save());
+btnSaveAs.addEventListener('click', () => void saveAs());
+btnDiscard.addEventListener('click', () => void discard());
+
+const isDirty = () => version !== savedVersion;
+
+function refreshDirty(): void {
+  const dirty = isDirty();
+  btnSave.classList.toggle('dirty', dirty);
+  btnSave.disabled = !pix || saving;
+  btnSaveAs.disabled = !pix || saving;
+  btnDiscard.disabled = !pix || !dirty;
+  btnUndo.disabled = !undoStack.length;
+  btnRedo.disabled = !redoStack.length;
+  savePill.textContent = !pix ? '' : saving ? 'Saving…' : dirty ? 'Unsaved *' : 'Saved';
+  setTopbarDirty(dirty);
+  scheduleDraft();
+}
+
+// ---------- Docks (collapse + F1 / F4 + resize handles) ----------
+
+function setupDock(dock: HTMLElement, hotkey: string, bodyCollapsedClass: string): void {
+  const toggle = () => {
+    const collapsed = dock.classList.toggle('collapsed');
+    document.body.classList.toggle(bodyCollapsedClass, collapsed);
+  };
+  dock.querySelector('.dock-collapse')?.addEventListener('click', toggle);
+  window.addEventListener('keydown', (e) => {
+    if (e.code === hotkey) {
+      e.preventDefault();
+      toggle();
+    }
+  });
+}
+setupDock(inspectorDock, 'F1', 'inspector-collapsed');
+installDockViewport();
+installDockResizers(undefined, DOCK_SIZES_KEY);
+
+// ---------- Drafts (unsaved pixels survive moving between editor pages) ----------
+
+interface SpritesDraft { url: string; png: string; data: Record<string, unknown> | null }
+let draftTimer = 0;
+
+function storeDraft(): boolean {
+  clearTimeout(draftTimer);
+  if (!pix) return true;  // still loading: keep whatever draft there is
+  if (!isDirty()) return writeDraft('sprites', null);
+  const draft: SpritesDraft = { url: sheetUrl, png: src.toDataURL('image/png'), data: data ? serializeSpriteSheetData(data) : null };
+  return writeDraft('sprites', draft);
+}
+function scheduleDraft(): void {
+  clearTimeout(draftTimer);
+  draftTimer = window.setTimeout(storeDraft, 400);
+}
+installDraftGuard({ isDirty, store: storeDraft });
+
+// ---------- Loading / saving ----------
+
+function loadImage(url: string): Promise<HTMLImageElement> {
+  const img = new Image();
+  img.src = url;
+  return img.decode().then(() => img);
+}
+
+async function openFromCatalog(): Promise<void> {
+  if (isDirty() && !window.confirm('The open sheet has unsaved changes. Open another one and lose them?')) return;
+  const pick = await pickEntityTexture({
+    entityName: '', title: 'Open a spritesheet', noArea: true, tile: 16, currentUrl: sheetUrl || undefined,
+  });
+  if (pick) await openSheet(pick.item.url);
+}
+
+async function openSheet(url: string, opts: { restoreDraft?: boolean } = {}): Promise<void> {
+  const token = ++loadToken;
+  stop();
+  sheetUrl = url;
+  localStorage.setItem(LAST_SHEET_KEY, url);
+  tbFile.textContent = url;
+  tbFile.title = url;
+  sheetNameEl.textContent = url.split('/').pop() ?? '';
+  pix = null;
+  data = null;
+  clips = [];
+  selected = null;
+  hovered = null;
+  frame = 0;
+  clearSelection(false);
+  undoStack.length = 0;
+  redoStack.length = 0;
+  version = savedVersion = 0;
+  refreshAll();
+
+  const draft = opts.restoreDraft ? readDraft<SpritesDraft>('sprites') : null;
+  const useDraft = draft && draft.url === url ? draft : null;
+  let img: HTMLImageElement;
+  try {
+    // Cache-busted: the file may have just been saved
+    img = await loadImage(useDraft ? useDraft.png : `${url}${url.includes('?') ? '&' : '?'}v=${Date.now()}`);
+  } catch {
+    if (token !== loadToken) return;
+    reportError('Sprites', `Could not load the image ${url}`);
+    refreshAll();
+    return;
+  }
+  let sheetData: SpriteSheetData | null = null;
+  try {
+    sheetData = useDraft?.data ? parseSpriteSheetData(useDraft.data, url.split('/').pop()) : await loadSpriteSheetData(url);
+  } catch (err) {
+    reportError('Sprites', `Could not read ${spriteDataUrl(url)}: ${String(err)}`);
+  }
+  if (token !== loadToken) return;
+  src.width = img.width;
+  src.height = img.height;
+  srcCtx.clearRect(0, 0, src.width, src.height);
+  srcCtx.drawImage(img, 0, 0);
+  pix = srcCtx.getImageData(0, 0, src.width, src.height);
+  data = sheetData;
+  clips = data ? spriteClips(data) : [];
+  selected = clips[0] ?? null;
+  if (useDraft) savedVersion = -1;  // restored unsaved pixels: dirty until saved or discarded
+  refreshAll();
+  refreshDirty();
+}
+
+function sheetPath(url: string): string | null {
+  const path = new URL(url, location.origin).pathname.replace(/^\/+/, '');
+  return /^library\/.+\.png$/i.test(path) ? decodeURIComponent(path) : null;
+}
+
+async function pngBase64(): Promise<string> {
+  const blob = await new Promise<Blob | null>((res) => src.toBlob(res, 'image/png'));
+  if (!blob) throw new Error('Could not encode the PNG.');
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  let bin = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+function fileData(imageName: string): Record<string, unknown> {
+  if (data) return serializeSpriteSheetData({ ...data, image: imageName });
+  return { format: 'jueguin-sprite', version: 1, image: imageName, cell: { w: src.width, h: src.height }, animations: [] };
+}
+
+async function writeSheet(url: string, register: boolean): Promise<boolean> {
+  const path = sheetPath(url);
+  if (!path || !pix) {
+    reportError('Sprites', `Only sheets in public/library can be saved (${url}).`);
+    return false;
+  }
+  saving = true;
+  refreshDirty();
+  try {
+    const body = {
+      path, png: await pngBase64(), data: fileData(path.split('/').pop()!),
+      width: src.width, height: src.height,
+      ...(register ? { register: { fromUrl: sheetUrl } } : {}),
+    };
+    const resp = await fetch('/__api/sprite-sheet', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const out = await resp.json().catch(() => ({}));
+    if (!resp.ok || !out.ok) throw new Error(out.error ?? `HTTP ${resp.status}`);
+    return true;
+  } catch (err) {
+    reportError('Sprites', `Save failed: ${String(err)}`);
+    return false;
+  } finally {
+    saving = false;
+    refreshDirty();
+  }
+}
+
+async function save(): Promise<void> {
+  if (!pix || saving) return;
+  if (await writeSheet(sheetUrl, false)) {
+    savedVersion = version;
+    if (data) data.image = sheetUrl.split('/').pop()!;
+    writeDraft('sprites', null);
+    refreshDirty();
+  }
+}
+
+async function saveAs(): Promise<void> {
+  if (!pix || saving) return;
+  const base = sheetUrl.split('/').pop()!.replace(/\.png$/i, '');
+  const name = window.prompt('Save the sheet as (same folder, letters, digits, - and _):', `${base}_copy`)?.trim();
+  if (!name) return;
+  if (!/^[A-Za-z0-9_-]+$/.test(name)) {
+    window.alert('Use only letters, digits, - and _.');
+    return;
+  }
+  const url = sheetUrl.replace(/[^/]+$/, `${name}.png`);
+  const exists = await fetch(url, { method: 'HEAD', cache: 'no-store' }).then((r) => r.ok).catch(() => false);
+  if (exists && !window.confirm(`${name}.png already exists. Overwrite it?`)) return;
+  if (await writeSheet(url, !exists)) {
+    sheetUrl = url;
+    localStorage.setItem(LAST_SHEET_KEY, url);
+    tbFile.textContent = url;
+    tbFile.title = url;
+    sheetNameEl.textContent = `${name}.png`;
+    if (data) data.image = `${name}.png`;
+    savedVersion = version;
+    writeDraft('sprites', null);
+    refreshDirty();
+  }
+}
+
+async function discard(): Promise<void> {
+  if (!pix || !isDirty()) return;
+  if (!window.confirm('Drop every unsaved change and reload the sheet from disk?')) return;
+  writeDraft('sprites', null);
+  await openSheet(sheetUrl);
+}
+
+// ---------- Pixels & undo ----------
+
+function readRect(r: Rect): Uint8ClampedArray {
+  const out = new Uint8ClampedArray(r.w * r.h * 4);
+  for (let y = 0; y < r.h; y++) {
+    const s = ((r.y + y) * pix!.width + r.x) * 4;
+    out.set(pix!.data.subarray(s, s + r.w * 4), y * r.w * 4);
+  }
+  return out;
+}
+
+function writeRect(r: Rect, buf: Uint8ClampedArray): void {
+  for (let y = 0; y < r.h; y++) {
+    pix!.data.set(buf.subarray(y * r.w * 4, (y + 1) * r.w * 4), ((r.y + y) * pix!.width + r.x) * 4);
+  }
+  srcCtx.putImageData(pix!, 0, 0, r.x, r.y, r.w, r.h);
+}
+
+function snapSel(): SelSnap {
+  return { mask: hasSelection() ? new Uint8Array(sel!) : null, w: selW, h: selH };
+}
+
+function sameSel(a: SelSnap, b: SelSnap): boolean {
+  if (!a.mask || !b.mask) return !a.mask && !b.mask;
+  return a.w === b.w && a.h === b.h && a.mask.every((v, i) => v === b.mask![i]);
+}
+
+function restoreSel(s: SelSnap): void {
+  sel = s.mask ? new Uint8Array(s.mask) : null;
+  if (s.mask) {
+    selW = s.w;
+    selH = s.h;
+  }
+  selEdges = null;
+}
+
+/** Id of the newest undo step that changed pixels (0 = none). */
+function pixelVersion(): number {
+  for (let i = undoStack.length - 1; i >= 0; i--) if (undoStack[i].rects.length) return undoStack[i].id;
+  return 0;
+}
+
+/** Records an edit of `rects` already written to the pixels (`before` = their content before it) and / or a selection
+ *  change (`selBefore` = the selection before it; the current one is the after). One undo step. */
+function pushPatch(label: string, rects: { r: Rect; before: Uint8ClampedArray }[], selBefore?: SelSnap): void {
+  const changed = rects
+    .map(({ r, before }) => ({ r, before, after: readRect(r) }))
+    .filter((p) => p.after.some((v, i) => v !== p.before[i]));
+  const selAfter = selBefore ? snapSel() : null;
+  const selChange = selBefore && selAfter && !sameSel(selBefore, selAfter) ? { before: selBefore, after: selAfter } : undefined;
+  if (!changed.length && !selChange) return;
+  const patch: UndoPatch = { id: ++patchSeq, label, rects: changed, sel: selChange };
+  undoStack.push(patch);
+  if (undoStack.length > UNDO_LIMIT) undoStack.shift();
+  redoStack.length = 0;
+  if (changed.length) version = patch.id;
+  refreshDirty();
+}
+
+function undo(): void {
+  const p = undoStack.pop();
+  if (!p || !pix) return;
+  for (const { r, before } of p.rects) writeRect(r, before);
+  if (p.sel) restoreSel(p.sel.before);
+  redoStack.push(p);
+  version = pixelVersion();
+  refreshDirty();
+  redrawPixels();
+}
+
+function redo(): void {
+  const p = redoStack.pop();
+  if (!p || !pix) return;
+  for (const { r, after } of p.rects) writeRect(r, after);
+  if (p.sel) restoreSel(p.sel.after);
+  undoStack.push(p);
+  version = pixelVersion();
+  refreshDirty();
+  redrawPixels();
+}
+
+/** Frame rects the edit tools act on: every frame of the strip with "All frames" on, else the current one. */
+function targetRects(): Rect[] {
+  if (!selected) return [];
+  if (!prefs.allFrames) return [frameRect(selected.strip, frame)];
+  return Array.from({ length: selected.strip.frames }, (_, i) => frameRect(selected!.strip, i));
+}
+
+// ---------- Selection ----------
+
+function frameSize(): { w: number; h: number } {
+  return selected ? { w: selected.strip.w, h: selected.strip.h } : { w: 0, h: 0 };
+}
+
+function hasSelection(): boolean {
+  return !!sel && sel.some((v) => v);
+}
+
+function ensureMask(): Uint8Array {
+  const { w, h } = frameSize();
+  if (!sel || selW !== w || selH !== h) {
+    sel = new Uint8Array(w * h);
+    selW = w;
+    selH = h;
+  }
+  return sel;
+}
+
+/** Drops the selection; `redraw` (a user's Deselect) also makes it an undo step. */
+function clearSelection(redraw = true): void {
+  const before = redraw ? snapSel() : null;
+  sel = null;
+  selEdges = null;
+  if (!redraw) return;
+  pushPatch('Deselect', [], before!);
+  drawFrame();
+}
+
+/** Combines a new shape (mask of the frame's size) into the selection. */
+function applySelection(shape: Uint8Array, mode: SelMode): void {
+  const before = snapSel();
+  const m = ensureMask();
+  for (let i = 0; i < m.length; i++) {
+    if (mode === 'new') m[i] = shape[i];
+    else if (mode === 'add') m[i] = m[i] | shape[i];
+    else if (shape[i]) m[i] = 0;
+  }
+  selEdges = null;
+  pushPatch('Select', [], before);
+  drawFrame();
+}
+
+function selectAll(): void {
+  const { w, h } = frameSize();
+  if (!w) return;
+  applySelection(new Uint8Array(w * h).fill(1), 'new');
+}
+
+function invertSelection(): void {
+  if (!selected) return;
+  const before = snapSel();
+  const m = ensureMask();
+  for (let i = 0; i < m.length; i++) m[i] = m[i] ? 0 : 1;
+  selEdges = null;
+  pushPatch('Invert selection', [], before);
+  drawFrame();
+}
+
+/** Mode of a new rectangle / lasso: Shift adds, Alt subtracts, else the options bar's mode. */
+function modeFor(e: PointerEvent | MouseEvent): SelMode {
+  return e.shiftKey ? 'add' : e.altKey ? 'subtract' : prefs.selMode;
+}
+
+/** Boundary of the selection as merged horizontal / vertical edges in frame pixels (marching ants). */
+let selEdges: { x1: number; y1: number; x2: number; y2: number }[] | null = null;
+
+function selectionEdges(): { x1: number; y1: number; x2: number; y2: number }[] {
+  if (selEdges) return selEdges;
+  const out: { x1: number; y1: number; x2: number; y2: number }[] = [];
+  if (!sel) return (selEdges = out);
+  const at = (x: number, y: number) => (x >= 0 && y >= 0 && x < selW && y < selH ? sel![y * selW + x] : 0);
+  // Horizontal edges between rows y-1 and y
+  for (let y = 0; y <= selH; y++) {
+    let start = -1;
+    for (let x = 0; x <= selW; x++) {
+      const edge = x < selW && at(x, y) !== at(x, y - 1);
+      if (edge && start < 0) start = x;
+      if (!edge && start >= 0) { out.push({ x1: start, y1: y, x2: x, y2: y }); start = -1; }
+    }
+  }
+  // Vertical edges between columns x-1 and x
+  for (let x = 0; x <= selW; x++) {
+    let start = -1;
+    for (let y = 0; y <= selH; y++) {
+      const edge = y < selH && at(x, y) !== at(x - 1, y);
+      if (edge && start < 0) start = y;
+      if (!edge && start >= 0) { out.push({ x1: x, y1: start, x2: x, y2: y }); start = -1; }
+    }
+  }
+  return (selEdges = out);
+}
+
+/** Clears the selected pixels (Delete) in the target frames. */
+function deleteSelected(): void {
+  if (!selected || !pix || !hasSelection()) return;
+  const rects = targetRects();
+  const befores = rects.map((r) => ({ r, before: readRect(r) }));
+  for (const r of rects) {
+    const buf = readRect(r);
+    for (let i = 0; i < sel!.length; i++) if (sel![i]) buf.fill(0, i * 4, i * 4 + 4);
+    writeRect(r, buf);
+  }
+  pushPatch('Delete', befores);
+  redrawPixels();
+}
+
+// ---------- Tools ----------
+
+let tool: Tool = prefs.tool;
+
+function setTool(t: Tool): void {
+  tool = t;
+  prefs.tool = t;
+  savePrefs();
+  for (const b of toolbarEl.querySelectorAll<HTMLButtonElement>('[data-tool]')) b.classList.toggle('active', b.dataset.tool === t);
+  frameCanvas.className = `tool-${t}`;
+  updatePencilCursor();
+  renderOptions();
+  drawFrame();
+}
+
+toolbarEl.addEventListener('mousedown', (e) => e.preventDefault());
+toolbarEl.addEventListener('click', (e) => {
+  const t = (e.target as HTMLElement).closest<HTMLElement>('[data-tool]')?.dataset.tool as Tool | undefined;
+  if (t) setTool(t);
+});
+
+const TOOL_NAMES: Record<Tool, string> = { rect: 'Rectangle', mask: 'Mask', lasso: 'Lasso', pencil: 'Pencil', move: 'Move' };
+
+function renderOptions(): void {
+  const seg = (name: string, value: string, options: [string, string, string][]) =>
+    `<span class="seg" data-seg="${name}">${options.map(([v, label, title]) =>
+      `<button class="dbg-btn mini${v === value ? ' active' : ''}" data-v="${v}" title="${esc(title)}">${label}</button>`).join('')}</span>`;
+  const allFrames = `
+    <span class="opt-sep"></span>
+    <label class="chk" title="Show every frame of the animation on top of each other (additive) and select / move / delete in all of them">
+      <input type="checkbox" data-opt="allFrames"${prefs.allFrames ? ' checked' : ''} /> Select all frames</label>
+    ${prefs.allFrames ? `<span class="opt-group" title="Intensity of each frame layer"><span class="opt-lbl">Layer intensity</span>
+      <input type="range" min="0.05" max="1" step="0.05" value="${prefs.layerIntensity}" data-opt="layerIntensity" /></span>` : ''}`;
+  const selButtons = `
+    <span class="opt-sep"></span>
+    <button class="dbg-btn mini" data-act="all" title="Select every pixel (Ctrl+A)">All</button>
+    <button class="dbg-btn mini" data-act="none" title="Deselect (Ctrl+D, Esc)">None</button>
+    <button class="dbg-btn mini" data-act="invert" title="Invert the selection (Ctrl+Shift+I)">Invert</button>`;
+  let html = `<span class="opt-name">${TOOL_NAMES[tool]}</span>`;
+  if (tool === 'rect' || tool === 'lasso') {
+    html += `<span class="opt-group"><span class="opt-lbl">Mode</span>${seg('selMode', prefs.selMode, [
+      ['new', 'New', 'Replace the selection'], ['add', 'Add', 'Add to the selection (or hold Shift)'], ['subtract', 'Subtract', 'Remove from the selection (or hold Alt)'],
+    ])}</span>` + allFrames + selButtons +
+      `<span class="opt-hint">${tool === 'rect' ? 'Drag a box' : 'Draw around the pixels'} · Shift adds · Alt subtracts · Del clears</span>`;
+  } else if (tool === 'mask') {
+    html += `<span class="opt-group"><span class="opt-lbl">Size</span>
+        <input type="range" min="1" max="32" step="1" value="${prefs.brushSize}" data-opt="brushSize" /></span>
+      <span class="opt-group"><span class="opt-lbl">Shape</span>${seg('brushShape', prefs.brushShape, [
+        ['square', 'Square', 'Square brush'], ['round', 'Round', 'Round brush'],
+      ])}</span>
+      <span class="opt-group">${seg('brushErase', prefs.brushErase ? 'erase' : 'paint', [
+        ['paint', 'Paint', 'Paint pixels into the selection'], ['erase', 'Erase', 'Remove pixels from the selection (or hold Alt / right button)'],
+      ])}</span>` + allFrames + selButtons +
+      '<span class="opt-hint">Paint the selection · Alt or right button erases · [ ] size</span>';
+  } else if (tool === 'pencil') {
+    html += `<span class="opt-group"><span class="opt-lbl">Size</span>
+        <input type="range" min="1" max="16" step="1" value="${prefs.pencilSize}" data-opt="pencilSize" /></span>` +
+      allFrames.replace('Select all frames', 'All frames') +
+      '<span class="opt-hint">Left paints · right picks a colour · wheel cycles colours · [ ] size · paints only inside a selection</span>';
+  } else {
+    html += allFrames.replace('Select all frames', 'All frames') +
+      '<span class="opt-hint">Drag to move the selection (the whole frame if nothing is selected) · arrows nudge 1 px, Shift 10</span>';
+  }
+  optionsEl.innerHTML = html;
+}
+
+optionsEl.addEventListener('mousedown', (e) => {
+  if ((e.target as HTMLElement).closest('button')) e.preventDefault();
+});
+optionsEl.addEventListener('click', (e) => {
+  const t = e.target as HTMLElement;
+  const segBtn = t.closest<HTMLElement>('.seg [data-v]');
+  if (segBtn) {
+    const name = segBtn.parentElement!.dataset.seg!;
+    const v = segBtn.dataset.v!;
+    if (name === 'selMode') prefs.selMode = v as SelMode;
+    else if (name === 'brushShape') prefs.brushShape = v as Prefs['brushShape'];
+    else if (name === 'brushErase') prefs.brushErase = v === 'erase';
+    savePrefs();
+    renderOptions();
+    return;
+  }
+  const act = t.closest<HTMLElement>('[data-act]')?.dataset.act;
+  if (act === 'all') selectAll();
+  else if (act === 'none') clearSelection();
+  else if (act === 'invert') invertSelection();
+});
+optionsEl.addEventListener('input', (e) => {
+  const el = e.target as HTMLInputElement;
+  const opt = el.dataset.opt;
+  if (opt === 'brushSize') prefs.brushSize = Math.max(1, Math.round(Number(el.value)));
+  else if (opt === 'pencilSize') prefs.pencilSize = Math.max(1, Math.round(Number(el.value)));
+  else if (opt === 'layerIntensity') prefs.layerIntensity = Math.min(1, Math.max(0.05, Number(el.value)));
+  else if (opt === 'allFrames') {
+    prefs.allFrames = el.checked;
+    renderOptions();
+  } else return;
+  savePrefs();
+  drawFrame();
+});
+
+// ---------- Centre view: layout + pointer ----------
+
+/** Where the current frame is drawn in the centre canvas (device px). */
+let view = { ox: 0, oy: 0, scale: 1, w: 0, h: 0 };
+/** Frame zoom (device px per sheet pixel; 0 = the largest whole scale that fits) and pan (device px). */
+let viewZoom = 0;
+let viewPan = { x: 0, y: 0 };
+const FRAME_ZOOMS = [1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 20, 24, 32, 40, 48, 64];
+
+/** Zooms the frame view one step, keeping the frame pixel under (mx, my) (canvas device px) where it is. */
+function zoomFrameAt(dir: 1 | -1, mx: number, my: number): void {
+  if (!selected || !pix) return;
+  const cur = view.scale;
+  const next = dir > 0 ? FRAME_ZOOMS.find((z) => z > cur) : [...FRAME_ZOOMS].reverse().find((z) => z < cur);
+  if (!next) return;
+  const fx = (mx - view.ox) / cur, fy = (my - view.oy) / cur;
+  const dpr = window.devicePixelRatio || 1;
+  const dw = view.w * next, dh = view.h * next;
+  viewZoom = next;
+  viewPan = {
+    x: mx - fx * next - (frameCanvas.width - dw) / 2,
+    y: my - fy * next - ((frameCanvas.height - dh) / 2 + 4 * dpr),
+  };
+  drawFrame();
+}
+
+function fitFrame(): void {
+  viewZoom = 0;
+  viewPan = { x: 0, y: 0 };
+  drawFrame();
+}
+
+frameCanvas.addEventListener('wheel', (e) => {
+  if (!e.ctrlKey) return;
+  e.preventDefault();
+  const r = frameCanvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  if (e.deltaY !== 0) zoomFrameAt(e.deltaY < 0 ? 1 : -1, (e.clientX - r.left) * dpr, (e.clientY - r.top) * dpr);
+}, { passive: false });
+// Ctrl + wheel (and trackpad pinch) never zooms the page itself; the views zoom instead
+window.addEventListener('wheel', (e) => {
+  if (e.ctrlKey) e.preventDefault();
+}, { passive: false });
+viewFitBtn.addEventListener('mousedown', (e) => e.preventDefault());
+viewFitBtn.addEventListener('click', fitFrame);
+let cursor: { x: number; y: number } | null = null;  // frame px (float) under the mouse
+let cursorPx: { x: number; y: number } | null = null;  // the mouse on the centre canvas (device px)
+
+function toFrame(e: PointerEvent | MouseEvent): { x: number; y: number } {
+  const r = frameCanvas.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  return { x: ((e.clientX - r.left) * dpr - view.ox) / view.scale, y: ((e.clientY - r.top) * dpr - view.oy) / view.scale };
+}
+
+type Drag =
+  | { kind: 'rect'; x0: number; y0: number; x1: number; y1: number; mode: SelMode }
+  | { kind: 'lasso'; pts: { x: number; y: number }[]; mode: SelMode }
+  | { kind: 'mask'; erase: boolean; last: { x: number; y: number }; selBefore: SelSnap }
+  | { kind: 'pan'; x: number; y: number; panX: number; panY: number }
+  | { kind: 'pencil'; rects: Rect[]; before: Uint8ClampedArray[]; last: { x: number; y: number }; useSel: boolean }
+  | { kind: 'pick' }
+  | { kind: 'move'; x0: number; y0: number; dx: number; dy: number; rects: Rect[]; base: Uint8ClampedArray[]; lifted: Uint8ClampedArray[];
+      before: Uint8ClampedArray[]; mask: Uint8Array };
+let drag: Drag | null = null;
+
+const clampPx = (v: number, max: number) => Math.min(max - 1, Math.max(0, Math.floor(v)));
+
+function stampBrush(cx: number, cy: number, erase: boolean): void {
+  const m = ensureMask();
+  const size = prefs.brushSize;
+  const r = size / 2;
+  const x0 = Math.floor(cx - r + 0.5), y0 = Math.floor(cy - r + 0.5);
+  for (let y = y0; y < y0 + size; y++) {
+    for (let x = x0; x < x0 + size; x++) {
+      if (x < 0 || y < 0 || x >= selW || y >= selH) continue;
+      if (prefs.brushShape === 'round' && size > 2) {
+        const dx = x + 0.5 - (x0 + r), dy = y + 0.5 - (y0 + r);
+        if (dx * dx + dy * dy > r * r) continue;
+      }
+      m[y * selW + x] = erase ? 0 : 1;
+    }
+  }
+  selEdges = null;
+}
+
+function brushLine(a: { x: number; y: number }, b: { x: number; y: number }, erase: boolean): void {
+  const steps = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) * 2));
+  for (let i = 0; i <= steps; i++) {
+    const t = i / steps;
+    stampBrush(Math.floor(a.x + (b.x - a.x) * t), Math.floor(a.y + (b.y - a.y) * t), erase);
+  }
+}
+
+function lassoMask(pts: { x: number; y: number }[]): Uint8Array {
+  const { w, h } = frameSize();
+  const out = new Uint8Array(w * h);
+  if (pts.length < 3) return out;
+  for (let y = 0; y < h; y++) {
+    const py = y + 0.5;
+    for (let x = 0; x < w; x++) {
+      const px = x + 0.5;
+      let inside = false;
+      for (let i = 0, j = pts.length - 1; i < pts.length; j = i++) {
+        const a = pts[i], b = pts[j];
+        if ((a.y > py) !== (b.y > py) && px < ((b.x - a.x) * (py - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+      }
+      if (inside) out[y * w + x] = 1;
+    }
+  }
+  return out;
+}
+
+/** Writes the move preview: each target frame = its base with the lifted pixels shifted by (dx, dy) on top. */
+function applyMove(d: Extract<Drag, { kind: 'move' }>): void {
+  const { w, h } = frameSize();
+  d.rects.forEach((r, k) => {
+    const out = new Uint8ClampedArray(d.base[k]);
+    const lifted = d.lifted[k];
+    for (let y = 0; y < h; y++) {
+      const ty = y + d.dy;
+      if (ty < 0 || ty >= h) continue;
+      for (let x = 0; x < w; x++) {
+        const tx = x + d.dx;
+        if (tx < 0 || tx >= w) continue;
+        const s = (y * w + x) * 4;
+        if (!d.mask[y * w + x] || lifted[s + 3] === 0) continue;
+        out.set(lifted.subarray(s, s + 4), (ty * w + tx) * 4);
+      }
+    }
+    writeRect(r, out);
+  });
+}
+
+function shiftedMask(mask: Uint8Array, dx: number, dy: number): Uint8Array {
+  const { w, h } = frameSize();
+  const out = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!mask[y * w + x]) continue;
+      const tx = x + dx, ty = y + dy;
+      if (tx >= 0 && ty >= 0 && tx < w && ty < h) out[ty * w + tx] = 1;
+    }
+  }
+  return out;
+}
+
+function startMove(x: number, y: number): Extract<Drag, { kind: 'move' }> | null {
+  if (!selected || !pix) return null;
+  stop();
+  const { w, h } = frameSize();
+  const mask = hasSelection() ? new Uint8Array(sel!) : new Uint8Array(w * h).fill(1);
+  const rects = targetRects();
+  const before = rects.map(readRect);
+  const lifted = before.map((b) => new Uint8ClampedArray(b));
+  const base = before.map((b) => {
+    const out = new Uint8ClampedArray(b);
+    for (let i = 0; i < mask.length; i++) if (mask[i]) out.fill(0, i * 4, i * 4 + 4);
+    return out;
+  });
+  return { kind: 'move', x0: x, y0: y, dx: 0, dy: 0, rects, base, lifted, before, mask };
+}
+
+function finishMove(d: Extract<Drag, { kind: 'move' }>): void {
+  const selBefore = snapSel();
+  if (hasSelection() && (d.dx || d.dy)) {
+    sel = shiftedMask(d.mask, d.dx, d.dy);
+    selEdges = null;
+  }
+  pushPatch('Move', d.rects.map((r, k) => ({ r, before: d.before[k] })), selBefore);
+}
+
+function nudge(dx: number, dy: number): void {
+  const d = startMove(0, 0);
+  if (!d) return;
+  d.dx = dx;
+  d.dy = dy;
+  applyMove(d);
+  finishMove(d);
+  redrawPixels();
+}
+
+frameCanvas.addEventListener('contextmenu', (e) => e.preventDefault());
+// No middle-button autoscroll: the middle button pans
+frameCanvas.addEventListener('mousedown', (e) => {
+  if (e.button === 1) e.preventDefault();
+});
+frameCanvas.addEventListener('pointerdown', (e) => {
+  if (e.button === 1 && selected && pix) {
+    // Middle button pans the zoomed frame (from Fit, the current scale becomes the zoom)
+    e.preventDefault();
+    if (!viewZoom) viewZoom = view.scale;
+    frameCanvas.setPointerCapture(e.pointerId);
+    drag = { kind: 'pan', x: e.clientX, y: e.clientY, panX: viewPan.x, panY: viewPan.y };
+    return;
+  }
+  if (!selected || !pix || e.button === 1 || (e.button === 2 && tool !== 'mask' && tool !== 'pencil')) return;
+  const p = toFrame(e);
+  const { w, h } = frameSize();
+  frameCanvas.setPointerCapture(e.pointerId);
+  if (tool === 'rect') {
+    const x = clampPx(p.x, w), y = clampPx(p.y, h);
+    drag = { kind: 'rect', x0: x, y0: y, x1: x, y1: y, mode: modeFor(e) };
+  } else if (tool === 'lasso') {
+    drag = { kind: 'lasso', pts: [p], mode: modeFor(e) };
+  } else if (tool === 'mask') {
+    const erase = prefs.brushErase || e.altKey || e.button === 2;
+    drag = { kind: 'mask', erase, last: p, selBefore: snapSel() };
+    stampBrush(Math.floor(p.x), Math.floor(p.y), erase);
+  } else if (tool === 'pencil' && e.button === 2) {
+    drag = { kind: 'pick' };
+    pickColor(p);
+  } else if (tool === 'pencil') {
+    stop();
+    const rects = targetRects();
+    const { w: fw, h: fh } = frameSize();
+    const pt = { x: Math.floor(p.x), y: Math.floor(p.y) };
+    drag = { kind: 'pencil', rects, before: rects.map(readRect), last: pt, useSel: hasSelection() && selW === fw && selH === fh };
+    paintStamp(drag, pt.x, pt.y);
+    scheduleSheet();
+  } else if (tool === 'move' && e.button === 0) {
+    drag = startMove(Math.floor(p.x), Math.floor(p.y));
+  }
+  drawFrame();
+});
+
+frameCanvas.addEventListener('pointermove', (e) => {
+  const p = toFrame(e);
+  cursor = p;
+  const cr = frameCanvas.getBoundingClientRect();
+  const cdpr = window.devicePixelRatio || 1;
+  cursorPx = { x: (e.clientX - cr.left) * cdpr, y: (e.clientY - cr.top) * cdpr };
+  if (!drag) {
+    if (tool === 'mask' || tool === 'pencil') drawFrame();
+    return;
+  }
+  if (drag.kind === 'pan') {
+    viewPan = { x: drag.panX + (e.clientX - drag.x) * cdpr, y: drag.panY + (e.clientY - drag.y) * cdpr };
+    drawFrame();
+    return;
+  }
+  const { w, h } = frameSize();
+  if (drag.kind === 'rect') {
+    drag.x1 = clampPx(p.x, w);
+    drag.y1 = clampPx(p.y, h);
+  } else if (drag.kind === 'lasso') {
+    const last = drag.pts.at(-1)!;
+    if (Math.hypot(p.x - last.x, p.y - last.y) > 0.25) drag.pts.push(p);
+  } else if (drag.kind === 'mask') {
+    brushLine(drag.last, p, drag.erase);
+    drag.last = p;
+  } else if (drag.kind === 'pick') {
+    pickColor(p);
+  } else if (drag.kind === 'pencil') {
+    const pt = { x: Math.floor(p.x), y: Math.floor(p.y) };
+    if (pt.x !== drag.last.x || pt.y !== drag.last.y) {
+      paintLine(drag, drag.last, pt);
+      drag.last = pt;
+      scheduleSheet();
+    }
+  } else if (drag.kind === 'move') {
+    const dx = Math.floor(p.x) - drag.x0, dy = Math.floor(p.y) - drag.y0;
+    if (dx !== drag.dx || dy !== drag.dy) {
+      drag.dx = dx;
+      drag.dy = dy;
+      applyMove(drag);
+      drawSheet();
+    }
+  }
+  drawFrame();
+});
+
+function endDrag(e: PointerEvent): void {
+  const d = drag;
+  drag = null;
+  if (!d || !selected) return;
+  const { w, h } = frameSize();
+  if (d.kind === 'rect') {
+    if (d.x0 === d.x1 && d.y0 === d.y1 && d.mode === 'new') {
+      clearSelection();
+      return;
+    }
+    const shape = new Uint8Array(w * h);
+    const x0 = Math.min(d.x0, d.x1), x1 = Math.max(d.x0, d.x1), y0 = Math.min(d.y0, d.y1), y1 = Math.max(d.y0, d.y1);
+    for (let y = y0; y <= y1; y++) shape.fill(1, y * w + x0, y * w + x1 + 1);
+    applySelection(shape, d.mode);
+  } else if (d.kind === 'lasso') {
+    if (d.pts.length < 3) {
+      if (d.mode === 'new') clearSelection();
+      return;
+    }
+    applySelection(lassoMask(d.pts), d.mode);
+  } else if (d.kind === 'move') {
+    finishMove(d);
+    redrawPixels();
+  } else if (d.kind === 'pencil') {
+    pushPatch('Pencil', d.rects.map((r, k) => ({ r, before: d.before[k] })));
+    redrawPixels();
+  } else if (d.kind === 'mask') {
+    pushPatch('Mask', [], d.selBefore);
+    drawFrame();
+  } else {
+    drawFrame();
+  }
+  if (frameCanvas.hasPointerCapture(e.pointerId)) frameCanvas.releasePointerCapture(e.pointerId);
+}
+frameCanvas.addEventListener('pointerup', endDrag);
+frameCanvas.addEventListener('pointercancel', endDrag);
+frameCanvas.addEventListener('pointerleave', () => {
+  cursor = null;
+  cursorPx = null;
+  if (!drag && (tool === 'mask' || tool === 'pencil')) drawFrame();
+});
+
+// ---------- Pencil & palette ----------
+
+const rgbaCss = (c: Rgba) => `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${(c[3] / 255).toFixed(3)})`;
+const toHex = (c: Rgba) => `#${c.slice(0, 3).map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+
+function renderPalette(): void {
+  paletteEl.classList.toggle('hidden', !pix);
+  for (const b of paletteEl.querySelectorAll<HTMLButtonElement>('.sw')) {
+    const i = Number(b.dataset.i);
+    const c = prefs.palette[i];
+    const css = rgbaCss(c);
+    // Transparent (or translucent) colours show over a checker
+    b.style.background = `linear-gradient(${css}, ${css}), repeating-conic-gradient(#3a3a40 0 25%, #222226 0 50%) 0 0 / 12px 12px`;
+    b.classList.toggle('active', i === prefs.activeColor);
+    b.title = c[3] === 0 ? 'Transparent (paints erase)' : `${toHex(c)}${c[3] < 255 ? ` · alpha ${c[3]}` : ''}`;
+  }
+  updatePencilCursor();
+}
+
+/** The Pencil hides the system cursor: drawPencilCursor() draws it on the canvas at the exact mouse position. */
+function updatePencilCursor(): void {
+  frameCanvas.style.cursor = tool === 'pencil' ? 'none' : '';
+}
+
+/** Pencil cursor: a white dot on the mouse position and a ball of the active colour below right of it. */
+function drawPencilCursor(ctx: CanvasRenderingContext2D, dpr: number): void {
+  if (tool !== 'pencil' || !cursorPx) return;
+  const { x, y } = cursorPx;
+  const c = prefs.palette[prefs.activeColor];
+  const bx = x + 11 * dpr, by = y + 12 * dpr, br = 5.5 * dpr;
+  ctx.save();
+  ctx.beginPath();
+  ctx.arc(bx, by, br + 1.6 * dpr, 0, Math.PI * 2);
+  ctx.fillStyle = '#000';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(bx, by, br + 0.8 * dpr, 0, Math.PI * 2);
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+  ctx.beginPath();
+  ctx.arc(bx, by, br - 0.4 * dpr, 0, Math.PI * 2);
+  if (c[3] === 0) {
+    ctx.fillStyle = '#fff';
+    ctx.fill();
+    ctx.strokeStyle = '#e5484d';
+    ctx.lineWidth = 1.6 * dpr;
+    ctx.beginPath();
+    ctx.moveTo(bx - br * 0.7, by + br * 0.7);
+    ctx.lineTo(bx + br * 0.7, by - br * 0.7);
+    ctx.stroke();
+  } else {
+    ctx.fillStyle = rgbaCss(c);
+    ctx.fill();
+  }
+  ctx.beginPath();
+  ctx.arc(x, y, 2 * dpr, 0, Math.PI * 2);
+  ctx.fillStyle = '#fff';
+  ctx.fill();
+  ctx.strokeStyle = '#000';
+  ctx.lineWidth = dpr;
+  ctx.stroke();
+  ctx.restore();
+}
+
+function setActiveColor(i: number): void {
+  prefs.activeColor = ((i % 4) + 4) % 4;
+  savePrefs();
+  renderPalette();
+}
+
+/** Right button with the Pencil: the colour of the current frame's pixel under the cursor goes into the active swatch. */
+function pickColor(p: { x: number; y: number }): void {
+  if (!selected || !pix) return;
+  const { w, h } = frameSize();
+  const x = Math.floor(p.x), y = Math.floor(p.y);
+  if (x < 0 || y < 0 || x >= w || y >= h) return;
+  const f = frameRect(selected.strip, frame);
+  const i = ((f.y + y) * pix.width + f.x + x) * 4;
+  const d = pix.data;
+  const c: Rgba = d[i + 3] === 0 ? [0, 0, 0, 0] : [d[i], d[i + 1], d[i + 2], d[i + 3]];
+  const cur = prefs.palette[prefs.activeColor];
+  if (cur.every((v, k) => v === c[k])) return;
+  prefs.palette[prefs.activeColor] = c;
+  savePrefs();
+  renderPalette();
+}
+
+/** Paints a pencil-size square (top-left aligned around the cursor pixel) in every target frame. */
+function paintStamp(d: Extract<Drag, { kind: 'pencil' }>, cx: number, cy: number): void {
+  if (!pix) return;
+  const { w, h } = frameSize();
+  const size = prefs.pencilSize;
+  const x0 = cx - Math.floor((size - 1) / 2), y0 = cy - Math.floor((size - 1) / 2);
+  const c = prefs.palette[prefs.activeColor];
+  const px = pix.data;
+  for (const r of d.rects) {
+    for (let y = Math.max(0, y0); y < Math.min(h, y0 + size); y++) {
+      for (let x = Math.max(0, x0); x < Math.min(w, x0 + size); x++) {
+        if (d.useSel && !sel![y * w + x]) continue;
+        const i = ((r.y + y) * pix.width + r.x + x) * 4;
+        px[i] = c[0];
+        px[i + 1] = c[1];
+        px[i + 2] = c[2];
+        px[i + 3] = c[3];
+      }
+    }
+    const dx = Math.max(0, x0), dy = Math.max(0, y0);
+    const dw = Math.min(w, x0 + size) - dx, dh = Math.min(h, y0 + size) - dy;
+    if (dw > 0 && dh > 0) srcCtx.putImageData(pix, 0, 0, r.x + dx, r.y + dy, dw, dh);
+  }
+}
+
+/** Pixel-perfect line (Bresenham) of stamps from `a` (already painted) to `b`. */
+function paintLine(d: Extract<Drag, { kind: 'pencil' }>, a: { x: number; y: number }, b: { x: number; y: number }): void {
+  let x = a.x, y = a.y;
+  const dx = Math.abs(b.x - x), dy = -Math.abs(b.y - y);
+  const sx = x < b.x ? 1 : -1, sy = y < b.y ? 1 : -1;
+  let err = dx + dy;
+  while (x !== b.x || y !== b.y) {
+    const e2 = 2 * err;
+    if (e2 >= dy) { err += dy; x += sx; }
+    if (e2 <= dx) { err += dx; y += sy; }
+    paintStamp(d, x, y);
+  }
+}
+
+let sheetFrameRaf = 0;
+/** Redraws the sheet dock on the next frame (painting changes it on every mouse move). */
+function scheduleSheet(): void {
+  cancelAnimationFrame(sheetFrameRaf);
+  sheetFrameRaf = requestAnimationFrame(() => drawSheet());
+}
+
+paletteEl.addEventListener('mousedown', (e) => e.preventDefault());
+paletteEl.addEventListener('contextmenu', (e) => e.preventDefault());
+paletteEl.addEventListener('click', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('.sw');
+  if (b) setActiveColor(Number(b.dataset.i));
+});
+paletteEl.addEventListener('dblclick', (e) => {
+  const b = (e.target as HTMLElement).closest<HTMLElement>('.sw');
+  if (!b) return;
+  setActiveColor(Number(b.dataset.i));
+  paletteInput.value = toHex(prefs.palette[prefs.activeColor]);
+  if (typeof paletteInput.showPicker === 'function') paletteInput.showPicker();
+  else paletteInput.click();
+});
+paletteInput.addEventListener('input', () => {
+  const hex = paletteInput.value;
+  prefs.palette[prefs.activeColor] = [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16), 255];
+  savePrefs();
+  renderPalette();
+});
+// Mouse wheel cycles the colours: always over the palette, over the frame while the Pencil is the tool
+const cycleColors = (e: WheelEvent) => {
+  e.preventDefault();
+  if (e.deltaY !== 0) setActiveColor(prefs.activeColor + (e.deltaY > 0 ? 1 : -1));
+};
+paletteEl.addEventListener('wheel', cycleColors, { passive: false });
+frameCanvas.addEventListener('wheel', (e) => {
+  if (tool === 'pencil' && !e.ctrlKey) cycleColors(e);
+}, { passive: false });
+
+// ---------- Selection & playback ----------
+
+function select(clip: SpriteClip | null): void {
+  if (clip === selected) return;
+  stop();
+  selected = clip;
+  frame = 0;
+  // A selection drawn on frames of another size makes no sense on this strip
+  if (sel && (!clip || clip.strip.w !== selW || clip.strip.h !== selH)) clearSelection(false);
+  refreshAll();
+}
+
+function frameCount(): number {
+  return selected?.strip.frames ?? 0;
+}
+
+function setFrame(i: number): void {
+  const n = frameCount();
+  if (!n) return;
+  frame = ((i % n) + n) % n;
+  drawFrame();
+  drawSheet();
+  renderReadout();
+}
+
+function scheduleNext(): void {
+  if (!playing || !selected) return;
+  playTimer = window.setTimeout(() => {
+    if (!selected) return;
+    const n = frameCount();
+    if (!selected.anim.loop && frame >= n - 1) {
+      stop();
+      return;
+    }
+    setFrame(frame + 1);
+    scheduleNext();
+  }, frameDuration(selected.anim, frame));
+}
+
+function play(): void {
+  if (!selected || frameCount() < 2) return;
+  if (!selected.anim.loop && frame >= frameCount() - 1) frame = 0;
+  playing = true;
+  playBtn.innerHTML = '&#10074;&#10074;';
+  scheduleNext();
+}
+
+function stop(): void {
+  playing = false;
+  clearTimeout(playTimer);
+  playBtn.innerHTML = '&#9654;';
+}
+
+frameBar.addEventListener('mousedown', (e) => e.preventDefault());
+frameBar.addEventListener('click', (e) => {
+  const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
+  if (!act || !selected) return;
+  if (act === 'play') {
+    if (playing) stop();
+    else play();
+    return;
+  }
+  stop();
+  if (act === 'first') setFrame(0);
+  else if (act === 'prev') setFrame(frame - 1);
+  else if (act === 'next') setFrame(frame + 1);
+  else if (act === 'last') setFrame(frameCount() - 1);
+});
+
+window.addEventListener('keydown', (e) => {
+  if (isTextEditing(e.target) || document.querySelector('.ap-overlay')) return;
+  const ctrl = e.ctrlKey || e.metaKey;
+  const run = (fn: () => void) => { e.preventDefault(); fn(); };
+  if (ctrl) {
+    if (e.code === 'KeyO') return run(() => void openFromCatalog());
+    if (e.code === 'KeyS') return run(() => void save());
+    if (e.code === 'KeyZ' && !e.shiftKey) return run(undo);
+    if (e.code === 'KeyY' || (e.code === 'KeyZ' && e.shiftKey)) return run(redo);
+    if (e.code === 'KeyA') return run(selectAll);
+    if (e.code === 'KeyD') return run(() => clearSelection());
+    if (e.code === 'KeyI' && e.shiftKey) return run(invertSelection);
+    if (e.code === 'Digit0' || e.code === 'Numpad0') return run(fitFrame);
+    return;
+  }
+  if (drag) return;
+  const tools: Record<string, Tool> = { KeyM: 'rect', KeyB: 'mask', KeyL: 'lasso', KeyP: 'pencil', KeyV: 'move' };
+  if (tools[e.code] && !e.altKey) return run(() => setTool(tools[e.code]));
+  if (e.code === 'Escape') return run(() => clearSelection());
+  if (e.code === 'Delete' || e.code === 'Backspace') return run(deleteSelected);
+  if ((tool === 'mask' || tool === 'pencil') && (e.code === 'BracketLeft' || e.code === 'BracketRight')) {
+    return run(() => {
+      const step = e.code === 'BracketRight' ? 1 : -1;
+      if (tool === 'pencil') prefs.pencilSize = Math.min(16, Math.max(1, prefs.pencilSize + step));
+      else prefs.brushSize = Math.min(32, Math.max(1, prefs.brushSize + step));
+      savePrefs();
+      renderOptions();
+      drawFrame();
+    });
+  }
+  if (!selected) return;
+  const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  if (tool === 'move' && arrows[e.code]) {
+    const k = e.shiftKey ? 10 : 1;
+    return run(() => nudge(arrows[e.code][0] * k, arrows[e.code][1] * k));
+  }
+  const keys: Record<string, () => void> = {
+    ArrowLeft: () => { stop(); setFrame(frame - 1); },
+    ArrowRight: () => { stop(); setFrame(frame + 1); },
+    Comma: () => { stop(); setFrame(frame - 1); },
+    Period: () => { stop(); setFrame(frame + 1); },
+    Home: () => { stop(); setFrame(0); },
+    End: () => { stop(); setFrame(frameCount() - 1); },
+    Space: () => (playing ? stop() : play()),
+  };
+  if (keys[e.code]) run(keys[e.code]);
+});
+
+// ---------- Right dock: the sheet with one box per strip ----------
+
+/** A distinct colour per animation (golden-angle hues). */
+function animColor(clip: SpriteClip, alpha = 1): string {
+  const idx = data ? data.animations.indexOf(clip.anim) : 0;
+  return `hsla(${Math.round((idx * 137.508 + 200) % 360)}, 80%, 62%, ${alpha})`;
+}
+
+function sheetZoom(): number {
+  if (!pix) return 1;
+  if (prefs.zoom > 0) return prefs.zoom;
+  return Math.max(0.1, (sheetScroll.clientWidth - 2) / pix.width);
+}
+
+function drawSheet(): void {
+  const ctx = sheetCanvas.getContext('2d')!;
+  if (!pix) {
+    sheetCanvas.style.display = 'none';
+    sheetEmpty.textContent = sheetUrl ? 'Loading…' : 'Open a spritesheet (Open… in the top bar, Ctrl+O).';
+    zoomReadout.textContent = '';
+    return;
+  }
+  sheetEmpty.textContent = data
+    ? clips.length ? '' : 'The JSON has no animations.'
+    : `No animation data for this image (${spriteDataUrl(sheetUrl).split('/').pop()} next to it).`;
+  sheetCanvas.style.display = 'block';
+  const z = sheetZoom();
+  zoomReadout.textContent = `${Math.round(z * 100)}%`;
+  const dpr = window.devicePixelRatio || 1;
+  const cssW = Math.round(pix.width * z);
+  const cssH = Math.round(pix.height * z);
+  sheetCanvas.style.width = `${cssW}px`;
+  sheetCanvas.style.height = `${cssH}px`;
+  if (sheetCanvas.width !== Math.round(cssW * dpr)) sheetCanvas.width = Math.round(cssW * dpr);
+  if (sheetCanvas.height !== Math.round(cssH * dpr)) sheetCanvas.height = Math.round(cssH * dpr);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.imageSmoothingEnabled = false;
+  const cs = 8;
+  for (let y = 0; y < cssH; y += cs) {
+    for (let x = 0; x < cssW; x += cs) {
+      ctx.fillStyle = ((x / cs + y / cs) & 1) ? '#1c1c21' : '#232329';
+      ctx.fillRect(x, y, cs, cs);
+    }
+  }
+  ctx.drawImage(src, 0, 0, cssW, cssH);
+  if (!prefs.boxes && !prefs.cells && !selected) return;
+
+  ctx.font = '600 11px -apple-system, "Segoe UI", Inter, sans-serif';
+  ctx.textBaseline = 'top';
+  for (const clip of clips) {
+    const r = stripRect(clip.strip);
+    const x = r.x * z, y = r.y * z, w = r.w * z, h = r.h * z;
+    const isSel = clip === selected;
+    const isHover = clip === hovered;
+    if (!prefs.boxes && !isSel) continue;
+    if (isSel || isHover) {
+      ctx.fillStyle = animColor(clip, isSel ? 0.16 : 0.08);
+      ctx.fillRect(x, y, w, h);
+    }
+    if (prefs.cells && clip.strip.frames > 1) {
+      ctx.strokeStyle = animColor(clip, 0.35);
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let i = 1; i < clip.strip.frames; i++) {
+        const f = frameRect(clip.strip, i);
+        if (clip.strip.axis === 'col') {
+          ctx.moveTo(x, Math.round(f.y * z) + 0.5);
+          ctx.lineTo(x + w, Math.round(f.y * z) + 0.5);
+        } else {
+          ctx.moveTo(Math.round(f.x * z) + 0.5, y);
+          ctx.lineTo(Math.round(f.x * z) + 0.5, y + h);
+        }
+      }
+      ctx.stroke();
+    }
+    ctx.strokeStyle = isSel ? '#ffffff' : animColor(clip, isHover ? 1 : 0.85);
+    ctx.lineWidth = isSel ? 2 : 1;
+    const inset = ctx.lineWidth / 2;
+    ctx.strokeRect(x + inset, y + inset, w - 2 * inset, h - 2 * inset);
+    if (isSel) {
+      const f = frameRect(clip.strip, frame);
+      ctx.strokeStyle = animColor(clip);
+      ctx.lineWidth = 2;
+      ctx.strokeRect(f.x * z + 3, f.y * z + 3, f.w * z - 6, f.h * z - 6);
+    }
+    const label = clip.anim.name;
+    const tw = ctx.measureText(label).width;
+    if (tw + 8 <= w || isSel || isHover) {
+      ctx.fillStyle = 'rgba(12, 12, 14, 0.82)';
+      ctx.fillRect(x + 1, y + 1, tw + 8, 15);
+      ctx.fillStyle = isSel ? '#ffffff' : animColor(clip);
+      ctx.fillText(label, x + 5, y + 3);
+    }
+  }
+}
+
+function sheetPoint(e: MouseEvent): { x: number; y: number } {
+  const rect = sheetCanvas.getBoundingClientRect();
+  const z = sheetZoom();
+  return { x: (e.clientX - rect.left) / z, y: (e.clientY - rect.top) / z };
+}
+
+function clipAt(e: MouseEvent): SpriteClip | null {
+  if (!pix) return null;
+  const p = sheetPoint(e);
+  let best: SpriteClip | null = null;
+  let bestArea = Infinity;
+  for (const clip of clips) {
+    const r = stripRect(clip.strip);
+    if (p.x >= r.x && p.y >= r.y && p.x < r.x + r.w && p.y < r.y + r.h && r.w * r.h < bestArea) {
+      best = clip;
+      bestArea = r.w * r.h;
+    }
+  }
+  return best;
+}
+
+function frameAt(e: MouseEvent, clip: SpriteClip): number {
+  const p = sheetPoint(e);
+  for (let i = 0; i < clip.strip.frames; i++) {
+    const f = frameRect(clip.strip, i);
+    if (p.x >= f.x && p.y >= f.y && p.x < f.x + f.w && p.y < f.y + f.h) return i;
+  }
+  return -1;
+}
+
+sheetCanvas.addEventListener('mousemove', (e) => {
+  const c = clipAt(e);
+  if (c !== hovered) {
+    hovered = c;
+    sheetCanvas.title = c ? `${c.anim.name} · ${c.dir}` : '';
+    drawSheet();
+  }
+});
+sheetCanvas.addEventListener('mouseleave', () => {
+  if (hovered) {
+    hovered = null;
+    drawSheet();
+  }
+});
+sheetCanvas.addEventListener('click', (e) => {
+  const c = clipAt(e);
+  if (!c) return;
+  if (c === selected) {
+    const i = frameAt(e, c);
+    if (i >= 0) {
+      stop();
+      setFrame(i);
+    }
+    return;
+  }
+  select(c);
+  const i = frameAt(e, c);
+  if (i > 0) setFrame(i);
+});
+
+function setZoom(z: number): void {
+  prefs.zoom = z;
+  savePrefs();
+  drawSheet();
+}
+function stepZoom(dir: 1 | -1): void {
+  const cur = sheetZoom();
+  const next = dir > 0 ? ZOOMS.find((z) => z > cur + 1e-6) : [...ZOOMS].reverse().find((z) => z < cur - 1e-6);
+  setZoom(next ?? (dir > 0 ? ZOOMS.at(-1)! : ZOOMS[0]));
+}
+for (const [id, fn] of [['zoom-in', () => stepZoom(1)], ['zoom-out', () => stepZoom(-1)], ['zoom-fit', () => setZoom(0)]] as const) {
+  const b = $<HTMLButtonElement>(id);
+  noFocus(b);
+  b.addEventListener('click', fn);
+}
+sheetScroll.addEventListener('wheel', (e) => {
+  if (!e.ctrlKey || !pix) return;
+  e.preventDefault();
+  stepZoom(e.deltaY < 0 ? 1 : -1);
+}, { passive: false });
+showBoxes.checked = prefs.boxes;
+showCells.checked = prefs.cells;
+showBoxes.addEventListener('change', () => { prefs.boxes = showBoxes.checked; savePrefs(); drawSheet(); });
+showCells.addEventListener('change', () => { prefs.cells = showCells.checked; savePrefs(); drawSheet(); });
+
+// ---------- Bottom dock: the selected strip's data ----------
+
+// ---------- Mirror left <-> right ----------
+
+/** For a left / right strip: the other side's strip of the same animation (null when there is none). */
+function mirrorSource(): SpriteClip | null {
+  if (!selected || (selected.dir !== 'left' && selected.dir !== 'right')) return null;
+  const other = selected.dir === 'left' ? 'right' : 'left';
+  return clips.find((c) => c.anim === selected!.anim && c.dir === other) ?? null;
+}
+
+function renderMirrorButton(): void {
+  const isSide = !!selected && (selected.dir === 'left' || selected.dir === 'right');
+  mirrorBtn.hidden = !isSide || !pix;
+  if (!isSide || !selected) return;
+  const from = selected.dir === 'left' ? 'right' : 'left';
+  const srcClip = mirrorSource();
+  mirrorBtn.textContent = `⇋ Mirror ${from} → ${selected.dir}`;
+  mirrorBtn.disabled = !srcClip;
+  mirrorBtn.title = srcClip
+    ? `Replace every frame of ${selected.anim.name} · ${selected.dir} with ${from}'s frames flipped left-right` +
+      (data?.pivot ? ' (around the pivot, so the feet stay put)' : ' (around the frame centre)') + '. Undoable.'
+    : `${selected.anim.name} has no ${from} strip to mirror.`;
+}
+
+/** Replaces the selected left / right strip with the other side's frames flipped horizontally (one undo step). */
+function mirrorFromOtherSide(): void {
+  const srcClip = mirrorSource();
+  if (!srcClip || !selected || !pix) return;
+  const to = selected;
+  const a = srcClip.strip, b = to.strip;
+  const n = Math.min(a.frames, b.frames);
+  const w = Math.min(a.w, b.w), h = Math.min(a.h, b.h);
+  const extra = a.frames !== b.frames || a.w !== b.w || a.h !== b.h
+    ? `\n\nThe strips differ (${a.frames} × ${a.w}×${a.h} vs ${b.frames} × ${b.w}×${b.h}): only ${n} frames of ${w}×${h} are copied.` : '';
+  const ok = window.confirm(
+    `Replace the ${b.frames} frames of "${to.anim.name}" · ${to.dir} with a mirrored copy of ${srcClip.dir}?${extra}\n\nYou can undo it (Ctrl+Z).`);
+  if (!ok) return;
+  stop();
+  // Mirror around the pivot column (feet stay on the pivot) or the frame centre without one
+  const px = data?.pivot ? data.pivot.x : null;
+  const befores: { r: Rect; before: Uint8ClampedArray }[] = [];
+  for (let i = 0; i < n; i++) {
+    const sr = frameRect(a, i);
+    const dr = frameRect(b, i);
+    const srcBuf = readRect(sr);
+    befores.push({ r: dr, before: readRect(dr) });
+    const out = new Uint8ClampedArray(dr.w * dr.h * 4);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const tx = px === null ? w - 1 - x : 2 * px - x;
+        if (tx < 0 || tx >= dr.w) continue;
+        const si = (y * sr.w + x) * 4;
+        out.set(srcBuf.subarray(si, si + 4), (y * dr.w + tx) * 4);
+      }
+    }
+    writeRect(dr, out);
+  }
+  pushPatch(`Mirror ${srcClip.dir} → ${to.dir}`, befores);
+  redrawPixels();
+}
+
+mirrorBtn.addEventListener('mousedown', (e) => e.preventDefault());
+mirrorBtn.addEventListener('click', mirrorFromOtherSide);
+
+function renderInfo(): void {
+  renderMirrorButton();
+  if (!pix) {
+    infoEl.innerHTML = `<div class="info-empty">${sheetUrl ? 'Loading…' : 'No spritesheet open.'}</div>`;
+    return;
+  }
+  const sheetItems: [string, string][] = [
+    ['Image', `${pix.width} × ${pix.height} px`],
+    ['Cell', data ? `${data.cell.w} × ${data.cell.h} px` : '—'],
+    ['Animations', data ? `${data.animations.length} (${clips.length} strips)` : '—'],
+    ['Pivot', data?.pivot ? `${data.pivot.x}, ${data.pivot.y}` : '—'],
+    ['Data', data ? (data.source === 'native' ? 'native (jueguin-sprite)' : 'PixelLab export') : 'none'],
+  ];
+  const item = (k: string, v: string, small = false) =>
+    `<div class="info-item"><span class="info-k">${esc(k)}</span><span class="info-v${small ? ' small' : ''}" title="${esc(v)}">${esc(v)}</span></div>`;
+  if (!selected) {
+    infoEl.innerHTML = `<div class="info-grid">${sheetItems.map(([k, v]) => item(k, v)).join('')}</div>` +
+      (data ? '<div class="info-empty" style="margin-top:10px;">Click a box in the Spritesheet to see its animation.</div>' : '');
+    return;
+  }
+  const { anim, dir, strip } = selected;
+  const durations = Array.from({ length: strip.frames }, (_, i) => frameDuration(anim, i));
+  const total = durations.reduce((a, b) => a + b, 0);
+  const timing = Array.isArray(anim.frameMs)
+    ? durations.map((d) => `${d}`).join(' · ') + ' ms'
+    : strip.frames > 1 ? `${durations[0]} ms each (${(1000 / durations[0]).toFixed(1)} fps)` : '—';
+  const r = stripRect(strip);
+  const animItems: [string, string, boolean?][] = [
+    ['Animation', anim.name],
+    ['Direction', dir],
+    ['Frames', String(strip.frames)],
+    ['Frame size', `${strip.w} × ${strip.h} px`],
+    ['Position', `x ${strip.x}, y ${strip.y}`],
+    ['Strip', `${r.w} × ${r.h} px · frames go ${strip.axis === 'col' ? 'down' : 'across'}`],
+    ['Frame time', timing, Array.isArray(anim.frameMs)],
+    ['Total', strip.frames > 1 ? `${total} ms` : '—'],
+    ['Loop', anim.loop ? 'yes' : 'no (plays once)'],
+    ['Directions', Object.keys(anim.directions).join(', ')],
+  ];
+  const note = data?.meta && typeof data.meta.animations === 'object' && data.meta.animations
+    ? (data.meta.animations as Record<string, unknown>)[anim.name] : undefined;
+  infoEl.innerHTML = `<div class="info-grid">` +
+    animItems.map(([k, v, small]) => item(k, v, small)).join('') +
+    (typeof note === 'string'
+      ? `<div class="info-item" style="grid-column: 1 / -1;"><span class="info-k">Notes</span><span class="info-v small">${esc(note)}</span></div>`
+      : '') +
+    `<div class="info-sep"></div>` +
+    sheetItems.map(([k, v]) => item(k, v)).join('') +
+    `</div>`;
+}
+
+// ---------- Centre: the current frame (or all of them), large ----------
+
+const layerCanvas = document.createElement('canvas');
+let antsOffset = 0;
+
+function drawFrame(): void {
+  const rect = frameView.getBoundingClientRect();
+  const dpr = window.devicePixelRatio || 1;
+  const w = Math.max(1, Math.round(rect.width * dpr));
+  const h = Math.max(1, Math.round(rect.height * dpr));
+  if (frameCanvas.width !== w || frameCanvas.height !== h) {
+    frameCanvas.width = w;
+    frameCanvas.height = h;
+  }
+  const ctx = frameCanvas.getContext('2d')!;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  if (!pix || !selected) {
+    frameEmpty.textContent = !sheetUrl ? 'Open a spritesheet (Open… in the top bar, Ctrl+O).'
+      : !pix ? 'Loading…'
+      : !data ? 'This image has no animation data yet.'
+      : 'Click an animation in the Spritesheet (right).';
+    frameTop.classList.add('hidden');
+    frameBar.classList.add('hidden');
+    return;
+  }
+  frameEmpty.textContent = '';
+  frameTop.classList.remove('hidden');
+  frameBar.classList.remove('hidden');
+  const f = frameRect(selected.strip, frame);
+  // Whole-pixel scale that fits the free area (room for the options bar above and the frame bar below)
+  const availW = w - 48 * dpr;
+  const availH = h - 150 * dpr;
+  const fit = Math.max(1, Math.floor(Math.min(availW / f.w, availH / f.h)));
+  const scale = viewZoom || fit;
+  if (!viewZoom) viewPan = { x: 0, y: 0 };
+  const dw = f.w * scale, dh = f.h * scale;
+  const ox = Math.round((w - dw) / 2 + viewPan.x);
+  const oy = Math.round((h - dh) / 2 + 4 * dpr + viewPan.y);
+  view = { ox, oy, scale, w: f.w, h: f.h };
+  viewZoomEl.textContent = `×${scale}${viewZoom ? '' : ' fit'}`;
+  viewFitBtn.disabled = !viewZoom;
+  const cs = Math.max(4, Math.round(scale * 4));
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(ox, oy, dw, dh);
+  ctx.clip();
+  // Only the checker cells inside the canvas (a zoomed frame can be far larger than the view)
+  for (let y = Math.max(0, Math.floor(-oy / cs) * cs); y < dh && oy + y < h; y += cs) {
+    for (let x = Math.max(0, Math.floor(-ox / cs) * cs); x < dw && ox + x < w; x += cs) {
+      ctx.fillStyle = ((x / cs + y / cs) & 1) ? '#1d1d22' : '#26262c';
+      ctx.fillRect(ox + x, oy + y, cs, cs);
+    }
+  }
+  ctx.restore();
+  ctx.imageSmoothingEnabled = false;
+  if (prefs.allFrames && selected.strip.frames > 1) {
+    // Every frame of the strip on top of each other, added together, each at the layer intensity
+    layerCanvas.width = f.w;
+    layerCanvas.height = f.h;
+    const lc = layerCanvas.getContext('2d')!;
+    lc.clearRect(0, 0, f.w, f.h);
+    lc.globalCompositeOperation = 'lighter';
+    lc.globalAlpha = prefs.layerIntensity;
+    for (let i = 0; i < selected.strip.frames; i++) {
+      const fi = frameRect(selected.strip, i);
+      lc.drawImage(src, fi.x, fi.y, fi.w, fi.h, 0, 0, f.w, f.h);
+    }
+    ctx.drawImage(layerCanvas, 0, 0, f.w, f.h, ox, oy, dw, dh);
+  } else {
+    ctx.drawImage(src, f.x, f.y, f.w, f.h, ox, oy, dw, dh);
+  }
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(ox - 0.5, oy - 0.5, dw + 1, dh + 1);
+  if (data?.pivot) {
+    const px = ox + (data.pivot.x + 0.5) * scale;
+    const py = oy + (data.pivot.y + 1) * scale;
+    ctx.strokeStyle = 'rgba(255, 196, 92, 0.8)';
+    ctx.lineWidth = Math.max(1, dpr);
+    ctx.beginPath();
+    ctx.moveTo(px - 6 * dpr, py); ctx.lineTo(px + 6 * dpr, py);
+    ctx.moveTo(px, py - 6 * dpr); ctx.lineTo(px, py + 6 * dpr);
+    ctx.stroke();
+  }
+  drawSelectionOverlay(ctx, dpr);
+  drawPencilCursor(ctx, dpr);
+  frameTitle.textContent = selected.anim.name;
+  frameDir.textContent = prefs.allFrames ? `${selected.dir} · all ${selected.strip.frames} frames` : selected.dir;
+}
+
+function drawSelectionOverlay(ctx: CanvasRenderingContext2D, dpr: number): void {
+  const { ox, oy, scale } = view;
+  const X = (x: number) => ox + x * scale, Y = (y: number) => oy + y * scale;
+  // Selected pixels tinted, boundary as marching ants
+  if (sel && hasSelection() && selW === view.w && selH === view.h) {
+    ctx.fillStyle = 'rgba(122, 180, 255, 0.13)';
+    for (let y = 0; y < selH; y++) {
+      for (let x = 0; x < selW; x++) if (sel[y * selW + x]) ctx.fillRect(X(x), Y(y), scale, scale);
+    }
+    const edges = selectionEdges();
+    ctx.beginPath();
+    for (const e of edges) {
+      ctx.moveTo(X(e.x1) + 0.5, Y(e.y1) + 0.5);
+      ctx.lineTo(X(e.x2) + 0.5, Y(e.y2) + 0.5);
+    }
+    ctx.lineWidth = Math.max(1, dpr);
+    ctx.setLineDash([]);
+    ctx.strokeStyle = '#000';
+    ctx.stroke();
+    ctx.setLineDash([4 * dpr, 4 * dpr]);
+    ctx.lineDashOffset = -antsOffset * dpr;
+    ctx.strokeStyle = '#fff';
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  // Tool previews
+  const d = drag;
+  ctx.lineWidth = Math.max(1, dpr);
+  if (d?.kind === 'rect') {
+    const x0 = Math.min(d.x0, d.x1), x1 = Math.max(d.x0, d.x1) + 1, y0 = Math.min(d.y0, d.y1), y1 = Math.max(d.y0, d.y1) + 1;
+    ctx.setLineDash([4 * dpr, 3 * dpr]);
+    ctx.strokeStyle = d.mode === 'subtract' ? '#ff9b9b' : '#ffffff';
+    ctx.strokeRect(X(x0) + 0.5, Y(y0) + 0.5, (x1 - x0) * scale - 1, (y1 - y0) * scale - 1);
+    ctx.setLineDash([]);
+  } else if (d?.kind === 'lasso' && d.pts.length > 1) {
+    ctx.beginPath();
+    ctx.moveTo(X(d.pts[0].x), Y(d.pts[0].y));
+    for (const p of d.pts) ctx.lineTo(X(p.x), Y(p.y));
+    ctx.strokeStyle = d.mode === 'subtract' ? '#ff9b9b' : '#ffffff';
+    ctx.setLineDash([4 * dpr, 3 * dpr]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  if (tool === 'pencil' && cursor && drag?.kind !== 'pick') {
+    const size = prefs.pencilSize;
+    const x0 = Math.floor(cursor.x) - Math.floor((size - 1) / 2), y0 = Math.floor(cursor.y) - Math.floor((size - 1) / 2);
+    const c = prefs.palette[prefs.activeColor];
+    if (c[3] > 0) {
+      ctx.fillStyle = rgbaCss([c[0], c[1], c[2], Math.round(c[3] * 0.55)]);
+      ctx.fillRect(X(x0), Y(y0), size * scale, size * scale);
+    }
+    if (size > 1) {  // a 1-px pencil only shows its colour under the cursor's dot
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.strokeRect(X(x0) + 0.5, Y(y0) + 0.5, size * scale - 1, size * scale - 1);
+    }
+  }
+  if (tool === 'mask' && cursor) {
+    const size = prefs.brushSize;
+    const r = size / 2;
+    const cx = Math.floor(cursor.x), cy = Math.floor(cursor.y);
+    const x0 = Math.floor(cx - r + 0.5), y0 = Math.floor(cy - r + 0.5);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    ctx.beginPath();
+    if (prefs.brushShape === 'round' && size > 2) ctx.arc(X(x0 + r), Y(y0 + r), r * scale, 0, Math.PI * 2);
+    else ctx.rect(X(x0) + 0.5, Y(y0) + 0.5, size * scale - 1, size * scale - 1);
+    ctx.stroke();
+  }
+}
+
+// Marching ants
+window.setInterval(() => {
+  if (!sel || drag || !hasSelection()) return;
+  antsOffset = (antsOffset + 1) % 8;
+  drawFrame();
+}, 110);
+
+function renderReadout(): void {
+  if (!selected) {
+    frameReadout.textContent = '';
+    return;
+  }
+  const n = selected.strip.frames;
+  frameReadout.textContent = `frame ${frame + 1} / ${n}` + (n > 1 ? ` · ${frameDuration(selected.anim, frame)} ms` : '');
+  for (const b of frameBar.querySelectorAll<HTMLButtonElement>('button')) b.disabled = n < 2;
+}
+
+/** After the pixels changed: the frame view and the sheet. */
+function redrawPixels(): void {
+  drawFrame();
+  drawSheet();
+}
+
+function refreshAll(): void {
+  renderPalette();
+  drawSheet();
+  renderInfo();
+  drawFrame();
+  renderReadout();
+  refreshDirty();
+}
+
+// Redraw on any size change of the free area or the sheet dock (dock resize, collapse, window resize). Deferred to the
+// next frame, and the sheet only when the dock's width really changed: redrawing inside the observer callback resizes
+// the canvas, which can show / hide the dock's scrollbar and re-trigger the observer ("ResizeObserver loop" error).
+let frameRaf = 0;
+new ResizeObserver(() => {
+  cancelAnimationFrame(frameRaf);
+  frameRaf = requestAnimationFrame(() => drawFrame());
+}).observe(frameView);
+let sheetRaf = 0;
+let sheetDockW = 0;
+new ResizeObserver(() => {
+  cancelAnimationFrame(sheetRaf);
+  sheetRaf = requestAnimationFrame(() => {
+    if (sheetScroll.clientWidth === sheetDockW) return;
+    sheetDockW = sheetScroll.clientWidth;
+    if (prefs.zoom === 0) drawSheet();
+  });
+}).observe(sheetScroll);
+
+// ---------- Start ----------
+
+installGlobalErrorHandlers();
+setTool(tool);
+refreshAll();
+const startUrl = new URLSearchParams(location.search).get('sheet') ?? readDraft<SpritesDraft>('sprites')?.url ?? localStorage.getItem(LAST_SHEET_KEY);
+if (startUrl) void openSheet(startUrl, { restoreDraft: true });
