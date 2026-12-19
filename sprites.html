@@ -72,12 +72,27 @@
       .seg .dbg-btn { border-radius: 0; margin-left: -1px; }
       .seg .dbg-btn:first-child { border-radius: 3px 0 0 3px; margin-left: 0; }
       .seg .dbg-btn:last-child { border-radius: 0 3px 3px 0; }
-      /* Pencil tool options: the active colour (click edits it) */
-      .opt-swatch {
-        width: 18px; height: 18px; border-radius: 50%; padding: 0; cursor: pointer;
-        border: 2px solid rgba(10, 10, 12, 0.9); box-shadow: 0 0 0 1px #ffffff;
+      /* Floating palette window: dragged by its title, 6 colour slots */
+      .palette-win {
+        position: absolute; z-index: 4; left: 0; top: 0;
+        background: var(--bg-panel); border: 1px solid var(--line-outer); border-radius: 4px;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45); user-select: none;
       }
-      .opt-color { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; border: 0; padding: 0; }
+      .palette-win.hidden { display: none; }
+      .palette-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 3px 7px; border-bottom: 1px solid var(--line); cursor: grab;
+        font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted);
+      }
+      .palette-win.dragging .palette-head { cursor: grabbing; }
+      .palette-grid { display: grid; grid-template-columns: repeat(3, 26px); gap: 5px; padding: 7px; }
+      .palette-grid .sw {
+        width: 26px; height: 26px; padding: 0; border-radius: 3px; cursor: pointer;
+        border: 1px solid rgba(10, 10, 12, 0.9); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
+      }
+      .palette-grid .sw:hover { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45); }
+      .palette-grid .sw.active { box-shadow: 0 0 0 2px #ffffff; }
+      .palette-win input[type="color"] { position: absolute; left: 7px; bottom: 7px; width: 1px; height: 1px; opacity: 0; pointer-events: none; border: 0; padding: 0; }
       #frame-canvas.tool-pencil { cursor: crosshair; }
       .opt-hint { color: var(--dim); font-size: 10.5px; margin-left: auto; white-space: nowrap; }
       .frame-empty {
@@ -240,6 +255,14 @@
     <div id="frame-view" class="dock-viewport">
       <canvas id="frame-canvas"></canvas>
       <div id="tool-options" class="opt-bar"></div>
+      <div id="palette" class="palette-win hidden">
+        <div class="palette-head" title="Drag to move the palette">Palette</div>
+        <div class="palette-grid" title="Left click: paint with this colour · right click: change it">
+          <button class="sw" data-i="0"></button><button class="sw" data-i="1"></button><button class="sw" data-i="2"></button>
+          <button class="sw" data-i="3"></button><button class="sw" data-i="4"></button><button class="sw" data-i="5"></button>
+        </div>
+        <input id="palette-input" type="color" tabindex="-1" />
+      </div>
       <div id="frame-empty" class="frame-empty"></div>
       <div id="frame-top" class="frame-top hidden">
         <span id="frame-title" class="frame-title"></span>
