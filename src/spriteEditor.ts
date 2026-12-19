@@ -557,6 +557,19 @@ async function save(): Promise<void> {
   }
 }
 
+/**
+ * Whether an image file exists. A missing file can still answer 200 (the dev server's fallback serves index.html),
+ * so only an image response counts.
+ */
+async function imageExists(url: string): Promise<boolean> {
+  try {
+    const r = await fetch(url, { method: 'HEAD', cache: 'no-store' });
+    return r.ok && (r.headers.get('content-type') ?? '').startsWith('image/');
+  } catch {
+    return false;
+  }
+}
+
 async function saveAs(): Promise<void> {
   if (!pix || saving) return;
   const base = sheetUrl.split('/').pop()!.replace(/\.png$/i, '');
@@ -567,7 +580,7 @@ async function saveAs(): Promise<void> {
     return;
   }
   const url = sheetUrl.replace(/[^/]+$/, `${name}.png`);
-  const exists = await fetch(url, { method: 'HEAD', cache: 'no-store' }).then((r) => r.ok).catch(() => false);
+  const exists = await imageExists(url);
   if (exists && !window.confirm(`${name}.png already exists. Overwrite it?`)) return;
   if (await writeSheet(url, !exists)) {
     sheetUrl = url;
@@ -1828,7 +1841,7 @@ async function drawOnTop(): Promise<void> {
       if (!/^[A-Za-z0-9_-]+$/.test(name)) return 'Use only letters, digits, - and _.';
       const url = urlFor(name);
       if (taken(url)) return 'This strip already has that layer.';
-      const exists = await fetch(url, { method: 'HEAD', cache: 'no-store' }).then((res) => res.ok).catch(() => false);
+      const exists = await imageExists(url);
       return exists ? `${fileFor(name)} already exists: pick it with Use existing…, or choose another name.` : null;
     },
   });
