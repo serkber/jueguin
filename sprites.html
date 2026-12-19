@@ -72,27 +72,12 @@
       .seg .dbg-btn { border-radius: 0; margin-left: -1px; }
       .seg .dbg-btn:first-child { border-radius: 3px 0 0 3px; margin-left: 0; }
       .seg .dbg-btn:last-child { border-radius: 0 3px 3px 0; }
-      /* Pencil palette: 4 round swatches in a rhombus, bottom left of the frame view */
-      .palette {
-        position: absolute; left: calc(var(--dock-gap) + 6px); bottom: calc(var(--dock-gap) + 6px); z-index: 3;
-        width: 118px; height: 118px;
+      /* Pencil tool options: the active colour (click edits it) */
+      .opt-swatch {
+        width: 18px; height: 18px; border-radius: 50%; padding: 0; cursor: pointer;
+        border: 2px solid rgba(10, 10, 12, 0.9); box-shadow: 0 0 0 1px #ffffff;
       }
-      .palette.hidden { display: none; }
-      .palette .sw {
-        position: absolute; width: 42px; height: 42px; border-radius: 50%; padding: 0; cursor: pointer;
-        border: 2px solid rgba(10, 10, 12, 0.9); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16), 0 2px 6px rgba(0, 0, 0, 0.45);
-        transition: transform 0.08s ease, box-shadow 0.08s ease;
-      }
-      .palette .sw[data-i="0"] { left: 38px; top: 0; }
-      .palette .sw[data-i="1"] { left: 76px; top: 38px; }
-      .palette .sw[data-i="2"] { left: 38px; top: 76px; }
-      .palette .sw[data-i="3"] { left: 0; top: 38px; }
-      .palette .sw:hover { transform: scale(1.06); }
-      .palette .sw.active {
-        transform: scale(1.16); z-index: 1;
-        box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px rgba(122, 180, 255, 0.75), 0 2px 8px rgba(0, 0, 0, 0.6);
-      }
-      .palette input[type="color"] { position: absolute; left: 38px; top: 38px; width: 1px; height: 1px; opacity: 0; pointer-events: none; border: 0; padding: 0; }
+      .opt-color { position: absolute; left: 0; bottom: 0; width: 1px; height: 1px; opacity: 0; pointer-events: none; border: 0; padding: 0; }
       #frame-canvas.tool-pencil { cursor: crosshair; }
       .opt-hint { color: var(--dim); font-size: 10.5px; margin-left: auto; white-space: nowrap; }
       .frame-empty {
@@ -255,13 +240,6 @@
     <div id="frame-view" class="dock-viewport">
       <canvas id="frame-canvas"></canvas>
       <div id="tool-options" class="opt-bar"></div>
-      <div id="palette" class="palette hidden" title="Pencil colours: click picks, double-click edits, mouse wheel cycles (Pencil), right button on the frame picks a colour into the active one">
-        <button class="sw" data-i="0"></button>
-        <button class="sw" data-i="1"></button>
-        <button class="sw" data-i="2"></button>
-        <button class="sw" data-i="3"></button>
-        <input id="palette-input" type="color" tabindex="-1" />
-      </div>
       <div id="frame-empty" class="frame-empty"></div>
       <div id="frame-top" class="frame-top hidden">
         <span id="frame-title" class="frame-title"></span>

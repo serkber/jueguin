@@ -3,8 +3,9 @@
 //   - Top bar (right): Undo / Redo, status, Open... (Ctrl+O, the catalog picker the Scene editor uses for entity
 //     textures), Save (Ctrl+S), Save as..., Discard.
 //   - Left strip, Tools: Select (Rectangle M, Mask B: paint the selection, Lasso L), Draw (Pencil P), Edit (Move V).
-//   - Pencil palette (bottom left of the centre): 4 round colours in a rhombus; the mouse wheel cycles them (Pencil),
-//     left button paints with the active one, right button picks the colour under the cursor into it.
+//   - Pencil colours: 4 small balls in a 2x2 square next to the Pencil's cursor, the top-left one (white outline) is
+//     the active one; the mouse wheel rotates them (animated), left button paints with the active one, right button
+//     picks the colour under the cursor into it, the tool options bar's Colour swatch edits it.
 //   - Tool options bar (top of the centre): changes with the tool (selection mode, brush size / shape, All frames and
 //     its layer intensity...).
 //   - Right dock (F1, Spritesheet): the whole sheet with one labelled box per animation / direction strip; click a box
@@ -66,7 +67,7 @@ interface Prefs {
   /** Intensity of each frame layer while "All frames" is on (0..1). */
   layerIntensity: number;
   pencilSize: number;
-  /** The pencil's 4 colours (top, right, bottom, left of the rhombus); alpha 0 = paints transparent (erases). */
+  /** The pencil's 4 colours, in the order the mouse wheel cycles them; alpha 0 = paints transparent (erases). */
   palette: Rgba[];
   activeColor: number;
 }
@@ -147,11 +148,9 @@ const frameDir = $('frame-dir');
 const frameBar = $('frame-bar');
 const frameReadout = $('frame-readout');
 const playBtn = frameBar.querySelector<HTMLButtonElement>('[data-act="play"]')!;
-const paletteEl = $('palette');
 const viewZoomEl = $('view-zoom');
 const viewFitBtn = $<HTMLButtonElement>('view-fit');
 const mirrorBtn = $<HTMLButtonElement>('btn-mirror');
-const paletteInput = $<HTMLInputElement>('palette-input');
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 const noFocus = (b: HTMLElement) => b.addEventListener('mousedown', (e) => e.preventDefault());
@@ -643,15 +642,19 @@ function renderOptions(): void {
       ])}</span>` + allFrames + selButtons +
       '<span class="opt-hint">Paint the selection · Alt or right button erases · [ ] size</span>';
   } else if (tool === 'pencil') {
-    html += `<span class="opt-group"><span class="opt-lbl">Size</span>
+    html += `<span class="opt-group" style="position: relative" title="Active colour: click to edit it">
+        <span class="opt-lbl">Colour</span><button class="opt-swatch" data-act="color"></button>
+        <input type="color" class="opt-color" data-opt="color" tabindex="-1" /></span>
+      <span class="opt-group"><span class="opt-lbl">Size</span>
         <input type="range" min="1" max="16" step="1" value="${prefs.pencilSize}" data-opt="pencilSize" /></span>` +
       allFrames.replace('Select all frames', 'All frames') +
-      '<span class="opt-hint">Left paints · right picks a colour · wheel cycles colours · [ ] size · paints only inside a selection</span>';
+      '<span class="opt-hint">Left paints · right picks a colour · wheel rotates the colours · [ ] size · paints only inside a selection</span>';
   } else {
     html += allFrames.replace('Select all frames', 'All frames') +
       '<span class="opt-hint">Drag to move the selection (the whole frame if nothing is selected) · arrows nudge 1 px, Shift 10</span>';
   }
   optionsEl.innerHTML = html;
+  renderColorSwatch();
 }
 
 optionsEl.addEventListener('mousedown', (e) => {
@@ -674,6 +677,13 @@ optionsEl.addEventListener('click', (e) => {
   if (act === 'all') selectAll();
   else if (act === 'none') clearSelection();
   else if (act === 'invert') invertSelection();
+  else if (act === 'color') {
+    const input = optionsEl.querySelector<HTMLInputElement>('input[data-opt="color"]');
+    if (!input) return;
+    input.value = toHex(prefs.palette[prefs.activeColor]);
+    if (typeof input.showPicker === 'function') input.showPicker();
+    else input.click();
+  }
 });
 optionsEl.addEventListener('input', (e) => {
   const el = e.target as HTMLInputElement;
@@ -681,6 +691,11 @@ optionsEl.addEventListener('input', (e) => {
   if (opt === 'brushSize') prefs.brushSize = Math.max(1, Math.round(Number(el.value)));
   else if (opt === 'pencilSize') prefs.pencilSize = Math.max(1, Math.round(Number(el.value)));
   else if (opt === 'layerIntensity') prefs.layerIntensity = Math.min(1, Math.max(0.05, Number(el.value)));
+  else if (opt === 'color') {
+    const hex = el.value;
+    prefs.palette[prefs.activeColor] = [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16), 255];
+    renderPalette();
+  }
   else if (opt === 'allFrames') {
     prefs.allFrames = el.checked;
     renderOptions();
@@ -1007,17 +1022,24 @@ frameCanvas.addEventListener('pointerleave', () => {
 const rgbaCss = (c: Rgba) => `rgba(${c[0]}, ${c[1]}, ${c[2]}, ${(c[3] / 255).toFixed(3)})`;
 const toHex = (c: Rgba) => `#${c.slice(0, 3).map((v) => v.toString(16).padStart(2, '0')).join('')}`;
 
+/** Fill of a colour ball: a checker under translucent colours. */
+const swatchCss = (c: Rgba) => {
+  const css = rgbaCss(c);
+  return `linear-gradient(${css}, ${css}), repeating-conic-gradient(#3a3a40 0 25%, #222226 0 50%) 0 0 / 8px 8px`;
+};
+
+/** The active colour's swatch in the Pencil's tool options bar. */
+function renderColorSwatch(): void {
+  const b = optionsEl.querySelector<HTMLElement>('.opt-swatch');
+  if (!b) return;
+  const c = prefs.palette[prefs.activeColor];
+  b.style.background = swatchCss(c);
+  b.title = c[3] === 0 ? 'Transparent (paints erase) · click to edit' : `${toHex(c)}${c[3] < 255 ? ` · alpha ${c[3]}` : ''} · click to edit`;
+}
+
+/** After the colours or the active one changed. */
 function renderPalette(): void {
-  paletteEl.classList.toggle('hidden', !pix);
-  for (const b of paletteEl.querySelectorAll<HTMLButtonElement>('.sw')) {
-    const i = Number(b.dataset.i);
-    const c = prefs.palette[i];
-    const css = rgbaCss(c);
-    // Transparent (or translucent) colours show over a checker
-    b.style.background = `linear-gradient(${css}, ${css}), repeating-conic-gradient(#3a3a40 0 25%, #222226 0 50%) 0 0 / 12px 12px`;
-    b.classList.toggle('active', i === prefs.activeColor);
-    b.title = c[3] === 0 ? 'Transparent (paints erase)' : `${toHex(c)}${c[3] < 255 ? ` · alpha ${c[3]}` : ''}`;
-  }
+  renderColorSwatch();
   updatePencilCursor();
 }
 
@@ -1026,21 +1048,51 @@ function updatePencilCursor(): void {
   frameCanvas.style.cursor = tool === 'pencil' ? 'none' : '';
 }
 
-/** Pencil cursor: a white dot on the mouse position and a ball of the active colour below right of it. */
-function drawPencilCursor(ctx: CanvasRenderingContext2D, dpr: number): void {
-  if (tool !== 'pencil' || !cursorPx) return;
-  const { x, y } = cursorPx;
-  const c = prefs.palette[prefs.activeColor];
-  const bx = x + 11 * dpr, by = y + 12 * dpr, br = 5.5 * dpr;
-  ctx.save();
+/**
+ * Rotation of the cursor's colour square, in slots: colour i sits in slot (i - colorRotShown) mod 4, clockwise from
+ * the top left (the active slot). The wheel moves colorRotTarget by one; colorRotShown eases toward it.
+ */
+let colorRotTarget = prefs.activeColor;
+let colorRotShown = colorRotTarget;
+let colorRotRaf = 0;
+let colorRotLast = 0;
+
+function animateColorRotation(now: number): void {
+  const dt = colorRotLast ? Math.min(0.05, (now - colorRotLast) / 1000) : 1 / 60;
+  colorRotLast = now;
+  colorRotShown += (colorRotTarget - colorRotShown) * (1 - Math.exp(-dt * 20));
+  if (Math.abs(colorRotTarget - colorRotShown) < 0.003) {
+    colorRotTarget = colorRotShown = prefs.activeColor;
+    colorRotRaf = 0;
+    colorRotLast = 0;
+  } else colorRotRaf = requestAnimationFrame(animateColorRotation);
+  drawFrame();
+}
+
+/** Mouse wheel with the Pencil: the next / previous colour rotates into the top-left (active) slot. */
+function rotateColors(step: number): void {
+  prefs.activeColor = (((prefs.activeColor + step) % 4) + 4) % 4;
+  colorRotTarget += step;
+  savePrefs();
+  renderPalette();
+  if (!colorRotRaf) colorRotRaf = requestAnimationFrame(animateColorRotation);
+}
+
+/** One colour ball of the cursor; `ring` (0..1) fades in the white outline of the active one. */
+function drawColorBall(ctx: CanvasRenderingContext2D, dpr: number, bx: number, by: number, c: Rgba, ring: number): void {
+  const br = 5.5 * dpr;
   ctx.beginPath();
-  ctx.arc(bx, by, br + 1.6 * dpr, 0, Math.PI * 2);
+  ctx.arc(bx, by, br + (0.8 + 0.8 * ring) * dpr, 0, Math.PI * 2);
   ctx.fillStyle = '#000';
   ctx.fill();
-  ctx.beginPath();
-  ctx.arc(bx, by, br + 0.8 * dpr, 0, Math.PI * 2);
-  ctx.fillStyle = '#fff';
-  ctx.fill();
+  if (ring > 0) {
+    ctx.globalAlpha = ring;
+    ctx.beginPath();
+    ctx.arc(bx, by, br + 0.8 * dpr, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff';
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
   ctx.beginPath();
   ctx.arc(bx, by, br - 0.4 * dpr, 0, Math.PI * 2);
   if (c[3] === 0) {
@@ -1056,6 +1108,27 @@ function drawPencilCursor(ctx: CanvasRenderingContext2D, dpr: number): void {
     ctx.fillStyle = rgbaCss(c);
     ctx.fill();
   }
+}
+
+/**
+ * Pencil cursor: a white dot on the mouse position and, below right of it, the 4 colours in a 2x2 square; the top-left
+ * one is the active one. While rotating, the balls travel around the square's circumcircle.
+ */
+function drawPencilCursor(ctx: CanvasRenderingContext2D, dpr: number): void {
+  if (tool !== 'pencil' || !cursorPx) return;
+  const { x, y } = cursorPx;
+  const step = 14 * dpr;  // centre to centre
+  const cx = x + 10 * dpr + step / 2, cy = y + 11 * dpr + step / 2;
+  const radius = step / Math.SQRT2;
+  const balls = prefs.palette.map((c, i) => {
+    const slot = (((i - colorRotShown) % 4) + 4) % 4;
+    const angle = -0.75 * Math.PI + slot * 0.5 * Math.PI;
+    const ring = Math.max(0, 1 - Math.min(slot, 4 - slot));
+    return { c, ring, bx: cx + Math.cos(angle) * radius, by: cy + Math.sin(angle) * radius };
+  });
+  balls.sort((a, b) => a.ring - b.ring);  // the active one on top
+  ctx.save();
+  for (const b of balls) drawColorBall(ctx, dpr, b.bx, b.by, b.c, b.ring);
   ctx.beginPath();
   ctx.arc(x, y, 2 * dpr, 0, Math.PI * 2);
   ctx.fillStyle = '#fff';
@@ -1064,12 +1137,6 @@ function drawPencilCursor(ctx: CanvasRenderingContext2D, dpr: number): void {
   ctx.lineWidth = dpr;
   ctx.stroke();
   ctx.restore();
-}
-
-function setActiveColor(i: number): void {
-  prefs.activeColor = ((i % 4) + 4) % 4;
-  savePrefs();
-  renderPalette();
 }
 
 /** Right button with the Pencil: the colour of the current frame's pixel under the cursor goes into the active swatch. */
@@ -1135,34 +1202,11 @@ function scheduleSheet(): void {
   sheetFrameRaf = requestAnimationFrame(() => drawSheet());
 }
 
-paletteEl.addEventListener('mousedown', (e) => e.preventDefault());
-paletteEl.addEventListener('contextmenu', (e) => e.preventDefault());
-paletteEl.addEventListener('click', (e) => {
-  const b = (e.target as HTMLElement).closest<HTMLElement>('.sw');
-  if (b) setActiveColor(Number(b.dataset.i));
-});
-paletteEl.addEventListener('dblclick', (e) => {
-  const b = (e.target as HTMLElement).closest<HTMLElement>('.sw');
-  if (!b) return;
-  setActiveColor(Number(b.dataset.i));
-  paletteInput.value = toHex(prefs.palette[prefs.activeColor]);
-  if (typeof paletteInput.showPicker === 'function') paletteInput.showPicker();
-  else paletteInput.click();
-});
-paletteInput.addEventListener('input', () => {
-  const hex = paletteInput.value;
-  prefs.palette[prefs.activeColor] = [parseInt(hex.slice(1, 3), 16), parseInt(hex.slice(3, 5), 16), parseInt(hex.slice(5, 7), 16), 255];
-  savePrefs();
-  renderPalette();
-});
-// Mouse wheel cycles the colours: always over the palette, over the frame while the Pencil is the tool
-const cycleColors = (e: WheelEvent) => {
-  e.preventDefault();
-  if (e.deltaY !== 0) setActiveColor(prefs.activeColor + (e.deltaY > 0 ? 1 : -1));
-};
-paletteEl.addEventListener('wheel', cycleColors, { passive: false });
+// Mouse wheel over the frame while the Pencil is the tool rotates the colours (Ctrl + wheel zooms)
 frameCanvas.addEventListener('wheel', (e) => {
-  if (tool === 'pencil' && !e.ctrlKey) cycleColors(e);
+  if (tool !== 'pencil' || e.ctrlKey) return;
+  e.preventDefault();
+  if (e.deltaY !== 0) rotateColors(e.deltaY > 0 ? 1 : -1);
 }, { passive: false });
 
 // ---------- Selection & playback ----------
