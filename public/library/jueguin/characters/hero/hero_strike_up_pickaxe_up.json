@@ -1,0 +1,23 @@
+{
+  "format": "jueguin-sprite",
+  "version": 1,
+  "image": "hero_strike_up_pickaxe_up.png",
+  "cell": { "w": 72, "h": 72 },
+  "pivot": { "x": 36, "y": 61 },
+  "animations": [
+    {
+      "name": "strike",
+      "loop": false,
+      "frameMs": [160, 110, 110, 120, 220, 70, 240, 140],
+      "directions": { "up": { "x": 0, "y": 0, "frames": 8 } }
+    }
+  ],
+  "meta": {
+    "layerOf": {
+      "sheet": "/library/jueguin/characters/hero/hero.png",
+      "animation": "strike",
+      "direction": "up",
+      "name": "pickaxe_up"
+    }
+  }
+}
