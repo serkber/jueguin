@@ -3,6 +3,14 @@
 // Base entities live in public/data/entities.json, written by the Scene editor's Save (dev API).
 
 import type { VolumeShape } from './spriteBatcher';
+import {
+  frameDuration,
+  frameRect as sheetStripFrameRect,
+  loadSpriteSheetData,
+  type SpriteAnimation,
+  type SpriteSheetData,
+  type SpriteStrip,
+} from './spriteAnimations';
 import { cloneFogShadow, DEFAULT_FOG_SHADOW, normalizeFogShadow, type FogShadow } from './fog';
 import {
   cloneBehaviours,
@@ -53,6 +61,13 @@ export interface EntitySpriteAnim {
    * Row 5 in Ninja Adventure character sheets. Without it the idle frame is used for hops.
    */
   jumpRow?: number;
+  /**
+   * Generic spritesheet: the albedo's sidecar JSON (`<image>.json`, src/spriteAnimations.ts) holds named animations
+   * per direction, played by name (idle, walk, run, jump, strike, hold...; see `SHEET_ROLES`). `frameW` / `frameH` /
+   * `footOffset` / `idle` are filled from it (cell size, pivot, idle frames) so code that only shows the standing pose
+   * keeps working; `walk` / `loop` / `jumpRow` / `mirrorRight` are unused.
+   */
+  sheet?: boolean;
 }
 
 export interface EntityDef {
@@ -355,20 +370,213 @@ export function isCollisionFlipped(def: EntityDef): boolean {
   return !def.sprite && isSpriteFlipped(def, 'down');
 }
 
-/** Animation clips an entity's spritesheet offers (preview in the Scene Inspector). */
-export type EntityAnimId = 'static' | 'idle' | 'loop' | 'walk' | 'jump';
+// ---------- Generic spritesheets (sidecar animation JSON) ----------
+
+const sheetCache = new Map<string, SpriteSheetData | null>();
+const sheetLoads = new Map<string, Promise<SpriteSheetData | null>>();
+
+/** The animation data next to a spritesheet (cached; null when the image has none). */
+export function loadEntitySheet(url: string): Promise<SpriteSheetData | null> {
+  const key = url.split('?')[0];
+  if (sheetCache.has(key)) return Promise.resolve(sheetCache.get(key)!);
+  let p = sheetLoads.get(key);
+  if (!p) {
+    p = loadSpriteSheetData(key)
+      .then((d) => (d && d.animations.length > 0 ? d : null))
+      .catch(() => null)
+      .then((d) => {
+        sheetCache.set(key, d);
+        sheetLoads.delete(key);
+        return d;
+      });
+    sheetLoads.set(key, p);
+  }
+  return p;
+}
+
+/** Drops the cached animation data of `url` (or every sheet) so the next use reads the file again. */
+export function forgetEntitySheet(url?: string): void {
+  if (url) sheetCache.delete(url.split('?')[0]);
+  else sheetCache.clear();
+}
+
+/**
+ * Animation data of a generic-sheet entity (`sprite.sheet`), or null for other entities and while it loads (the first
+ * call starts loading it; until then the entity shows its idle frame).
+ */
+export function entitySheet(def: EntityDef): SpriteSheetData | null {
+  if (!def.sprite?.sheet || !def.albedoUrl) return null;
+  const key = def.albedoUrl.split('?')[0];
+  const d = sheetCache.get(key);
+  if (d === undefined) void loadEntitySheet(key);
+  return d ?? null;
+}
+
+/**
+ * What the game asks a generic sheet for, and the animation names that answer it (first match wins, any case). A
+ * name that is no role is looked up as itself.
+ */
+export const SHEET_ROLES: Record<string, string[]> = {
+  idle: ['idle', 'stand'],
+  walk: ['walk', 'move'],
+  run: ['run'],
+  jump: ['jump', 'hop'],
+  strike: ['strike', 'attack', 'swing', 'slash'],
+  throw: ['throw', 'strike', 'attack'],
+  hold: ['hold', 'carry', 'lift'],
+  cheer: ['cheer', 'celebrate', 'hold'],
+};
+
+/** The animation of `data` that plays `role` (see SHEET_ROLES), or null. */
+export function findSheetAnim(data: SpriteSheetData, role: string): SpriteAnimation | null {
+  const names = SHEET_ROLES[role] ?? [role];
+  for (const n of names) {
+    const a = data.animations.find((x) => x.name.toLowerCase() === n.toLowerCase());
+    if (a) return a;
+  }
+  return null;
+}
+
+/** The strip of `anim` facing `dir`: its own, else the opposite side's mirrored (left <-> right), else down / any. */
+export function sheetStripFor(anim: SpriteAnimation, dir: FacingDir): { strip: SpriteStrip; mirror: boolean } | null {
+  const own = anim.directions[dir];
+  if (own) return { strip: own, mirror: false };
+  const opposite = dir === 'left' ? 'right' : dir === 'right' ? 'left' : null;
+  const other = opposite ? anim.directions[opposite] : undefined;
+  if (other) return { strip: other, mirror: true };
+  const any = anim.directions.down ?? anim.directions.none ?? Object.values(anim.directions)[0];
+  return any ? { strip: any, mirror: false } : null;
+}
+
+/** Frame of `anim` shown `ms` after it started (per-frame timings; a non-looping one holds its last frame). */
+export function sheetFrameAt(anim: SpriteAnimation, frames: number, ms: number, loop = anim.loop): number {
+  if (frames <= 1) return 0;
+  let total = 0;
+  for (let i = 0; i < frames; i++) total += frameDuration(anim, i);
+  let t = loop ? ((ms % total) + total) % total : Math.max(0, Math.min(ms, total - 1));
+  for (let i = 0; i < frames; i++) {
+    t -= frameDuration(anim, i);
+    if (t < 0) return i;
+  }
+  return frames - 1;
+}
+
+export interface SheetFrame { x: number; y: number; w: number; h: number; mirror: boolean }
+
+/**
+ * Source rect of a generic-sheet entity's frame: animation `role` facing `dir`, `ms` into it, or at `progress` (0..1,
+ * the whole animation stretched over an action of known length, e.g. a swing). Null when the sheet isn't loaded or has
+ * no such animation. `mirror` includes the entity's own Flip H.
+ */
+export function entitySheetFrame(
+  def: EntityDef,
+  role: string,
+  dir: FacingDir,
+  ms: number,
+  progress?: number,
+): SheetFrame | null {
+  const data = entitySheet(def);
+  const anim = data ? findSheetAnim(data, role) : null;
+  const pick = anim ? sheetStripFor(anim, dir) : null;
+  if (!anim || !pick) return null;
+  const n = pick.strip.frames;
+  let i: number;
+  if (progress !== undefined) {
+    let total = 0;
+    for (let k = 0; k < n; k++) total += frameDuration(anim, k);
+    i = sheetFrameAt(anim, n, Math.max(0, Math.min(1, progress)) * total, false);
+  } else {
+    i = sheetFrameAt(anim, n, ms);
+  }
+  const r = sheetStripFrameRect(pick.strip, i);
+  return { ...r, mirror: pick.mirror !== isSpriteFlipped(def, dir) };
+}
+
+/** Length (ms) of a generic-sheet entity's animation `role` facing `dir` (0 when it has none or isn't loaded). */
+export function entitySheetAnimMs(def: EntityDef, role: string, dir: FacingDir): number {
+  const data = entitySheet(def);
+  const anim = data ? findSheetAnim(data, role) : null;
+  const pick = anim ? sheetStripFor(anim, dir) : null;
+  if (!anim || !pick) return 0;
+  let total = 0;
+  for (let i = 0; i < pick.strip.frames; i++) total += frameDuration(anim, i);
+  return total;
+}
+
+/**
+ * The `sprite` an entity gets from a generic sheet: frames of the sheet's cell size, feet on its pivot, the idle
+ * animation's first frames (or the first animation's) as the standing pose.
+ */
+export function sheetSpriteLayout(data: SpriteSheetData): EntitySpriteAnim {
+  const cw = Math.max(1, data.cell.w);
+  const ch = Math.max(1, data.cell.h);
+  const idle = findSheetAnim(data, 'idle') ?? data.animations[0];
+  const cols = { down: 0, up: 0, left: 0, right: 0 } as Record<FacingDir, number>;
+  let row = 0;
+  for (const d of FACING_DIRS) {
+    const strip = idle ? sheetStripFor(idle, d)?.strip : undefined;
+    if (!strip) continue;
+    cols[d] = Math.round(strip.x / cw);
+    if (d === 'down') row = Math.round(strip.y / ch);
+  }
+  const sprite: EntitySpriteAnim = { frameW: cw, frameH: ch, idle: { row, cols }, sheet: true };
+  const foot = data.pivot ? ch - 1 - data.pivot.y : 0;
+  if (foot > 0) sprite.footOffset = foot;
+  return sprite;
+}
+
+/** Animation clips an entity's spritesheet offers (preview in the Scene Inspector); `sheet:<name>` for generic sheets. */
+export type EntityAnimId = 'static' | 'idle' | 'loop' | 'walk' | 'jump' | `sheet:${string}`;
 
 export interface EntityAnimClip {
   id: EntityAnimId;
   label: string;
   frames: number;
   fps: number;
+  /** Per-frame durations (ms) when they aren't all 1000 / fps (generic sheets). */
+  durations?: number[];
+  /** Plays once and holds the last frame. */
+  once?: boolean;
+}
+
+/** Frame of `clip` shown `ms` after it started playing. */
+export function clipFrameAt(clip: EntityAnimClip, ms: number): number {
+  if (clip.frames <= 1) return 0;
+  if (!clip.durations) return clip.fps > 0 ? Math.floor((ms / 1000) * clip.fps) % clip.frames : 0;
+  const d = clip.durations;
+  const total = d.reduce((a, b) => a + b, 0);
+  let t = clip.once ? Math.min(ms, total - 1) : ms % total;
+  for (let i = 0; i < d.length; i++) {
+    t -= d[i];
+    if (t < 0) return i;
+  }
+  return clip.frames - 1;
+}
+
+/** Ms into `clip` where frame `i` starts. */
+export function clipFrameStart(clip: EntityAnimClip, i: number): number {
+  if (!clip.durations) return clip.fps > 0 ? (i / clip.fps) * 1000 : 0;
+  let t = 0;
+  for (let k = 0; k < i && k < clip.durations.length; k++) t += clip.durations[k];
+  return t;
 }
 
 /** Clips available for `def`; the first one is what the entity shows when standing still. */
 export function entityAnimClips(def: EntityDef): EntityAnimClip[] {
   const s = def.sprite;
   if (!s) return [{ id: 'static', label: 'Static', frames: 1, fps: 0 }];
+  if (s.sheet) {
+    const data = entitySheet(def);
+    if (!data) return [{ id: 'idle', label: 'Idle', frames: 1, fps: 0 }];
+    const idle = findSheetAnim(data, 'idle');
+    const ordered = idle ? [idle, ...data.animations.filter((a) => a !== idle)] : data.animations;
+    return ordered.map((a) => {
+      const n = sheetStripFor(a, 'down')?.strip.frames ?? 1;
+      const durations = Array.from({ length: n }, (_, i) => frameDuration(a, i));
+      const avg = durations.reduce((x, y) => x + y, 0) / n;
+      return { id: `sheet:${a.name}` as EntityAnimId, label: a.name, frames: n, fps: n > 1 ? Math.round(10000 / avg) / 10 : 0, durations, once: !a.loop };
+    });
+  }
   const out: EntityAnimClip[] = [];
   if (s.loop && s.loop.frames > 1 && s.loop.fps > 0) out.push({ id: 'loop', label: 'Idle loop', frames: s.loop.frames, fps: s.loop.fps });
   out.push({ id: 'idle', label: 'Idle', frames: 1, fps: 0 });
@@ -386,6 +594,16 @@ export function entityAnimFrameRect(
 ): { x: number; y: number; w: number; h: number; mirror: boolean } {
   const s = def.sprite;
   if (!s || anim === 'static') return { ...staticFrameRect(def, dir), mirror: isSpriteFlipped(def, dir) };
+  if (s.sheet && anim.startsWith('sheet:')) {
+    const data = entitySheet(def);
+    const a = data ? findSheetAnim(data, anim.slice(6)) : null;
+    const pick = a ? sheetStripFor(a, dir) : null;
+    if (pick) {
+      const r = sheetStripFrameRect(pick.strip, i % Math.max(1, pick.strip.frames));
+      return { ...r, mirror: pick.mirror !== isSpriteFlipped(def, dir) };
+    }
+    anim = 'idle';
+  }
   let col = s.idle.cols[dir];
   let row = s.idle.row;
   if (anim === 'walk' && s.walk) {
@@ -781,6 +999,7 @@ function normalizeEntities(parsed: unknown): EntityDef[] {
   }
   const byId = new Map<string, EntityDef>();
   for (const d of DEFAULT_ENTITIES) byId.set(d.id, cloneEntity(d));
+  const seenIds = new Set<string>();
   for (const item of parsed) {
     if (!item || typeof item.id !== 'string') continue;
     // Unknown ids start from a plain prop (DEFAULT_ENTITIES[0] is the player, with its behaviours)
@@ -806,7 +1025,10 @@ function normalizeEntities(parsed: unknown): EntityDef[] {
       behaviours: item.behaviours !== undefined ? normalizeBehaviours(item.behaviours) : base.behaviours,
     });
     upgradeEntityDef(byId.get(item.id)!);
+    seenIds.add(item.id);
   }
+  // Built-ins deleted from the file stay deleted (the player always exists)
+  for (const d of DEFAULT_ENTITIES) if (d.id !== PLAYER_ENTITY_ID && !seenIds.has(d.id)) byId.delete(d.id);
   return [...byId.values()];
 }
 
@@ -886,7 +1108,10 @@ export async function loadEntitiesAsync(): Promise<EntityDef[]> {
     const resp = await fetch(ENTITIES_JSON_URL, { cache: 'no-store' });
     if (!resp.ok) return DEFAULT_ENTITIES.map(cloneEntity);
     const parsed = await resp.json();
-    return normalizeEntities(parsed);
+    const list = normalizeEntities(parsed);
+    // Generic sheets' animation data, so the first frames already animate
+    await Promise.all(list.filter((d) => d.sprite?.sheet && d.albedoUrl).map((d) => loadEntitySheet(d.albedoUrl)));
+    return list;
   } catch {
     return DEFAULT_ENTITIES.map(cloneEntity);
   }

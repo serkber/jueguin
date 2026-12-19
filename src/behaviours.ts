@@ -138,6 +138,7 @@ export const BEHAVIOUR_TYPES = {
     description: 'Moves the entity with acceleration and braking, sliding along solid cells with its feet AABB.',
     params: [
       { key: 'maxSpeed', label: 'Max speed', unit: 'px/s', min: 10, max: 240, step: 1, default: 78 },
+      { key: 'runSpeed', label: 'Run speed', unit: 'px/s', min: 0, max: 400, step: 1, default: 140, hint: 'Max speed while running (the player: hold Shift); 0 = never runs' },
       { key: 'acceleration', label: 'Acceleration', unit: 'px/s²', min: 50, max: 4000, step: 10, default: 2000, hint: 'How fast it reaches max speed' },
       { key: 'deceleration', label: 'Braking', unit: 'px/s²', min: 50, max: 4000, step: 10, default: 2000, hint: 'How fast it stops once there is no input' },
       { key: 'feetHalfW', label: 'Feet half W', unit: 'px', min: 1, max: 16, step: 0.5, default: 5, hint: 'Half width of the feet collision box' },

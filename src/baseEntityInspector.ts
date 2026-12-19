@@ -20,6 +20,7 @@ import { pickEntityTexture } from './assetPicker';
 import { behavioursHtml, variableOptions, wireBehaviours, type EntityOption } from './behaviourInspector';
 import { addBehaviour, removeBehaviour } from './behaviours';
 import {
+  PLAYER_ENTITY_ID,
   autoGenerateMaskFromImage,
   cloneLight,
   ENTITY_SUBDIV,
@@ -36,6 +37,10 @@ import {
   makeBottomRectMask,
   resizeMask,
   sheetAnimLayout,
+  loadEntitySheet,
+  sheetSpriteLayout,
+  clipFrameAt,
+  clipFrameStart,
   setDirShadow,
   setDirShadowDepth,
   setSpriteFlipped,
@@ -145,6 +150,8 @@ export interface BaseInspectorHooks {
   onEdited: () => void;
   /** Names / categories / the instance list may have changed (Outliner, Entity browser). */
   changed: () => void;
+  /** Deletes the base entity (asks first); without it the Inspector shows no Delete button. */
+  deleteBase?: (def: EntityDef) => void;
 }
 
 export class BaseEntityInspector {
@@ -245,7 +252,7 @@ export class BaseEntityInspector {
 
     el.innerHTML = `
       <div class="dbg-sec">
-        <div class="sec-title"><span>Base entity</span><span class="tag">${esc(def.id)}</span><button class="dbg-btn mini" style="margin-left:auto;text-transform:none;letter-spacing:normal;font-weight:normal" data-save-entities title="Save the base entities (public/data/entities.json). Green while they have unsaved edits; the scene's Save doesn't write them">Save entities</button></div>
+        <div class="sec-title"><span>Base entity</span><span class="tag">${esc(def.id)}</span><button class="dbg-btn mini" style="margin-left:auto;text-transform:none;letter-spacing:normal;font-weight:normal" data-save-entities title="Save the base entities (public/data/entities.json). Green while they have unsaved edits; the scene's Save doesn't write them">Save entities</button>${this.hooks.deleteBase && def.id !== PLAYER_ENTITY_ID ? `<button id="be-delete" class="dbg-btn mini be-delete" style="margin-left:4px;color:#e57373;text-transform:none;letter-spacing:normal;font-weight:normal" title="Delete this base entity (and its instances in this scene). Undo with Ctrl+Z; Save entities writes it">Delete</button>` : ''}</div>
         <div class="field-row"><span class="field-lbl">Name</span><input id="be-name" class="dbg-input" type="text" value="${esc(def.name)}" /></div>
         <div class="field-row"><span class="field-lbl">Category</span>
           <select id="be-cat">${CATEGORIES.map((c) => `<option value="${c.id}"${c.id === def.category ? ' selected' : ''}>${c.label}</option>`).join('')}</select>
@@ -368,7 +375,8 @@ export class BaseEntityInspector {
       if (!this.playing || !this.def || !this.view.el.isConnected) return;
       const clip = this.clip();
       if (clip.frames > 1 && clip.fps > 0) {
-        const f = Math.floor(((now - this.playStart) / 1000) * clip.fps) % clip.frames;
+        // The preview loops every clip (one-shot ones too), with their own frame timings
+        const f = clipFrameAt({ ...clip, once: false }, now - this.playStart);
         if (f !== this.frame) {
           this.frame = f;
           this.updateFrameLabel();
@@ -385,7 +393,7 @@ export class BaseEntityInspector {
     if (btn) btn.innerHTML = this.playing ? '&#10074;&#10074;' : 'Play';
     if (this.playing) {
       // Continue from the frame shown
-      this.playStart = performance.now() - (this.frame / Math.max(1, this.clip().fps)) * 1000;
+      this.playStart = performance.now() - clipFrameStart(this.clip(), this.frame);
       this.startLoop();
     } else {
       cancelAnimationFrame(this.rafId);
@@ -514,6 +522,7 @@ export class BaseEntityInspector {
     wireUrl('be-albedo', (v) => { def.albedoUrl = v; });
     wireUrl('be-normal', (v) => { def.normalUrl = v; });
     q('be-select-tex').addEventListener('click', () => { void this.selectTexture(def); });
+    el.querySelector('#be-delete')?.addEventListener('click', () => this.hooks.deleteBase?.(def));
     el.querySelector('#be-select-tiles')?.addEventListener('click', () => { void this.selectTexture(def, 'area'); });
     const elAnim = q<HTMLSelectElement>('be-anim');
     elAnim.addEventListener('change', () => {
@@ -655,6 +664,13 @@ export class BaseEntityInspector {
     const sameSheet = item.url === def.albedoUrl;
     let layout: SheetAnimLayout | null = null;
     let masksSet = false;
+    // A sheet with an animation JSON next to it (src/spriteAnimations.ts) makes a generic animated entity
+    const sheetData = area ? null : await loadEntitySheet(item.url);
+    // A generic-sheet entity given an image without animation data starts over as a plain entity
+    if (!sheetData && def.sprite?.sheet) {
+      delete def.sprite;
+      delete def.shadowByDir;
+    }
 
     if (area) {
       // A tileset area: a static entity drawn from that tile rect
@@ -664,6 +680,29 @@ export class BaseEntityInspector {
       def.h = area.h;
       delete def.sprite;
       delete def.shadowByDir;
+    } else if (sheetData) {
+      const sprite = sheetSpriteLayout(sheetData);
+      const w = Math.max(1, Math.ceil(sprite.frameW / ENTITY_TILE));
+      const h = Math.max(1, Math.ceil(sprite.frameH / ENTITY_TILE));
+      const wasSheet = !!def.sprite?.sheet && def.w === w && def.h === h;
+      def.sprite = sprite;
+      def.col = 0;
+      def.row = 0;
+      def.w = w;
+      def.h = h;
+      if (!wasSheet) {
+        // Same defaults as a character sheet: cylinder shadow and collision under the feet, no sprite AO. The masks sit
+        // on the frame's bottom, which the pivot's empty rows (footOffset) shift down onto the feet.
+        if (def.category !== 'animal') def.category = 'character';
+        def.castShadow = true;
+        def.receiveSpriteAo = false;
+        def.shadowShape = 'cylinder';
+        def.shadowDepth = 0.25;
+        def.shadowCells = makeBottomRectMask(w, h, 1, 0.5);
+        def.collisionCells = makeBottomRectMask(w, h, 1, 0.5);
+        delete def.shadowByDir;
+        masksSet = true;
+      }
     } else if (def.sprite && item.gridHint) {
       // Animated entity: keep its clip layout, take the frame size from the sheet's grid
       def.sprite.frameW = item.gridHint.frameW;

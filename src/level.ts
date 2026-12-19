@@ -23,6 +23,8 @@ import {
   ENTITY_CELL_PX,
   ENTITY_SUBDIV,
   ENTITY_TILE,
+  entitySheetAnimMs,
+  entitySheetFrame,
   getDirShadow,
   isCollisionFlipped,
   isSpriteFlipped,
@@ -32,6 +34,7 @@ import {
   shadowSpanXFromMask,
   upgradeEntityDef,
   type EntityDef,
+  type SheetFrame,
 } from './entities';
 
 const VILLAGE_ALBEDO_URL = '/library/ninja-world/map/tileset_village_abandoned.png';
@@ -130,6 +133,15 @@ const DIR_COL: Record<FacingDir, number> = { down: 0, up: 1, left: 2, right: 3 }
 /** Mirrors a `[minU, maxU]` shadow footprint span horizontally when the sprite is drawn flipped. */
 function mirrorSpanIf(span: [number, number], mirror: boolean): [number, number] {
   return mirror ? [1 - span[1], 1 - span[0]] : span;
+}
+
+/** UVs of a source rect in px (generic sheets' frames), mirrored left-right when `r.mirror`. */
+function sheetFrameUv(tex: TextureInfo, r: SheetFrame): [number, number, number, number] {
+  const epsX = 0.02 / tex.width;
+  const epsY = 0.02 / tex.height;
+  const u0 = r.x / tex.width + epsX;
+  const u1 = (r.x + r.w) / tex.width - epsX;
+  return [r.mirror ? u1 : u0, r.y / tex.height + epsY, r.mirror ? u0 : u1, (r.y + r.h) / tex.height - epsY];
 }
 
 function frameUv(tex: TextureInfo, col: number, row: number, fw: number, fh: number): [number, number, number, number] {
@@ -783,6 +795,11 @@ export class VillageLevel implements ActorWorld {
     void this.ensureEntityTexture(def);
   }
 
+  /** Removes a base entity (Inspector Delete; its instances must be removed first). The player can't be removed. */
+  removeEntityDef(id: string): void {
+    this.entityDefs.delete(id);
+  }
+
   /** Adds an instance of a base entity at a bottom-center world position (no validity check, no effects). */
   addEntityInstance(baseId: string, x: number, y: number, ownDef?: EntityDef): PlacedProp | null {
     const base = this.entityDefs.get(baseId);
@@ -1189,6 +1206,9 @@ export class VillageLevel implements ActorWorld {
   /** Computes the 8x8px sub-tile collision cells occupied by a prop's EntityDef collision mask. */
   getPropCells(p: PlacedProp): TileCell[] {
     const s = p.stamp;
+    // Entities that walk with Locomotion (the player, enemies) collide with their feet box, never stamp the grid (a
+    // stamp would stay behind where they spawned, and they would start inside their own cells)
+    if (getBehaviourParams(s, 'locomotion')) return [];
     const gw = s.w * COLLISION_SUBDIV;
     const gh = s.h * COLLISION_SUBDIV;
     const leftCell = Math.round((p.x - (s.w * TILE) * 0.5) / COLLISION_CELL);
@@ -1679,7 +1699,10 @@ export class VillageLevel implements ActorWorld {
    * Draws an instance that moves with Locomotion (the player) from its entity's sheet and behaviour state: walk cycle,
    * swing / throw pose, build celebration, and the object it carries. Does NOT receive vertical Sprite AO.
    */
-  private submitCharacter(batcher: SpriteBatcher, pl: Actor, useYSort: boolean): void {
+  /** Generic sheets: the one-shot action animation (strike / throw) each character is playing, at its own speed. */
+  private readonly actionAnims = new WeakMap<Actor, { role: string; start: number }>();
+
+  private submitCharacter(batcher: SpriteBatcher, pl: Actor, useYSort: boolean, time: number): void {
     const pdef = pl.def;
     const ps = pdef.sprite;
     const ptex = this.getEntityTexture(pdef);
@@ -1708,7 +1731,49 @@ export class VillageLevel implements ActorWorld {
         heroCol = PLAYER_CHEER_COL;
       }
     }
+    let uv = this.mirrorUvIf(frameUv(ptex, heroCol, heroRow, fw, fh), isSpriteFlipped(pdef, pl.dir));
+    let drawW = fw;
+    let drawH = fh;
+    if (ps?.sheet) {
+      // Generic sheet: animations by name (see SHEET_ROLES); a missing one falls back to walk / idle
+      const nowMs = time * 1000;
+      const swinging = (pl.get(Attack)?.swingTimer ?? 0) > 0;
+      const throwing = (carry?.throwPoseTimer ?? 0) > 0;
+      // A strike / throw starts its animation once and plays it whole at its own timings (holding Space repeats it);
+      // walking cuts it
+      let act = this.actionAnims.get(pl);
+      if (pl.moving || (act && nowMs < act.start)) act = undefined;  // walking cuts it; a clock reset drops it
+      else if (!act && (swinging || throwing)) act = { role: swinging ? 'strike' : 'throw', start: nowMs };
+      if (act) {
+        const len = entitySheetAnimMs(pdef, act.role, pl.dir);
+        if (len <= 0) act = undefined;
+        else if (nowMs - act.start >= len) act = act.role === 'strike' && swinging ? { role: 'strike', start: nowMs } : undefined;
+      }
+      if (act) this.actionAnims.set(pl, act);
+      else this.actionAnims.delete(pl);
+      const loco = pl.get(Locomotion);
+      let fr: SheetFrame | null = null;
+      if (builder?.busy) {
+        const t = builder.celebrateElapsed;
+        fr = t < builder.params.jumpTime
+          ? entitySheetFrame(pdef, 'jump', pl.dir, t * 1000)
+          : entitySheetFrame(pdef, 'cheer', 'down', (t - builder.params.jumpTime) * 1000);
+      } else if (act) {
+        fr = entitySheetFrame(pdef, act.role, pl.dir, nowMs - act.start);
+      } else if (carry?.carried) {
+        fr = entitySheetFrame(pdef, 'hold', pl.dir, nowMs);
+      }
+      if (!fr && pl.moving && loco?.running) fr = entitySheetFrame(pdef, 'run', pl.dir, pl.animTime * 1000);
+      if (!fr && pl.moving) fr = entitySheetFrame(pdef, 'walk', pl.dir, pl.animTime * 1000);
+      if (!fr) fr = entitySheetFrame(pdef, 'idle', pl.dir, time * 1000);
+      if (fr) {
+        uv = sheetFrameUv(ptex, fr);
+        drawW = fr.w;
+        drawH = fr.h;
+      }
+    }
 
+    const charShadow = getDirShadow(pdef, pl.dir);
     batcher.submit({
       texture: ptex,
       layer: 3,
@@ -1717,17 +1782,20 @@ export class VillageLevel implements ActorWorld {
       receiveSpriteAo: false,
       unlit: pdef.unlit,
       volumeShape: pdef.shadowShape,
-      volumeDepth: pdef.shadowDepth,
+      volumeDepth: charShadow.depth,
+      // Mask authored at w x h tiles, scaled to the drawn frame (as for animated props and the Inspector preview)
+      shadowBase: shadowBaseFromMask(charShadow.cells, pdef.w, pdef.h) * (drawH / (pdef.h * TILE)),
+      shadowSpanX: mirrorSpanIf(shadowSpanXFromMask(charShadow.cells, pdef.w, pdef.h), uv[0] > uv[2]),
       ySort: useYSort,
       sortY: pl.y,
       x: pl.x,
       y: pl.y - heroLift + (ps?.footOffset ?? 0),
-      width: fw,
-      height: fh,
+      width: drawW,
+      height: drawH,
       pivotX: 0.5,
       pivotY: 1.0,
       tint: combatTint(pl),
-      uv: this.mirrorUvIf(frameUv(ptex, heroCol, heroRow, fw, fh), isSpriteFlipped(pdef, pl.dir)),
+      uv,
     });
 
     // Lifted object held over the player's head (sorted just in front of the player)
@@ -1803,6 +1871,24 @@ export class VillageLevel implements ActorWorld {
       if (s.loop.axis === 'col') row += step;
       else col += step;
     }
+    let uv = this.mirrorUvIf(frameUv(tex, col, row, s.frameW, s.frameH), mirrored);
+    let drawW = s.frameW;
+    let drawH = s.frameH;
+    let sheetMirror = mirrored;
+    if (s.sheet) {
+      // Generic sheet: walk while moving, jump while hopping, else idle (per-prop phase so twins don't sync)
+      const hopping = this.scriptedJumps.has(p) || (!!seek && seek.hopTimer > 0);
+      let fr: SheetFrame | null = null;
+      if (a?.moving) fr = entitySheetFrame(p.stamp, 'walk', dir, a.animTime * 1000);
+      else if (hopping) fr = entitySheetFrame(p.stamp, 'jump', dir, (seek?.hopElapsed ?? 0) * 1000);
+      if (!fr) fr = entitySheetFrame(p.stamp, 'idle', dir, (time + p.id * 0.37) * 1000);
+      if (fr) {
+        uv = sheetFrameUv(tex, fr);
+        drawW = fr.w;
+        drawH = fr.h;
+        sheetMirror = fr.mirror;
+      }
+    }
     batcher.submit({
       texture: tex,
       layer: 3,
@@ -1815,17 +1901,17 @@ export class VillageLevel implements ActorWorld {
       volumeDepth: shadow.depth,
       // Mask is authored at the entity's w x h tiles; scale it to the rendered frame height
       shadowBase: shadowBaseFromMask(shadow.cells, p.stamp.w, p.stamp.h) * (s.frameH / (p.stamp.h * TILE)),
-      shadowSpanX: mirrorSpanIf(shadowSpanXFromMask(shadow.cells, p.stamp.w, p.stamp.h), mirrored),
+      shadowSpanX: mirrorSpanIf(shadowSpanXFromMask(shadow.cells, p.stamp.w, p.stamp.h), sheetMirror),
       ySort: useYSort,
       sortY: p.y,
       x: p.x,
       y: p.y + (s.footOffset ?? 0) - lift,
-      width: s.frameW,
-      height: s.frameH,
+      width: drawW,
+      height: drawH,
       pivotX: 0.5,
       pivotY: 1.0,
       tint: a ? combatTint(a) : undefined,
-      uv: this.mirrorUvIf(frameUv(tex, col, row, s.frameW, s.frameH), mirrored),
+      uv,
     });
   }
 
@@ -1883,7 +1969,7 @@ export class VillageLevel implements ActorWorld {
       if (p.actor?.get(Health)?.blinkHidden) continue;
       if (__DEBUG__ && this.showTriggerMarkers) this.submitFacingArrow(batcher, p);
       if (p.actor?.get(Locomotion)) {
-        this.submitCharacter(batcher, p.actor, useYSort);
+        this.submitCharacter(batcher, p.actor, useYSort, time);
         continue;
       }
       const s = p.stamp.sprite;

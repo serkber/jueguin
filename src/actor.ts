@@ -149,7 +149,7 @@ export class PlayerInput extends Behaviour<'playerInput'> {
     if (isDown('KeyS') || isDown('ArrowDown')) my += 1;
     // Plant your feet while celebrating a placed build
     if (a.get(Builder)?.busy) mx = my = 0;
-    a.get(Locomotion)?.setInput(mx, my);
+    a.get(Locomotion)?.setInput(mx, my, isDown('ShiftLeft') || isDown('ShiftRight'));
 
     const enabled = a.world.attackEnabled;
     const attackDown = enabled && isDown('Space');
@@ -202,18 +202,24 @@ export class Locomotion extends Behaviour<'locomotion'> {
   vy = 0;
   /** Multiplier on max speed set by other behaviours (e.g. carrying something). */
   speedScale = 1;
+  /** Moving at Run speed this frame (a controller asked to run and Run speed > 0); the run animation plays. */
+  running = false;
   private inputX = 0;
   private inputY = 0;
+  private runInput = false;
 
-  /** Desired direction for this frame (any length; normalized here), set by a controller. */
-  setInput(x: number, y: number): void {
+  /** Desired direction for this frame (any length; normalized here), set by a controller; `run` uses Run speed. */
+  setInput(x: number, y: number, run = false): void {
     this.inputX = x;
     this.inputY = y;
+    this.runInput = run;
   }
 
   reset(): void {
     this.vx = this.vy = 0;
     this.inputX = this.inputY = 0;
+    this.runInput = false;
+    this.running = false;
     this.speedScale = 1;
   }
 
@@ -222,8 +228,9 @@ export class Locomotion extends Behaviour<'locomotion'> {
     const p = this.params;
     const len = Math.hypot(this.inputX, this.inputY);
     let tx = 0, ty = 0;
+    this.running = len > 0 && this.runInput && p.runSpeed > 0;
     if (len > 0) {
-      const speed = p.maxSpeed * this.speedScale;
+      const speed = (this.running ? p.runSpeed : p.maxSpeed) * this.speedScale;
       tx = (this.inputX / len) * speed;
       ty = (this.inputY / len) * speed;
       a.dir = this.inputX < 0 ? 'left' : this.inputX > 0 ? 'right' : this.inputY < 0 ? 'up' : 'down';

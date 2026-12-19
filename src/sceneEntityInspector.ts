@@ -13,7 +13,7 @@ import { behavioursHtml, variableOptions, wireBehaviours, type EntityOption } fr
 import { addBehaviour, removeBehaviour } from './behaviours';
 import type { Camera2D } from './camera';
 import { loadSequencesFile } from './sequences';
-import { cloneEntity, ENTITY_TILE, makeBlankEntity, uniqueEntityId, type EntityDef } from './entities';
+import { PLAYER_ENTITY_ID, cloneEntity, ENTITY_TILE, makeBlankEntity, uniqueEntityId, type EntityDef } from './entities';
 import type { PlacedProp, VillageLevel } from './level';
 import type { SpriteBatcher } from './spriteBatcher';
 
@@ -57,6 +57,7 @@ export class SceneEntityInspector {
     this.base = new BaseEntityInspector(level, sceneBatcher, {
       onEdited: () => this.hooks.onEdited(),
       changed: () => this.changed(),
+      deleteBase: (def) => this.deleteBase(def),
     }, signal, () => this.sequenceOptions);
     this.render();
     void this.refreshSequenceOptions();
@@ -125,6 +126,24 @@ export class SceneEntityInspector {
     this.hooks.onEdited();
     this.select({ kind: 'base', def });
     void this.base.selectTexture(def);
+  }
+
+  /**
+   * Base entity Inspector "Delete": removes the base entity and every instance of it in the open scene (one undo
+   * step; Save entities writes entities.json). Other scenes skip their instances of it when they load.
+   */
+  deleteBase(def: EntityDef): void {
+    if (def.id === PLAYER_ENTITY_ID || !this.level.getEntityDef(def.id)) return;
+    const instances = this.level.getProps().filter((p) => p.baseId === def.id);
+    const msg = `Delete the base entity "${def.name || def.id}" (${def.id})?` +
+      (instances.length ? `\n\nIts ${instances.length} instance${instances.length === 1 ? '' : 's'} in this scene will be removed too.` : '') +
+      '\nOther scenes that use it will skip it when they load.\n\nUndo with Ctrl+Z. "Save entities" writes the change to entities.json.';
+    if (!window.confirm(msg)) return;
+    for (const p of instances) this.level.removeEntityInstance(p);
+    this.level.removeEntityDef(def.id);
+    this.select(null);
+    this.hooks.onEdited();
+    this.changed();
   }
 
   /** Entity browser "Duplicate": a copy of `src` under a new id, selected. */
