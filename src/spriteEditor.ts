@@ -13,6 +13,8 @@
 //     to select it, a second click picks the frame under the cursor.
 //   - Same dock, lower half (Animation): the selected strip's data; for a left / right strip, a button that replaces it
 //     with a mirrored copy of the other side (around the pivot).
+//   - Copy / Cut / Paste (Ctrl+C / X / V): the selected pixels of the current frame; a paste floats where it was
+//     copied from (Move tool drags it, arrows nudge it) until Enter or any other edit places it, Esc drops it.
 //   - Draw on Top (same panel): layers, other images of the strip's size drawn over its frames (a new one, or one of
 //     the catalog of that size). The Layers list picks what the tools paint on (Base sheet or one layer); each layer
 //     has its own Save, and removing one only drops the link (the strip's `layers` in the sheet's JSON).
@@ -287,6 +289,7 @@ let draftTimer = 0;
 function storeDraft(): boolean {
   clearTimeout(draftTimer);
   if (!pix) return true;  // still loading: keep whatever draft there is
+  placeFloating();
   if (!isDirty()) return writeDraft('sprites', null);
   const draft: SpritesDraft = {
     url: sheetUrl, png: src.toDataURL('image/png'), data: data ? serializeSpriteSheetData(data) : null,
@@ -329,6 +332,7 @@ async function openSheet(url: string, opts: { restoreDraft?: boolean } = {}): Pr
   clips = [];
   layers = [];
   editLayer = null;
+  floating = null;
   savedLinks = '';
   selected = null;
   hovered = null;
@@ -549,6 +553,7 @@ async function saveLayer(l: Layer): Promise<void> {
 /** Save (Ctrl+S): every unsaved layer, then the sheet (pixels + JSON). */
 async function save(): Promise<void> {
   if (!pix || saving) return;
+  placeFloating();
   for (const l of layers) if (l.pix && layerDirty(l) && !await writeLayer(l)) return;
   if (await writeSheet(sheetUrl, false)) {
     savedVersion = version;
@@ -685,6 +690,7 @@ function pushPatch(label: string, rects: { r: Rect; before: Uint8ClampedArray }[
 }
 
 function undo(): void {
+  placeFloating();
   const p = undoStack.pop();
   if (!p || !pix) return;
   for (const { r, before } of p.rects) writeRect(r, before, p.surface);
@@ -696,6 +702,7 @@ function undo(): void {
 }
 
 function redo(): void {
+  placeFloating();
   const p = redoStack.pop();
   if (!p || !pix) return;
   for (const { r, after } of p.rects) writeRect(r, after, p.surface);
@@ -735,6 +742,7 @@ function ensureMask(): Uint8Array {
 
 /** Drops the selection; `redraw` (a user's Deselect) also makes it an undo step. */
 function clearSelection(redraw = true): void {
+  if (redraw) placeFloating();
   const before = redraw ? snapSel() : null;
   sel = null;
   selEdges = null;
@@ -745,6 +753,7 @@ function clearSelection(redraw = true): void {
 
 /** Combines a new shape (mask of the frame's size) into the selection. */
 function applySelection(shape: Uint8Array, mode: SelMode): void {
+  placeFloating();
   const before = snapSel();
   const m = ensureMask();
   for (let i = 0; i < m.length; i++) {
@@ -765,6 +774,7 @@ function selectAll(): void {
 
 function invertSelection(): void {
   if (!selected) return;
+  placeFloating();
   const before = snapSel();
   const m = ensureMask();
   for (let i = 0; i < m.length; i++) m[i] = m[i] ? 0 : 1;
@@ -809,6 +819,7 @@ function selectionEdges(): { x1: number; y1: number; x2: number; y2: number }[] 
 
 /** Clears the selected pixels (Delete) in the target frames. */
 function deleteSelected(): void {
+  if (floating) return cancelFloating();  // Del on a paste not placed yet: drop it
   if (!selected || !pix || !hasSelection()) return;
   const rects = targetRects();
   const befores = rects.map((r) => ({ r, before: readRect(r) }));
@@ -821,11 +832,147 @@ function deleteSelected(): void {
   redrawPixels();
 }
 
+// ---------- Copy / paste ----------
+
+/** Copied pixels: the selection's bounding box in frame px (`x`, `y`: where it was) with its mask. */
+interface ClipboardPixels { x: number; y: number; w: number; h: number; px: Uint8ClampedArray; mask: Uint8Array }
+let clipboard: ClipboardPixels | null = null;
+
+/**
+ * A paste not placed yet: drawn over the target frames at (x, y) on top of what they had (`before`), the selection
+ * showing its shape. The Move tool drags it; Enter or any other edit places it (one undo step), Esc drops it.
+ */
+interface Floating {
+  clip: ClipboardPixels;
+  x: number;
+  y: number;
+  rects: Rect[];
+  before: Uint8ClampedArray[];
+  selBefore: SelSnap;
+  surface: Layer | null;
+}
+let floating: Floating | null = null;
+
+/** Ctrl+C / Ctrl+X: the selected pixels of the current frame (the whole frame without a selection). */
+function copySelection(cut: boolean): void {
+  placeFloating();
+  if (!selected || !pix) return;
+  const { w, h } = frameSize();
+  const mask = hasSelection() && selW === w && selH === h ? sel! : new Uint8Array(w * h).fill(1);
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) {
+    for (let x = 0; x < w; x++) {
+      if (!mask[y * w + x]) continue;
+      x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+    }
+  }
+  if (x1 < 0) return;
+  const fr = editFrameRect(frame);
+  const buf = readRect(fr);
+  const cw = x1 - x0 + 1, ch = y1 - y0 + 1;
+  const px = new Uint8ClampedArray(cw * ch * 4);
+  const m = new Uint8Array(cw * ch);
+  for (let y = 0; y < ch; y++) {
+    for (let x = 0; x < cw; x++) {
+      const si = (y + y0) * w + x + x0;
+      if (!mask[si]) continue;
+      m[y * cw + x] = 1;
+      px.set(buf.subarray(si * 4, si * 4 + 4), (y * cw + x) * 4);
+    }
+  }
+  clipboard = { x: x0, y: y0, w: cw, h: ch, px, mask: m };
+  if (cut) {
+    const out = new Uint8ClampedArray(buf);
+    for (let i = 0; i < mask.length; i++) if (mask[i]) out.fill(0, i * 4, i * 4 + 4);
+    writeRect(fr, out);
+    pushPatch('Cut', [{ r: fr, before: buf }]);
+    redrawPixels();
+  }
+  renderOptions();
+}
+
+/** Ctrl+V: the copied pixels float where they were copied from (kept inside the frame), with the Move tool. */
+function pasteClipboard(): void {
+  placeFloating();
+  if (!clipboard || !selected || !pix) return;
+  stop();
+  if (tool !== 'move') setTool('move');
+  const { w, h } = frameSize();
+  const c = clipboard;
+  const rects = targetRects();
+  floating = {
+    clip: c, x: Math.max(0, Math.min(c.x, w - c.w)), y: Math.max(0, Math.min(c.y, h - c.h)),
+    rects, before: rects.map((r) => readRect(r)), selBefore: snapSel(), surface: editLayer,
+  };
+  applyFloating();
+  renderOptions();
+  redrawPixels();
+}
+
+/** Writes the floating paste over its frames and makes the selection its shape. */
+function applyFloating(): void {
+  const f = floating;
+  if (!f) return;
+  const { w, h } = frameSize();
+  const c = f.clip;
+  const m = new Uint8Array(w * h);
+  f.rects.forEach((r, k) => {
+    const out = new Uint8ClampedArray(f.before[k]);
+    for (let y = 0; y < c.h; y++) {
+      const ty = y + f.y;
+      if (ty < 0 || ty >= h) continue;
+      for (let x = 0; x < c.w; x++) {
+        const tx = x + f.x;
+        const ci = y * c.w + x;
+        if (tx < 0 || tx >= w || !c.mask[ci]) continue;
+        m[ty * w + tx] = 1;
+        if (c.px[ci * 4 + 3] === 0) continue;  // transparent pixels keep what is under them
+        out.set(c.px.subarray(ci * 4, ci * 4 + 4), (ty * w + tx) * 4);
+      }
+    }
+    writeRect(r, out, f.surface);
+  });
+  sel = m;
+  selW = w;
+  selH = h;
+  selEdges = null;
+}
+
+function moveFloating(x: number, y: number): void {
+  if (!floating || (x === floating.x && y === floating.y)) return;
+  floating.x = x;
+  floating.y = y;
+  applyFloating();
+  redrawPixels();
+}
+
+/** Places the floating paste for good (one undo step with the selection change). */
+function placeFloating(): void {
+  const f = floating;
+  if (!f) return;
+  floating = null;
+  pushPatch('Paste', f.rects.map((r, k) => ({ r, before: f.before[k] })), f.selBefore);
+  renderOptions();
+  drawFrame();
+}
+
+/** Esc: drops the floating paste, the frames and the selection back as they were. */
+function cancelFloating(): void {
+  const f = floating;
+  if (!f) return;
+  floating = null;
+  f.rects.forEach((r, k) => writeRect(r, f.before[k], f.surface));
+  restoreSel(f.selBefore);
+  renderOptions();
+  redrawPixels();
+}
+
 // ---------- Tools ----------
 
 let tool: Tool = prefs.tool;
 
 function setTool(t: Tool): void {
+  if (t !== 'move') placeFloating();
   tool = t;
   prefs.tool = t;
   savePrefs();
@@ -854,11 +1001,17 @@ function renderOptions(): void {
       <input type="checkbox" data-opt="allFrames"${prefs.allFrames ? ' checked' : ''} /> Select all frames</label>
     ${prefs.allFrames ? `<span class="opt-group" title="Intensity of each frame layer"><span class="opt-lbl">Layer intensity</span>
       <input type="range" min="0.05" max="1" step="0.05" value="${prefs.layerIntensity}" data-opt="layerIntensity" /></span>` : ''}`;
+  const clipButtons = `
+    <span class="opt-sep"></span>
+    <button class="dbg-btn mini" data-act="copy" title="Copy the selected pixels of this frame, the whole frame without a selection (Ctrl+C)">Copy</button>
+    <button class="dbg-btn mini" data-act="cut" title="Copy and clear the selected pixels of this frame (Ctrl+X)">Cut</button>
+    <button class="dbg-btn mini" data-act="paste" ${clipboard ? '' : 'disabled'}
+      title="Paste where it was copied from, floating: drag it with Move, Enter places it, Esc drops it (Ctrl+V)">Paste</button>`;
   const selButtons = `
     <span class="opt-sep"></span>
     <button class="dbg-btn mini" data-act="all" title="Select every pixel (Ctrl+A)">All</button>
     <button class="dbg-btn mini" data-act="none" title="Deselect (Ctrl+D, Esc)">None</button>
-    <button class="dbg-btn mini" data-act="invert" title="Invert the selection (Ctrl+Shift+I)">Invert</button>`;
+    <button class="dbg-btn mini" data-act="invert" title="Invert the selection (Ctrl+Shift+I)">Invert</button>` + clipButtons;
   let html = `<span class="opt-name">${TOOL_NAMES[tool]}</span>`;
   if (tool === 'rect' || tool === 'lasso') {
     html += `<span class="opt-group"><span class="opt-lbl">Mode</span>${seg('selMode', prefs.selMode, [
@@ -886,8 +1039,10 @@ function renderOptions(): void {
       allFrames.replace('Select all frames', 'All frames') +
       '<span class="opt-hint">Drag from start to end · Shift snaps to 45° · right picks a colour · [ ] size · paints only inside a selection</span>';
   } else {
-    html += allFrames.replace('Select all frames', 'All frames') +
-      '<span class="opt-hint">Drag to move the selection (the whole frame if nothing is selected) · arrows nudge 1 px, Shift 10</span>';
+    html += allFrames.replace('Select all frames', 'All frames') + clipButtons +
+      (floating
+        ? '<span class="opt-hint">Pasted: drag or arrows move it · Enter places it · Esc drops it</span>'
+        : '<span class="opt-hint">Drag to move the selection (the whole frame if nothing is selected) · arrows nudge 1 px, Shift 10</span>');
   }
   optionsEl.innerHTML = html;
 }
@@ -912,6 +1067,9 @@ optionsEl.addEventListener('click', (e) => {
   if (act === 'all') selectAll();
   else if (act === 'none') clearSelection();
   else if (act === 'invert') invertSelection();
+  else if (act === 'copy') copySelection(false);
+  else if (act === 'cut') copySelection(true);
+  else if (act === 'paste') pasteClipboard();
 });
 optionsEl.addEventListener('input', (e) => {
   const el = e.target as HTMLInputElement;
@@ -920,6 +1078,7 @@ optionsEl.addEventListener('input', (e) => {
   else if (opt === 'pencilSize') prefs.pencilSize = Math.max(1, Math.round(Number(el.value)));
   else if (opt === 'layerIntensity') prefs.layerIntensity = Math.min(1, Math.max(0.05, Number(el.value)));
   else if (opt === 'allFrames') {
+    placeFloating();
     prefs.allFrames = el.checked;
     renderOptions();
   } else return;
@@ -987,6 +1146,7 @@ type Drag =
   | { kind: 'mask'; erase: boolean; last: { x: number; y: number }; selBefore: SelSnap }
   | { kind: 'pan'; x: number; y: number; panX: number; panY: number }
   | { kind: 'pencil'; rects: Rect[]; before: Uint8ClampedArray[]; last: { x: number; y: number }; useSel: boolean }
+  | { kind: 'float'; x0: number; y0: number; fx: number; fy: number }
   | { kind: 'line'; rects: Rect[]; before: Uint8ClampedArray[]; a: { x: number; y: number }; b: { x: number; y: number }; useSel: boolean }
   | { kind: 'pick' }
   | { kind: 'move'; x0: number; y0: number; dx: number; dy: number; rects: Rect[]; base: Uint8ClampedArray[]; lifted: Uint8ClampedArray[];
@@ -1124,6 +1284,7 @@ frameCanvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (!selected || !pix || e.button === 1 || (e.button === 2 && tool !== 'mask' && !isPaintTool(tool))) return;
+  if (floating && !(tool === 'move' && e.button === 0)) placeFloating();  // any other edit places a paste first
   const p = toFrame(e);
   const { w, h } = frameSize();
   frameCanvas.setPointerCapture(e.pointerId);
@@ -1156,7 +1317,9 @@ frameCanvas.addEventListener('pointerdown', (e) => {
     drawLinePreview(drag);
     scheduleSheet();
   } else if (tool === 'move' && e.button === 0) {
-    drag = startMove(Math.floor(p.x), Math.floor(p.y));
+    drag = floating
+      ? { kind: 'float', x0: Math.floor(p.x), y0: Math.floor(p.y), fx: floating.x, fy: floating.y }
+      : startMove(Math.floor(p.x), Math.floor(p.y));
   }
   drawFrame();
 });
@@ -1202,6 +1365,8 @@ frameCanvas.addEventListener('pointermove', (e) => {
       drawLinePreview(drag);
       scheduleSheet();
     }
+  } else if (drag.kind === 'float') {
+    moveFloating(drag.fx + Math.floor(p.x) - drag.x0, drag.fy + Math.floor(p.y) - drag.y0);
   } else if (drag.kind === 'move') {
     const dx = Math.floor(p.x) - drag.x0, dy = Math.floor(p.y) - drag.y0;
     if (dx !== drag.dx || dy !== drag.dy) {
@@ -1490,6 +1655,7 @@ frameCanvas.addEventListener('wheel', (e) => {
 function select(clip: SpriteClip | null): void {
   if (clip === selected) return;
   stop();
+  placeFloating();
   selected = clip;
   frame = 0;
   if (editLayer && editLayer.clip !== clip) editLayer = null;  // a layer belongs to its strip
@@ -1505,6 +1671,7 @@ function frameCount(): number {
 function setFrame(i: number): void {
   const n = frameCount();
   if (!n) return;
+  placeFloating();
   frame = ((i % n) + n) % n;
   drawFrame();
   drawSheet();
@@ -1564,6 +1731,9 @@ window.addEventListener('keydown', (e) => {
     if (e.code === 'KeyS') return run(() => void save());
     if (e.code === 'KeyZ' && !e.shiftKey) return run(undo);
     if (e.code === 'KeyY' || (e.code === 'KeyZ' && e.shiftKey)) return run(redo);
+    if (e.code === 'KeyC') return run(() => copySelection(false));
+    if (e.code === 'KeyX') return run(() => copySelection(true));
+    if (e.code === 'KeyV') return run(pasteClipboard);
     if (e.code === 'KeyA') return run(selectAll);
     if (e.code === 'KeyD') return run(() => clearSelection());
     if (e.code === 'KeyI' && e.shiftKey) return run(invertSelection);
@@ -1573,7 +1743,8 @@ window.addEventListener('keydown', (e) => {
   if (drag) return;
   const tools: Record<string, Tool> = { KeyM: 'rect', KeyB: 'mask', KeyL: 'lasso', KeyP: 'pencil', KeyU: 'line', KeyV: 'move' };
   if (tools[e.code] && !e.altKey) return run(() => setTool(tools[e.code]));
-  if (e.code === 'Escape') return run(() => clearSelection());
+  if (e.code === 'Escape') return run(() => (floating ? cancelFloating() : clearSelection()));
+  if ((e.code === 'Enter' || e.code === 'NumpadEnter') && floating) return run(placeFloating);
   if (e.code === 'Delete' || e.code === 'Backspace') return run(deleteSelected);
   if ((tool === 'mask' || isPaintTool(tool)) && (e.code === 'BracketLeft' || e.code === 'BracketRight')) {
     return run(() => {
@@ -1589,7 +1760,9 @@ window.addEventListener('keydown', (e) => {
   const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
   if (tool === 'move' && arrows[e.code]) {
     const k = e.shiftKey ? 10 : 1;
-    return run(() => nudge(arrows[e.code][0] * k, arrows[e.code][1] * k));
+    const [ax, ay] = arrows[e.code];
+    if (floating) return run(() => moveFloating(floating!.x + ax * k, floating!.y + ay * k));
+    return run(() => nudge(ax * k, ay * k));
   }
   const keys: Record<string, () => void> = {
     ArrowLeft: () => { stop(); setFrame(frame - 1); },
@@ -1833,6 +2006,7 @@ function renderLayers(): void {
 function setEditLayer(l: Layer | null): void {
   if (drag || l === editLayer || (l && !l.pix)) return;
   stop();
+  placeFloating();
   editLayer = l;
   renderLayers();
   renderMirrorButton();
@@ -1840,6 +2014,7 @@ function setEditLayer(l: Layer | null): void {
 }
 
 function deleteLayer(l: Layer): void {
+  placeFloating();
   const target = `${l.clip.anim.name} · ${l.clip.dir}`;
   const msg = l.onDisk
     ? `Remove the layer "${l.link.name}" from ${target}?\n\nOnly the link goes (the sheet's JSON changes: Save to keep it); ` +
@@ -1866,6 +2041,7 @@ function deleteLayer(l: Layer): void {
 /** Draw on Top: a new layer image for the selected strip, or an existing one of its size from the catalog. */
 async function drawOnTop(): Promise<void> {
   if (!selected || !pix || !data || saving) return;
+  placeFloating();
   const clip = selected;
   const r = stripRect(clip.strip);
   const base = fileOf(sheetUrl).replace(/\.png$/i, '');
@@ -1978,6 +2154,7 @@ function renderMirrorButton(): void {
 function mirrorFromOtherSide(): void {
   const srcClip = mirrorSource();
   if (!srcClip || !selected || !pix || editLayer) return;
+  placeFloating();
   const to = selected;
   const a = srcClip.strip, b = to.strip;
   const n = Math.min(a.frames, b.frames);
@@ -2186,7 +2363,8 @@ function drawFrame(): void {
   drawPencilCursor(ctx, dpr);
   frameTitle.textContent = selected.anim.name;
   frameDir.textContent = (prefs.allFrames ? `${selected.dir} · all ${selected.strip.frames} frames` : selected.dir) +
-    (editLayer ? ` · painting on layer ${editLayer.link.name}` : '');
+    (editLayer ? ` · painting on layer ${editLayer.link.name}` : '') +
+    (floating ? ' · pasted (Enter places it, Esc drops it)' : '');
 }
 
 function drawSelectionOverlay(ctx: CanvasRenderingContext2D, dpr: number): void {
