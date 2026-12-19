@@ -2,7 +2,7 @@
 // describes (src/spriteAnimations.ts: N named animations x N facing directions) and edits its pixels.
 //   - Top bar (right): Undo / Redo, status, Open... (Ctrl+O, the catalog picker the Scene editor uses for entity
 //     textures), Save (Ctrl+S), Save as..., Discard.
-//   - Left strip, Tools: Select (Rectangle M, Mask B: paint the selection, Lasso L), Draw (Pencil P), Edit (Move V).
+//   - Left strip, Tools: Select (Rectangle M, Mask B: paint the selection, Lasso L), Draw (Pencil P, Line U), Edit (Move V).
 //   - Palette: a floating window over the centre (drag it by its title) with 6 colour slots; left click on a slot makes
 //     it the Pencil's colour, right click changes it (colour picker). The mouse wheel over the frame cycles them
 //     (Pencil); on the frame, the left button paints with the active one, the right button picks the colour under the
@@ -54,7 +54,9 @@ const VIEW_KEY = 'jueguin.spriteEditor.view.v2';
 const ZOOMS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8];
 const UNDO_LIMIT = 200;
 
-type Tool = 'rect' | 'mask' | 'lasso' | 'pencil' | 'move';
+type Tool = 'rect' | 'mask' | 'lasso' | 'pencil' | 'line' | 'move';
+/** Tools that paint with the palette's active colour and the pencil size (left paints, right picks a colour). */
+const isPaintTool = (t: Tool) => t === 'pencil' || t === 'line';
 type Rgba = [number, number, number, number];
 type SelMode = 'new' | 'add' | 'subtract';
 
@@ -840,7 +842,7 @@ toolbarEl.addEventListener('click', (e) => {
   if (t) setTool(t);
 });
 
-const TOOL_NAMES: Record<Tool, string> = { rect: 'Rectangle', mask: 'Mask', lasso: 'Lasso', pencil: 'Pencil', move: 'Move' };
+const TOOL_NAMES: Record<Tool, string> = { rect: 'Rectangle', mask: 'Mask', lasso: 'Lasso', pencil: 'Pencil', line: 'Line', move: 'Move' };
 
 function renderOptions(): void {
   const seg = (name: string, value: string, options: [string, string, string][]) =>
@@ -878,6 +880,11 @@ function renderOptions(): void {
         <input type="range" min="1" max="16" step="1" value="${prefs.pencilSize}" data-opt="pencilSize" /></span>` +
       allFrames.replace('Select all frames', 'All frames') +
       '<span class="opt-hint">Left paints · right picks a colour · wheel cycles the colours · [ ] size · paints only inside a selection</span>';
+  } else if (tool === 'line') {
+    html += `<span class="opt-group"><span class="opt-lbl">Size</span>
+        <input type="range" min="1" max="16" step="1" value="${prefs.pencilSize}" data-opt="pencilSize" /></span>` +
+      allFrames.replace('Select all frames', 'All frames') +
+      '<span class="opt-hint">Drag from start to end · Shift snaps to 45° · right picks a colour · [ ] size · paints only inside a selection</span>';
   } else {
     html += allFrames.replace('Select all frames', 'All frames') +
       '<span class="opt-hint">Drag to move the selection (the whole frame if nothing is selected) · arrows nudge 1 px, Shift 10</span>';
@@ -980,6 +987,7 @@ type Drag =
   | { kind: 'mask'; erase: boolean; last: { x: number; y: number }; selBefore: SelSnap }
   | { kind: 'pan'; x: number; y: number; panX: number; panY: number }
   | { kind: 'pencil'; rects: Rect[]; before: Uint8ClampedArray[]; last: { x: number; y: number }; useSel: boolean }
+  | { kind: 'line'; rects: Rect[]; before: Uint8ClampedArray[]; a: { x: number; y: number }; b: { x: number; y: number }; useSel: boolean }
   | { kind: 'pick' }
   | { kind: 'move'; x0: number; y0: number; dx: number; dy: number; rects: Rect[]; base: Uint8ClampedArray[]; lifted: Uint8ClampedArray[];
       before: Uint8ClampedArray[]; mask: Uint8Array };
@@ -1115,7 +1123,7 @@ frameCanvas.addEventListener('pointerdown', (e) => {
     drag = { kind: 'pan', x: e.clientX, y: e.clientY, panX: viewPan.x, panY: viewPan.y };
     return;
   }
-  if (!selected || !pix || e.button === 1 || (e.button === 2 && tool !== 'mask' && tool !== 'pencil')) return;
+  if (!selected || !pix || e.button === 1 || (e.button === 2 && tool !== 'mask' && !isPaintTool(tool))) return;
   const p = toFrame(e);
   const { w, h } = frameSize();
   frameCanvas.setPointerCapture(e.pointerId);
@@ -1128,7 +1136,7 @@ frameCanvas.addEventListener('pointerdown', (e) => {
     const erase = prefs.brushErase || e.altKey || e.button === 2;
     drag = { kind: 'mask', erase, last: p, selBefore: snapSel() };
     stampBrush(Math.floor(p.x), Math.floor(p.y), erase);
-  } else if (tool === 'pencil' && e.button === 2) {
+  } else if (isPaintTool(tool) && e.button === 2) {
     drag = { kind: 'pick' };
     pickColor(p);
   } else if (tool === 'pencil') {
@@ -1138,6 +1146,14 @@ frameCanvas.addEventListener('pointerdown', (e) => {
     const pt = { x: Math.floor(p.x), y: Math.floor(p.y) };
     drag = { kind: 'pencil', rects, before: rects.map((r) => readRect(r)), last: pt, useSel: hasSelection() && selW === fw && selH === fh };
     paintStamp(drag, pt.x, pt.y);
+    scheduleSheet();
+  } else if (tool === 'line') {
+    stop();
+    const rects = targetRects();
+    const { w: fw, h: fh } = frameSize();
+    const pt = { x: Math.floor(p.x), y: Math.floor(p.y) };
+    drag = { kind: 'line', rects, before: rects.map((r) => readRect(r)), a: pt, b: pt, useSel: hasSelection() && selW === fw && selH === fh };
+    drawLinePreview(drag);
     scheduleSheet();
   } else if (tool === 'move' && e.button === 0) {
     drag = startMove(Math.floor(p.x), Math.floor(p.y));
@@ -1152,7 +1168,7 @@ frameCanvas.addEventListener('pointermove', (e) => {
   const cdpr = window.devicePixelRatio || 1;
   cursorPx = { x: (e.clientX - cr.left) * cdpr, y: (e.clientY - cr.top) * cdpr };
   if (!drag) {
-    if (tool === 'mask' || tool === 'pencil') drawFrame();
+    if (tool === 'mask' || isPaintTool(tool)) drawFrame();
     return;
   }
   if (drag.kind === 'pan') {
@@ -1177,6 +1193,13 @@ frameCanvas.addEventListener('pointermove', (e) => {
     if (pt.x !== drag.last.x || pt.y !== drag.last.y) {
       paintLine(drag, drag.last, pt);
       drag.last = pt;
+      scheduleSheet();
+    }
+  } else if (drag.kind === 'line') {
+    const b = lineEnd(drag.a, { x: Math.floor(p.x), y: Math.floor(p.y) }, e.shiftKey);
+    if (b.x !== drag.b.x || b.y !== drag.b.y) {
+      drag.b = b;
+      drawLinePreview(drag);
       scheduleSheet();
     }
   } else if (drag.kind === 'move') {
@@ -1214,8 +1237,8 @@ function endDrag(e: PointerEvent): void {
   } else if (d.kind === 'move') {
     finishMove(d);
     redrawPixels();
-  } else if (d.kind === 'pencil') {
-    pushPatch('Pencil', d.rects.map((r, k) => ({ r, before: d.before[k] })));
+  } else if (d.kind === 'pencil' || d.kind === 'line') {
+    pushPatch(d.kind === 'line' ? 'Line' : 'Pencil', d.rects.map((r, k) => ({ r, before: d.before[k] })));
     redrawPixels();
   } else if (d.kind === 'mask') {
     pushPatch('Mask', [], d.selBefore);
@@ -1230,7 +1253,7 @@ frameCanvas.addEventListener('pointercancel', endDrag);
 frameCanvas.addEventListener('pointerleave', () => {
   cursor = null;
   cursorPx = null;
-  if (!drag && (tool === 'mask' || tool === 'pencil')) drawFrame();
+  if (!drag && (tool === 'mask' || isPaintTool(tool))) drawFrame();
 });
 
 // ---------- Pencil & palette ----------
@@ -1275,12 +1298,12 @@ function placePalette(): void {
 
 /** The Pencil hides the system cursor: drawPencilCursor() draws it on the canvas at the exact mouse position. */
 function updatePencilCursor(): void {
-  frameCanvas.style.cursor = tool === 'pencil' ? 'none' : '';
+  frameCanvas.style.cursor = isPaintTool(tool) ? 'none' : '';
 }
 
 /** Pencil cursor: a white dot on the mouse position and a ball of the active colour below right of it. */
 function drawPencilCursor(ctx: CanvasRenderingContext2D, dpr: number): void {
-  if (tool !== 'pencil' || !cursorPx) return;
+  if (!isPaintTool(tool) || !cursorPx) return;
   const { x, y } = cursorPx;
   const c = prefs.palette[prefs.activeColor];
   const bx = x + 11 * dpr, by = y + 12 * dpr, br = 5.5 * dpr;
@@ -1343,7 +1366,7 @@ function pickColor(p: { x: number; y: number }): void {
 }
 
 /** Paints a pencil-size square (top-left aligned around the cursor pixel) in every target frame. */
-function paintStamp(d: Extract<Drag, { kind: 'pencil' }>, cx: number, cy: number): void {
+function paintStamp(d: { rects: Rect[]; useSel: boolean }, cx: number, cy: number): void {
   if (!pix) return;
   const { w, h } = frameSize();
   const size = prefs.pencilSize;
@@ -1369,7 +1392,7 @@ function paintStamp(d: Extract<Drag, { kind: 'pencil' }>, cx: number, cy: number
 }
 
 /** Pixel-perfect line (Bresenham) of stamps from `a` (already painted) to `b`. */
-function paintLine(d: Extract<Drag, { kind: 'pencil' }>, a: { x: number; y: number }, b: { x: number; y: number }): void {
+function paintLine(d: { rects: Rect[]; useSel: boolean }, a: { x: number; y: number }, b: { x: number; y: number }): void {
   let x = a.x, y = a.y;
   const dx = Math.abs(b.x - x), dy = -Math.abs(b.y - y);
   const sx = x < b.x ? 1 : -1, sy = y < b.y ? 1 : -1;
@@ -1380,6 +1403,24 @@ function paintLine(d: Extract<Drag, { kind: 'pencil' }>, a: { x: number; y: numb
     if (e2 <= dx) { err += dx; y += sy; }
     paintStamp(d, x, y);
   }
+}
+
+/** Line tool: the target frames as they were, with the line from `a` to `b` painted over them. */
+function drawLinePreview(d: Extract<Drag, { kind: 'line' }>): void {
+  d.rects.forEach((r, k) => writeRect(r, d.before[k]));
+  paintStamp(d, d.a.x, d.a.y);
+  paintLine(d, d.a, d.b);
+}
+
+/** End of a line; with `snap` (Shift) the direction is rounded to the nearest 45°. */
+function lineEnd(a: { x: number; y: number }, b: { x: number; y: number }, snap: boolean): { x: number; y: number } {
+  if (!snap) return b;
+  const dx = b.x - a.x, dy = b.y - a.y;
+  const ax = Math.abs(dx), ay = Math.abs(dy);
+  if (ax > 2 * ay) return { x: b.x, y: a.y };
+  if (ay > 2 * ax) return { x: a.x, y: b.y };
+  const m = Math.max(ax, ay);
+  return { x: a.x + Math.sign(dx) * m, y: a.y + Math.sign(dy) * m };
 }
 
 let sheetFrameRaf = 0;
@@ -1441,7 +1482,7 @@ const cycleColors = (e: WheelEvent) => {
 };
 paletteEl.addEventListener('wheel', cycleColors, { passive: false });
 frameCanvas.addEventListener('wheel', (e) => {
-  if (tool === 'pencil' && !e.ctrlKey) cycleColors(e);
+  if (isPaintTool(tool) && !e.ctrlKey) cycleColors(e);
 }, { passive: false });
 
 // ---------- Selection & playback ----------
@@ -1530,14 +1571,14 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (drag) return;
-  const tools: Record<string, Tool> = { KeyM: 'rect', KeyB: 'mask', KeyL: 'lasso', KeyP: 'pencil', KeyV: 'move' };
+  const tools: Record<string, Tool> = { KeyM: 'rect', KeyB: 'mask', KeyL: 'lasso', KeyP: 'pencil', KeyU: 'line', KeyV: 'move' };
   if (tools[e.code] && !e.altKey) return run(() => setTool(tools[e.code]));
   if (e.code === 'Escape') return run(() => clearSelection());
   if (e.code === 'Delete' || e.code === 'Backspace') return run(deleteSelected);
-  if ((tool === 'mask' || tool === 'pencil') && (e.code === 'BracketLeft' || e.code === 'BracketRight')) {
+  if ((tool === 'mask' || isPaintTool(tool)) && (e.code === 'BracketLeft' || e.code === 'BracketRight')) {
     return run(() => {
       const step = e.code === 'BracketRight' ? 1 : -1;
-      if (tool === 'pencil') prefs.pencilSize = Math.min(16, Math.max(1, prefs.pencilSize + step));
+      if (isPaintTool(tool)) prefs.pencilSize = Math.min(16, Math.max(1, prefs.pencilSize + step));
       else prefs.brushSize = Math.min(32, Math.max(1, prefs.brushSize + step));
       savePrefs();
       renderOptions();
@@ -2191,7 +2232,7 @@ function drawSelectionOverlay(ctx: CanvasRenderingContext2D, dpr: number): void 
     ctx.stroke();
     ctx.setLineDash([]);
   }
-  if (tool === 'pencil' && cursor && drag?.kind !== 'pick') {
+  if (isPaintTool(tool) && cursor && drag?.kind !== 'pick' && drag?.kind !== 'line') {
     const size = prefs.pencilSize;
     const x0 = Math.floor(cursor.x) - Math.floor((size - 1) / 2), y0 = Math.floor(cursor.y) - Math.floor((size - 1) / 2);
     const c = prefs.palette[prefs.activeColor];
