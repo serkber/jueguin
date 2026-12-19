@@ -76,6 +76,8 @@ interface Prefs {
   allFrames: boolean;
   /** Intensity of each frame layer while "All frames" is on (0..1). */
   layerIntensity: number;
+  /** Onion skin: the previous frame (on the first one, the last) drawn faded over the current one. */
+  onion: boolean;
   pencilSize: number;
   /** The palette's colour slots; alpha 0 = paints transparent (erases). */
   palette: Rgba[];
@@ -91,7 +93,7 @@ const DEFAULT_PALETTE: Rgba[] = [
 
 const prefs: Prefs = {
   zoom: 0, boxes: true, cells: false, tool: 'rect', selMode: 'new', brushSize: 3, brushShape: 'square',
-  brushErase: false, allFrames: false, layerIntensity: 0.45,
+  brushErase: false, allFrames: false, layerIntensity: 0.45, onion: false,
   pencilSize: 1,
   palette: DEFAULT_PALETTE.map((c) => [...c] as Rgba),
   activeColor: 0,
@@ -203,6 +205,7 @@ const viewZoomEl = $('view-zoom');
 const viewFitBtn = $<HTMLButtonElement>('view-fit');
 const mirrorBtn = $<HTMLButtonElement>('btn-mirror');
 const drawTopBtn = $<HTMLButtonElement>('btn-draw-top');
+const onionBtn = $<HTMLButtonElement>('btn-onion');
 const layersEl = $('layers');
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
@@ -2191,8 +2194,26 @@ function mirrorFromOtherSide(): void {
 mirrorBtn.addEventListener('mousedown', (e) => e.preventDefault());
 mirrorBtn.addEventListener('click', mirrorFromOtherSide);
 
+/** Opacity of the onion skin (the previous frame over the current one). */
+const ONION_ALPHA = 0.35;
+
+function renderOnionButton(): void {
+  onionBtn.hidden = !pix || !selected;
+  onionBtn.classList.toggle('active', prefs.onion);
+  onionBtn.disabled = !selected || selected.strip.frames < 2;
+}
+
+onionBtn.addEventListener('mousedown', (e) => e.preventDefault());
+onionBtn.addEventListener('click', () => {
+  prefs.onion = !prefs.onion;
+  savePrefs();
+  renderOnionButton();
+  drawFrame();
+});
+
 function renderInfo(): void {
   renderMirrorButton();
+  renderOnionButton();
   if (!pix) {
     infoEl.innerHTML = `<div class="info-empty">${sheetUrl ? 'Loading…' : 'No spritesheet open.'}</div>`;
     return;
@@ -2345,6 +2366,13 @@ function drawFrame(): void {
       const lf = layerFrameRect(l, frame);
       ctx.drawImage(l.canvas, lf.x, lf.y, lf.w, lf.h, ox, oy, dw, dh);
     }
+    if (prefs.onion && selected.strip.frames > 1) {
+      // Onion skin: the previous frame (the last one from the first) with its layers, faded, over the current one
+      const prev = (frame - 1 + selected.strip.frames) % selected.strip.frames;
+      ctx.globalAlpha = ONION_ALPHA;
+      ctx.drawImage(composeFrame(prev, shown), 0, 0, f.w, f.h, ox, oy, dw, dh);
+      ctx.globalAlpha = 1;
+    }
   }
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
   ctx.lineWidth = 1;
@@ -2364,7 +2392,9 @@ function drawFrame(): void {
   frameTitle.textContent = selected.anim.name;
   frameDir.textContent = (prefs.allFrames ? `${selected.dir} · all ${selected.strip.frames} frames` : selected.dir) +
     (editLayer ? ` · painting on layer ${editLayer.link.name}` : '') +
-    (floating ? ' · pasted (Enter places it, Esc drops it)' : '');
+    (floating ? ' · pasted (Enter places it, Esc drops it)' : '') +
+    (prefs.onion && !prefs.allFrames && selected.strip.frames > 1
+      ? ` · onion: frame ${((frame - 1 + selected.strip.frames) % selected.strip.frames) + 1}` : '');
 }
 
 function drawSelectionOverlay(ctx: CanvasRenderingContext2D, dpr: number): void {
