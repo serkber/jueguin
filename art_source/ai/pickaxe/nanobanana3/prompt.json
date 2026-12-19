@@ -1,0 +1,23 @@
+{
+  "model": "model_google-gemini-nano-banana-3",
+  "body": {
+    "prompt": "Image 1 is a pixel art game character seen from the side, facing right (side view of a top-down RPG). Images 2 to 9 are 8 consecutive frames of a reference video of a person swinging a pickaxe down to strike the ground. Draw a sprite sheet: the character from image 1, 8 times, side by side in one horizontal row of 8 equal cells, one cell per frame, in the body pose of images 2 to 9 in that order: frame 1 = image 2, ..., frame 8 = image 9. The character holds a pickaxe (wooden handle, grey iron head) with both hands: wind-up, pickaxe raised over the head, strike, the pickaxe head hitting the ground in front of the feet, recoil, back to the start pose. Keep the character exactly as in image 1: same side view facing right, same perspective, same proportions and size (tall slim body, big messy brown hair, glasses, red and black plaid shirt, light blue jeans, brown and white sneakers), same colors and palette, same 1-pixel black outline, same big square pixels as image 1 (the same pixel size in every frame). The feet stay on the same ground line in every cell. Only the arms, torso lean, head tilt and the pickaxe change between frames. Crisp hard-edged pixel art, no anti-aliasing, no blur, no gradients, no motion blur, no dust, no ground, no shadow, no text, no numbers, no grid lines, transparent background.",
+    "referenceImages": [
+      "asset_AwqHZxdLMi16T18dGTH3CAK5",
+      "asset_Yws3MPMc9S1zsDTcDQULCh3d",
+      "asset_ZcbHiyAZr95h5KkTz63vWatp",
+      "asset_mwsPpsdWrLUMhWpW2QoVtK9b",
+      "asset_CCHBuesCGT12SUGGTx92WpYq",
+      "asset_N5779Nrpt9nrf58x9rJbPzay",
+      "asset_7s8z6VpMFHSUWcCuSqj7vF2J",
+      "asset_5t1sRZQqpqL3ihZW5Vhz1pta",
+      "asset_FYEtJpAHbY2R1rQwKho7pVX9"
+    ],
+    "width": 4096,
+    "height": 512,
+    "background": "transparent",
+    "outputFormat": "png",
+    "numOutputs": 1
+  },
+  "jobId": "job_GsBFRRTYhxT6x9Te2K7ZJJS3"
+}

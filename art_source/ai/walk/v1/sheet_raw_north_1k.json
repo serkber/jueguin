@@ -1,0 +1,17 @@
+{
+  "model": "model_google-gemini-nano-banana-3",
+  "view": "north",
+  "body": {
+    "prompt": "Image 1 is a pixel art game character sprite (shown at 6x: every sprite pixel is a 6x6 block). Image 2 is a reference sheet of 8 key poses of a 3D mannequin walking in place, seen from the same side as image 1, in a grid of 4 columns x 2 rows. It shows the MOTION only, not the style or the body proportions. Draw a pixel art sprite sheet of THE SAME CHARACTER as image 1 doing that walk cycle: a grid of 4 columns x 2 rows of equal cells, one pose per cell, left to right and top to bottom, in this order: 1 contact: one foot steps in front, heel down, the other foot behind on its toes, the opposite arm forward; 2 down: the body is at its lowest, the front leg takes the weight with the knee a little bent; 3 passing: the supporting leg is straight under the body, the other foot is lifted and passes it, the arms are close to the body; 4 up: the body is at its highest, the lifted foot reaches forward; 5 to 8: the same four poses with the legs and the arms swapped (the other foot steps in front). The character walks in place: the body stays in the same spot in every cell, only the legs, the arms and a small up and down bob move. Same character as the reference: same palette, same messy brown hair with the same volume, same glasses, same red and black plaid shirt, same light blue jeans, same brown and white shoes. STRICT BACK VIEW: the character faces away from the viewer (up on the screen) and walks away from the viewer, exactly like image 1: only the back of the head (hair and ears, no face, no glasses) and the back of the plaid shirt, never a front or side view. Seen from behind, the lifted foot shows the sole of the shoe, and the arms swing forward and back beside the body. Compact top-down RPG look like the original sprite: big head, short body, short legs, same proportions and the same size as image 1, NOT the mannequin's proportions. Clean pixel art with big crisp pixels, each sprite pixel a 6x6 block in every cell, no anti-aliasing, no gradients, no blurry outlines, same 1-pixel black outline as image 1. The character has the same scale in every cell, with the planted foot at the same height in every cell. Transparent background, no ground, no shadow, no text, no numbers, no grid lines.",
+    "referenceImages": [
+      "asset_xqvKtw5yDoFeoEP46c4x887K",
+      "asset_L8pzoFfURS5Vc5GLdLuRjCbN"
+    ],
+    "resolution": "1K",
+    "aspectRatio": "16:9",
+    "background": "transparent",
+    "outputFormat": "png",
+    "numOutputs": 1
+  },
+  "jobId": "job_PY4eDu2FwE5NpnTVhmNuiNSt"
+}

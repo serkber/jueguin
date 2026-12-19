@@ -47,4 +47,6 @@ when project-wide facts change, and use this file only for Claude-specific notes
 | `add-behaviour` | Adding or changing an entity behaviour (combat, AI, pickups, triggers, doors). |
 | `add-sequence-node` | Adding a node type to the sequence graph (editor + in-game player). |
 | `scene-authoring` | Creating scenes as data or with a script, interiors, scene exits / spawn points, game flow. |
+| `sprite-animation-from-video` | New animation frames (walk, tool swing...) for an existing pixel sprite in 4 directions: Blender mannequin poses + layout template → Scenario Nano Banana 3 at 1K + local clean-up. |
+| `paid-generation-confirm` | **Before any paid AI job (Scenario, PixelLab...): say model, runs and cost, and wait for the user's yes.** |
 | `git-commit-push` | Any commit / push. **Always commit and push straight to `main`; never create branches or PRs.** |

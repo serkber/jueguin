@@ -1,0 +1,57 @@
+{
+  "body": {
+    "prompt": "young person with messy black hair, olive green hoodie, ripped grey jeans, brown boots",
+    "image": "asset_YdXiaLFcrrXaDosEwStYWFy1",
+    "style": "four_angle_walking",
+    "width": 48,
+    "height": 48,
+    "returnSpritesheet": true
+  },
+  "job": {
+    "jobId": "job_EUd7ye5bj2rbzmsuzLXhKnS4",
+    "jobType": "custom",
+    "billing": {
+      "cuCost": 15,
+      "cuDiscount": 0
+    },
+    "metadata": {
+      "input": {
+        "modelId": "model_retrodiffusion-animation",
+        "height": 48,
+        "image": "asset_YdXiaLFcrrXaDosEwStYWFy1",
+        "prompt": "young person with messy black hair, olive green hoodie, ripped grey jeans, brown boots",
+        "returnSpritesheet": true,
+        "seed": 1793562251,
+        "style": "four_angle_walking",
+        "width": 48
+      },
+      "assetIds": [
+        "asset_LUSeBneunP7bCoR3bFCBsWj9"
+      ]
+    },
+    "ownerId": "proj_AeoM5M6MWoxfhQArzuz9oAEG",
+    "authorId": "apiu_21x23BeBd4d735d62C71xA97",
+    "createdAt": "2026-12-17T21:31:30.235Z",
+    "updatedAt": "2026-12-17T21:31:36.897Z",
+    "status": "success",
+    "statusHistory": [
+      {
+        "status": "pending",
+        "date": "2026-12-17T21:31:30.235Z"
+      },
+      {
+        "status": "queued",
+        "date": "2026-12-17T21:31:30.729Z"
+      },
+      {
+        "status": "in-progress",
+        "date": "2026-12-17T21:31:31.029Z"
+      },
+      {
+        "status": "success",
+        "date": "2026-12-17T21:31:36.897Z"
+      }
+    ],
+    "progress": 1
+  }
+}

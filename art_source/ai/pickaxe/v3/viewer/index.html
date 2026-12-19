@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pickaxe swing preview</title>
+<meta name="claude:search" content="A pixel art sprite viewer: a side-view character stands on a grassy stage and swings a pickaxe into the ground when you press Swing. A slider sets the animation speed in frames per second, and a strip below shows the eight frames with the current one highlighted. Looks like a small game sprite test bench.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Pixelify+Sans:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#f4f1e8,#12160f);--ink:light-dark(#1b1d17,#eef0e6);--sky:light-dark(#9fd3e6,#1c2a3a);--sky2:light-dark(#d9f0f5,#2c3f52);--grass:#5f8f3e;--grass2:#4a7330;--dirt:#7a5232;--red:#c8302a;--muted:light-dark(#5d6155,#a9ae9f);--card:light-dark(#fffdf6,#1a2016);--line:light-dark(#d9d4c3,#2e3628)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+h1{font:700 clamp(32px,5vw,46px)/1.05 "Pixelify Sans",Inter,sans-serif;margin:0}
+header{padding:24px max(5vw,16px) 12px;display:flex;flex-wrap:wrap;gap:8px 20px;align-items:baseline;justify-content:space-between}
+header p{margin:0;color:var(--muted)}
+#stage{position:relative;height:min(62vh,560px);min-height:320px;background:linear-gradient(var(--sky),var(--sky2) 62%);overflow:hidden}
+#stage::after{content:"";position:absolute;left:0;right:0;bottom:0;height:28%;background:linear-gradient(var(--grass) 0 18px,var(--grass2) 18px 26px,var(--dirt) 26px)}
+#cv{position:absolute;left:50%;bottom:calc(28% - 4px);transform:translateX(-50%);image-rendering:pixelated;z-index:1}
+#ctl{display:flex;flex-wrap:wrap;align-items:center;gap:14px 28px;padding:18px max(5vw,16px);background:var(--card);border-bottom:1px solid var(--line)}
+button{font:700 20px "Pixelify Sans",Inter,sans-serif;background:var(--red);color:#fff;border:0;border-radius:6px;min-height:48px;padding:0 28px;cursor:pointer;box-shadow:0 4px 0 #7e1c18}
+button:active{transform:translateY(3px);box-shadow:0 1px 0 #7e1c18}
+button:focus-visible,input:focus-visible{outline:3px solid #ffb400;outline-offset:3px}
+label{display:flex;align-items:center;gap:10px;font-weight:600}
+input[type=range]{width:min(260px,52vw);accent-color:var(--red);height:44px}
+select{font:600 16px Inter,sans-serif;min-height:44px;padding:0 10px;border-radius:6px;border:1px solid var(--line);background:var(--card);color:var(--ink)}
+input[type=checkbox]{width:22px;height:22px;accent-color:var(--red)}
+#fpsv{font:700 22px "Pixelify Sans",Inter,sans-serif;min-width:2.5ch;text-align:right}
+.hint{color:var(--muted);font-size:14px}
+#strip{display:flex;gap:8px;overflow-x:auto;padding:18px max(5vw,16px) 28px}
+#strip canvas{flex:none;image-rendering:pixelated;background:light-dark(#e6e1d2,#232b1e);border:2px solid transparent;border-radius:4px;cursor:pointer}
+#strip canvas.on{border-color:var(--red)}
+#strip figure{margin:0;text-align:center;font-size:13px;color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <h1>Pickaxe swing</h1>
+  <p>8 frames, 104×104 per direction, Scenario 1K from the Blender mannequin reference. Idle shows the original sprite.</p>
+</header>
+<div id="stage"><canvas id="cv" width="104" height="104" aria-label="Character preview"></canvas></div>
+<div id="ctl">
+  <button id="swing" type="button">Swing</button>
+  <label for="dir">Direction <select id="dir"><option value="east">East</option><option value="south">South</option><option value="north">North</option><option value="west">West</option></select></label>
+  <label for="fps">FPS <input id="fps" type="range" min="1" max="24" step="1" value="10"><span id="fpsv">10</span></label>
+  <label for="loop"><input id="loop" type="checkbox"> Loop</label>
+  <span class="hint">Space or Enter also swings. Click a frame below to hold it.</span>
+</div>
+<div id="strip" aria-label="Frames"></div>
+<script>
+{
+const N = 8, FW = 104, FH = 104, FOOT_Y = 82;
+const cv = document.getElementById('cv'), g = cv.getContext('2d');
+const fps = document.getElementById('fps'), fpsv = document.getElementById('fpsv'), loop = document.getElementById('loop');
+const strip = document.getElementById('strip'), stage = document.getElementById('stage');
+const orig = new Image(), sheet = new Image();
+const dir = document.getElementById('dir');
+const setDir = () => { orig.src = `char_${dir.value}.png`; sheet.src = `pickaxe_${dir.value}_sheet.png`; };
+let frame = -1, held = -1, playing = false, last = 0, acc = 0;
+
+try { const s = JSON.parse(localStorage.getItem('pickaxeViewer') || '{}'); if (s.fps) fps.value = s.fps; loop.checked = !!s.loop; if (s.dir) dir.value = s.dir; } catch {}
+const save = () => { try { localStorage.setItem('pickaxeViewer', JSON.stringify({ fps: fps.value, loop: loop.checked, dir: dir.value })); } catch {} };
+setDir();
+dir.addEventListener('change', () => { save(); held = -1; setDir(); });
+
+function scale() {
+  const z = Math.max(2, Math.floor(Math.min(stage.clientHeight * 0.78 / FH, stage.clientWidth * 0.9 / FW)));
+  cv.style.width = FW * z + 'px'; cv.style.height = FH * z + 'px';
+  cv.style.bottom = `calc(28% - ${(FH - FOOT_Y - 1) * z}px + ${Math.round(z * 1.5)}px)`;
+}
+const stageObs = new ResizeObserver(scale); stageObs.observe(stage);
+
+function draw() {
+  g.clearRect(0, 0, FW, FH);
+  const f = held >= 0 ? held : frame;
+  if (f < 0) { if (orig.complete) g.drawImage(orig, Math.round((FW - orig.width) / 2), FOOT_Y + 1 - orig.height); }
+  else if (sheet.complete) g.drawImage(sheet, f * FW, 0, FW, FH, 0, 0, FW, FH);
+  strip.querySelectorAll('canvas').forEach((c, i) => c.classList.toggle('on', i === f));
+}
+
+function buildStrip() {
+  strip.innerHTML = Array.from({ length: N }, (_, i) => `<figure><canvas width="${FW}" height="${FH}" style="width:${FW}px;height:${FH}px" data-i="${i}"></canvas><figcaption>${i + 1}</figcaption></figure>`).join('');
+  strip.querySelectorAll('canvas').forEach((c, i) => c.getContext('2d').drawImage(sheet, i * FW, 0, FW, FH, 0, 0, FW, FH));
+}
+
+function swing() { held = -1; frame = 0; acc = 0; playing = true; last = performance.now(); draw(); }
+
+function tick(now) {
+  if (playing) {
+    acc += now - last;
+    const step = 1000 / fps.value;
+    while (acc >= step && playing) {
+      acc -= step; frame++;
+      if (frame >= N) { if (loop.checked) frame = 0; else { frame = -1; playing = false; } }
+    }
+    draw();
+  }
+  last = now;
+  requestAnimationFrame(tick);
+}
+
+document.getElementById('swing').addEventListener('click', swing);
+addEventListener('keydown', (e) => { if ((e.code === 'Space' || e.code === 'Enter') && e.target.tagName !== 'BUTTON' && e.target.tagName !== 'INPUT') { e.preventDefault(); swing(); } });
+fps.addEventListener('input', () => { fpsv.textContent = fps.value; save(); });
+loop.addEventListener('change', save);
+strip.addEventListener('click', (e) => {
+  const c = e.target.closest('canvas'); if (!c) return;
+  const i = Number(c.dataset.i); playing = false; frame = -1; held = held === i ? -1 : i; draw();
+});
+fpsv.textContent = fps.value;
+sheet.onload = () => { buildStrip(); draw(); };
+orig.onload = draw;
+scale();
+requestAnimationFrame(tick);
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Motion transfer preview</title>
+<style>
+body{background:#18181c;color:#ccc;font:13px monospace;margin:16px}
+video,canvas{border:1px solid #333;background:#000;image-rendering:pixelated}
+.row{display:flex;gap:16px;align-items:flex-start;flex-wrap:wrap;margin-bottom:12px}
+label{display:inline-flex;gap:6px;align-items:center;margin-right:14px}
+input[type=range]{width:220px}
+</style></head><body>
+<div class="row">
+  <div>Reference video (real walk)<br><video src="reference.mp4" width="300" autoplay loop muted playsinline></video></div>
+  <div>Wan 2.2 Animate result<br><video id="v" src="animated_1.mp4" width="300" autoplay loop muted playsinline></video></div>
+</div>
+<div>
+  <label>cycle start <input id="t0" type="range" min="0" max="5" step="0.02" value="0"><span id="t0v"></span></label>
+  <label>cycle length (s) <input id="len" type="range" min="0.2" max="1.5" step="0.01" value="1.0"><span id="lenv"></span></label>
+  <label>frames <input id="n" type="number" min="2" max="12" value="4" style="width:44px"></label>
+  <label>fps <input id="fps" type="range" min="2" max="14" value="8"><span id="fpsv"></span></label>
+  <label>zoom <input id="zoom" type="range" min="1" max="3" step="0.05" value="1.6"><span id="zv"></span></label>
+</div>
+<div class="row">
+  <div>Extracted cycle (animated)<br><canvas id="anim" width="360" height="360"></canvas></div>
+  <div>Frames<br><div id="strip"></div></div>
+</div>
+<script>
+const v = document.getElementById('v');
+const $ = (id) => document.getElementById(id);
+const grab = document.createElement('video');
+grab.src = 'animated_1.mp4'; grab.muted = true; grab.preload = 'auto';
+let frames = [], cur = 0, last = 0;
+const show = () => { $('t0v').textContent = (+$('t0').value).toFixed(2); $('lenv').textContent = (+$('len').value).toFixed(2); $('fpsv').textContent = $('fps').value; $('zv').textContent = (+$('zoom').value).toFixed(2); };
+function seek(t) { return new Promise((r) => { grab.onseeked = () => r(); grab.currentTime = t; }); }
+async function extract() {
+  show();
+  const n = +$('n').value, t0 = +$('t0').value, len = +$('len').value, z = +$('zoom').value;
+  const out = [];
+  for (let k = 0; k < n; k++) {
+    await seek(Math.min(grab.duration - 0.01, t0 + (len * k) / n));
+    const w = grab.videoWidth, h = grab.videoHeight, cw = w / z, ch = h / z;
+    const c = document.createElement('canvas'); c.width = 180; c.height = 180;
+    c.getContext('2d').drawImage(grab, (w - cw) / 2, (h - ch) / 2, cw, ch, 0, 0, 180, 180);
+    out.push(c);
+  }
+  frames = out;
+  const s = $('strip'); s.innerHTML = ''; out.forEach((c) => s.appendChild(c));
+}
+grab.addEventListener('loadeddata', () => { $('t0').max = Math.max(0, grab.duration - 1.5).toFixed(2); extract(); });
+['t0', 'len', 'n', 'zoom'].forEach((id) => $(id).addEventListener('change', extract));
+['t0', 'len', 'fps', 'zoom'].forEach((id) => $(id).addEventListener('input', show));
+const ax = $('anim').getContext('2d');
+function loop(t) {
+  if (frames.length && t - last > 1000 / +$('fps').value) { last = t; cur = (cur + 1) % frames.length; ax.clearRect(0, 0, 360, 360); ax.drawImage(frames[cur], 0, 0, 360, 360); }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+</script></body></html>

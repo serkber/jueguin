@@ -1,0 +1,4 @@
+# The user's own recordings (motion reference for the dig) and everything cut from them stay local.
+video_ref/
+frames/
+pose_ref_*_video.png

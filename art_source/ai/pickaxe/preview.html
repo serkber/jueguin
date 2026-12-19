@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Pickaxe swing: Scenario tests</title>
+<style>
+  body { background: #18181c; color: #ccc; font: 13px ui-monospace, Consolas, monospace; margin: 20px; }
+  h2 { font-size: 14px; color: #eee; margin: 28px 0 8px; font-weight: 600; }
+  .row { display: flex; gap: 24px; align-items: flex-end; flex-wrap: wrap; }
+  canvas { image-rendering: pixelated; background: #6b8f4e; border: 1px solid #333; }
+  img { image-rendering: pixelated; border: 1px solid #333; }
+  .ctl { margin: 12px 0; display: flex; gap: 16px; align-items: center; }
+  .note { color: #888; }
+</style>
+</head>
+<body>
+<div class="ctl">
+  <label>fps <input id="fps" type="range" min="2" max="16" value="10"> <span id="fpsv">10</span></label>
+  <label><input id="orig" type="checkbox" checked> original sprite next to it</label>
+</div>
+<div id="list"></div>
+<script>
+const sheets = [
+  { name: 'Nano Banana 3 (16 CU)', sheet: 'nanobanana3/pickaxe_sheet.png', frames: 8, raw: 'nanobanana3/raw_1.png' },
+  { name: 'Gemini 3.1 Flash (17 CU)', sheet: 'gemini31flash/pickaxe_sheet.png', frames: 8, raw: 'gemini31flash/raw_1.png' },
+];
+const Z = 6;
+const orig = new Image(); orig.src = 'hero_side.png';
+const fpsEl = document.getElementById('fps'), fpsV = document.getElementById('fpsv'), origEl = document.getElementById('orig');
+fpsEl.oninput = () => (fpsV.textContent = fpsEl.value);
+const views = [];
+for (const s of sheets) {
+  const h = document.createElement('h2'); h.textContent = s.name; document.body.append(h);
+  const row = document.createElement('div'); row.className = 'row'; document.body.append(row);
+  const cv = document.createElement('canvas'); row.append(cv);
+  const strip = document.createElement('img'); strip.src = s.sheet; row.append(strip);
+  const rawRow = document.createElement('div'); rawRow.className = 'row';
+  const raw = document.createElement('img'); raw.src = s.raw; raw.style.width = '900px'; raw.style.imageRendering = 'auto';
+  const note = document.createElement('div'); note.className = 'note'; note.textContent = 'raw render:';
+  rawRow.append(note, raw); document.body.append(rawRow);
+  const img = new Image(); img.src = s.sheet;
+  img.onload = () => { strip.style.width = img.width * 3 + 'px'; };
+  views.push({ s, cv, img });
+}
+let t0 = performance.now();
+function draw(now) {
+  const frame = Math.floor((now - t0) / (1000 / fpsEl.value));
+  for (const { s, cv, img } of views) {
+    if (!img.complete || !img.width) continue;
+    const fw = img.width / s.frames, fh = img.height;
+    const ow = origEl.checked && orig.complete ? orig.width + 6 : 0;
+    const W = (fw + ow + 4) * Z, H = (Math.max(fh, orig.height || 0) + 4) * Z;
+    if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+    const g = cv.getContext('2d'); g.imageSmoothingEnabled = false; g.clearRect(0, 0, W, H);
+    const base = H - 2 * Z;
+    if (ow) g.drawImage(orig, 2 * Z, base - orig.height * Z, orig.width * Z, orig.height * Z);
+    const f = frame % s.frames;
+    g.drawImage(img, f * fw, 0, fw, fh, (2 + ow) * Z, base - fh * Z, fw * Z, fh * Z);
+  }
+  requestAnimationFrame(draw);
+}
+requestAnimationFrame(draw);
+</script>
+</body>
+</html>

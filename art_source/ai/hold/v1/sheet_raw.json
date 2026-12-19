@@ -1,0 +1,15 @@
+{
+  "model": "model_google-gemini-nano-banana-3",
+  "body": {
+    "prompt": "Image 1 is the layout of the output: a 1344x756 sheet where the pixel art game character stands still in each of the 8 cells,  at its exact final size and pixel size (every sprite pixel a 6x6 block on the same grid as the output). Keep exactly this pixel grid, this character size, this view in each cell and this position of the feet in every cell; only the arms change. The output is a pixel art canvas of 224x126 sprite pixels (every sprite pixel a 6x6 block of the 1344x756 image), split into a grid of 4 columns x 2 rows of equal cells of 56x63 sprite pixels. Draw THE SAME CHARACTER as image 1 in every cell, in the same view as that cell of image 1, standing still with BOTH ARMS RAISED: the upper arms up beside the head, the elbows a little bent and pointing outward, the hands above the top of the head. Both hands are open, palms up, about a head width apart, as if carrying a big heavy box above the head, but NOTHING is in the hands: no box, no object, empty hands. The legs stand straight and a little apart, the back straight, the head level. Each column is one view, the same in both rows (the second row is a second take of the same pose): column 1 STRICT FRONT VIEW: the character faces the viewer, the whole face, both raised hands seen from the front, the open grey shirt over the white t-shirt; column 2 STRICT BACK VIEW: the character faces away, only the back of the head (hair and ears, no face) and the back of the grey shirt with the yellow panel, the raised hands seen from behind; column 3 STRICT SIDE VIEW FACING EAST (right): only one side of the face, the raised arms seen from the side, the hands above the head; column 4 STRICT SIDE VIEW FACING WEST (left): only one side of the face, the raised arms seen from the side, the hands above the head. Same character as image 1: same palette, same messy brown hair with the same volume, same face, same open grey short-sleeved shirt with yellow lining, same white t-shirt, same dark blue jeans, same black shoes. Compact top-down RPG look like the original sprite: big head, short body, short arms, short legs, same proportions and exactly the same size as image 1 (about 38 sprite pixels tall to the top of the hair). Clean pixel art with big crisp pixels, each sprite pixel a 6x6 block in every cell, no anti-aliasing, no gradients, no blurry outlines, same 1-pixel black outline as image 1. The whole character and the raised hands fit inside each cell. Transparent background, no ground, no shadow, no effects, no text, no numbers, no grid lines.",
+    "referenceImages": [
+      "asset_svNk9qyNr2DczsF6EauTjKhH"
+    ],
+    "resolution": "1K",
+    "aspectRatio": "16:9",
+    "background": "transparent",
+    "outputFormat": "png",
+    "numOutputs": 1
+  },
+  "jobId": "job_mzvqGh7CGkbGHQztfEpZCCS6"
+}

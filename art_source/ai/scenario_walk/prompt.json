@@ -1,0 +1,6 @@
+{
+  "modelId": "model_google-gemini-3-1-flash",
+  "prompt": "Pixel art sprite sheet of THIS EXACT character from the reference image: a 4-frame walk cycle, the character walking toward the viewer (front view, facing down, same top-down RPG 3/4 perspective and same orientation as the reference). Four frames side by side in a single horizontal row, evenly spaced, same size and scale as each other: frame 1 contact pose with left leg forward, frame 2 passing pose (legs together, body 1 pixel higher), frame 3 contact pose with right leg forward, frame 4 passing pose (legs together, body 1 pixel higher). Arms swing opposite to the legs. Keep the exact same design, colors, palette, outline, hair, clothes and proportions in every frame; only the legs, arms and a small body bob change. Crisp hard-edged pixel art, no anti-aliasing, no blur, no shading changes, no text, no labels, no shadows on the ground, flat solid pure magenta #FF00FF background.",
+  "assetId": "asset_aU6JuV6jekXQU1VWETqZC1PQ",
+  "jobId": "job_yo77ZRgD8t6jZEBtkefX5SDk"
+}

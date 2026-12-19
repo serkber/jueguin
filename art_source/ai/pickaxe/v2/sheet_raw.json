@@ -1,0 +1,16 @@
+{
+  "model": "model_google-gemini-nano-banana-3",
+  "body": {
+    "prompt": "Image 1 is a pixel art game character sprite (shown at 8x: every sprite pixel is an 8x8 block). Image 2 is a reference sheet of 8 key poses of a person swinging a pickaxe into the ground, in a grid of 4 columns x 2 rows. It shows the MOTION only, not the style. Draw a pixel art sprite sheet of THE SAME CHARACTER as image 1 doing that pickaxe swing: a grid of 4 columns x 2 rows of 512x512 cells, one pose per cell, left to right and top to bottom, in this order: 1 ready (pickaxe held low in front), 2 dip (knees bend slightly), 3 lift the pickaxe, 4 wind-up behind the head, 5 wind-up behind the head, further back, 6 swing down, 7 impact: the pickaxe head hits the ground in front with a small dust puff, 8 recover back to ready. Same character as the reference: same palette, same messy brown hair with the same volume, same glasses, same red and black plaid shirt, same light blue jeans, same brown and white shoes. STRICT SIDE PROFILE FACING EAST (right), exactly like image 1: only one side of the face and only one lens of the glasses are visible, the shirt is seen from the side, no white t-shirt or chest visible, never a front or three-quarter view. Compact top-down RPG look like the original sprite: big head, short body, same proportions as image 1. The legs stay still and together, the feet stay exactly in place in every frame; only the arms, the pickaxe and a small torso lean move. The pickaxe has a wooden handle and a grey iron head. Clean pixel art with big crisp pixels, each sprite pixel an 8x8 block, no anti-aliasing, no gradients, no blurry outlines, same 1-pixel black outline as image 1. The character has the same scale in every cell, with the feet at the same height in every cell. Transparent background, no ground, no shadow, no text, no numbers, no grid lines.",
+    "referenceImages": [
+      "asset_KrPsM96cLCgHKTZxsVqpUcFW",
+      "asset_LC7A2x5yy7UP5pFBz9bfvXdv"
+    ],
+    "width": 2048,
+    "height": 1024,
+    "background": "transparent",
+    "outputFormat": "png",
+    "numOutputs": 1
+  },
+  "jobId": "job_PpMcVSotoc1ShniP2VaKfQKX"
+}

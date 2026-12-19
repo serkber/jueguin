@@ -44,6 +44,10 @@ const PACK_INFO = {
     license: 'Project-owned (user-provided)', author: 'Jueguin project',
     sourceUrl: 'local: public/library/custom/',
   },
+  jueguin: {
+    license: 'Project-owned', author: 'Jueguin project',
+    sourceUrl: 'local: public/library/jueguin/',
+  },
   'ninja-actors': {
     license: CC0, author: 'Pixel-Boy & AAA',
     sourceUrl: 'https://pixel-boy.itch.io/ninja-adventure-asset-pack',
@@ -56,6 +60,7 @@ const PACK_INFO = {
 // columns / rows describe its frame grid.
 const LOCAL_PACKS = [
   { packId: 'custom', packName: 'Custom (Project-owned)' },
+  { packId: 'jueguin', packName: 'Jueguin' },  // the project's own art (e.g. characters/hero, built by art_source/ai/hero_sheet)
 ];
 
 // Optional per-subset filters: `include` / `exclude` are regexes tested against the path inside the subset.

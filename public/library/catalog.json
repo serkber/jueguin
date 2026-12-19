@@ -1,8 +1,15 @@
 {
   "generatedAt": "2026-12-12T08:11:28.428Z",
   "license": "CC0-1.0 (Public Domain)",
-  "totalCount": 1128,
+  "totalCount": 1129,
   "packs": [
+    {
+      "id": "jueguin",
+      "name": "Jueguin",
+      "license": "Project-owned",
+      "author": "Jueguin project",
+      "sourceUrl": "local: public/library/jueguin/"
+    },
     {
       "id": "custom",
       "name": "Custom (Project-owned)",
@@ -4954,6 +4961,30 @@
       "height": 0,
       "sizeBytes": 21098,
       "gridHint": null
+    },
+    {
+      "id": "jueguin/characters/hero/hero.png",
+      "name": "hero / hero",
+      "path": "public/library/jueguin/characters/hero/hero.png",
+      "url": "/library/jueguin/characters/hero/hero.png",
+      "packId": "jueguin",
+      "packName": "Jueguin",
+      "category": "Characters",
+      "license": "Project-owned",
+      "type": "image",
+      "ext": "png",
+      "width": 576,
+      "height": 1584,
+      "sizeBytes": 169725,
+      "gridHint": {
+        "cols": 8,
+        "rows": 22,
+        "frameW": 72,
+        "frameH": 72,
+        "axis": "row",
+        "frameCount": 8,
+        "layout": "8x22 (72x72)"
+      }
     },
     {
       "id": "medieval-fantasy/characters/0-characters.png",
