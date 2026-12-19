@@ -1,9 +1,12 @@
 # Builds the yellow-jacket hero's spritesheet for the asset catalog from the final frames of every animation made in
-# art_source/ai (idle, walk, run, strike, pickaxe, dig, hold): public/library/jueguin/characters/hero/hero.png + its
-# sidecar hero.json (what each row is; the catalog reads spritesheet.cell_size / columns / rows from it).
+# art_source/ai (idle, walk, run, strike, dig, hold): public/library/jueguin/characters/hero/hero.png + its
+# sidecar hero.json in the native sprite animation format of src/spriteAnimations.ts (named animations x directions).
 # Every cell is 72x72 with the feet at (36, 61): the 72 px frames are used as they are, the 48 px ones (walk, run, idle)
 # are padded 12 px on each side and 20 px above, which puts their (24, 41) feet on the same spot.
 # Rows go per animation and direction in the engine's order (down = south, up = north, left = west, right = east).
+# The pickaxe strike (pickaxe/v4/result_<view>_p6) is left out: only the empty-hand strike is in the sheet.
+# WARNING: the sheet has been edited by hand in the Sprite editor since (walk, strike up): re-running this overwrites
+# those edits. Rebuild into another file and copy over only the rows that must change.
 # Usage: python art_source/ai/hero_sheet/build.py   (from the repo root)
 import json, os
 import numpy as np
@@ -42,31 +45,34 @@ anims = [
      {v: [pad48(f) for f in frames(f'{AI}/run/v2/result_{{v}}/out_{{v}}/run_{{v}}_{{i:02d}}.png', v)] for _, v in DIRS}),
     ('strike', 'Two-handed overhead strike with EMPTY hands (draw any tool on top), one stroke back to the start pose.', False, STRIKE_MS,
      {v: frames(f'{AI}/pickaxe/v4/result_{{v}}_notool/out_{{v}}/strike_{{v}}_{{i:02d}}.png', v) for _, v in DIRS}),
-    ('pickaxe', 'The same strike holding a pickaxe (the north view has a poor pickaxe).', False, STRIKE_MS,
-     {v: frames(f'{AI}/pickaxe/v4/result_{{v}}_p6/out_{{v}}/pickaxe_{{v}}_{{i:02d}}.png', v) for _, v in DIRS}),
     ('dig', 'One shovel dig with EMPTY hands (draw the shovel on top): push in, pry the earth out, back to the start pose.', False, DIG_MS,
      {v: frames(f'{AI}/shovel/v1/result_{{v}}_video/out_{{v}}/dig_{{v}}_{{i:02d}}.png', v) for _, v in DIRS}),
 ]
 
-rows, meta_rows, animations = [], [], []
+rows, animations = [], []
+
+
+def per_dir(first_row, frames_per_dir, one_row=False):
+    """Strips of one animation: one row per direction, or (one_row) one column per direction on a single row."""
+    if one_row:
+        return {d: {'x': i * CELL, 'y': first_row * CELL, 'frames': 1} for i, (d, _) in enumerate(DIRS)}
+    return {d: {'x': 0, 'y': (first_row + i) * CELL, 'frames': frames_per_dir} for i, (d, _) in enumerate(DIRS)}
+
+
 # row 0: idle, one column per direction
 rows.append([stand(f'{AI}/walk/v2/sprites/char_{v}.png') for _, v in DIRS])
-meta_rows.append({'row': 0, 'type': 'rotations', 'animation': 'idle', 'frame_count': 4, 'directions': [d for d, _ in DIRS]})
-animations.append({'name': 'idle', 'description': 'Standing still, one frame per direction (columns: down, up, left, right).',
-                   'row': 0, 'columns': {d: i for i, (d, _) in enumerate(DIRS)}, 'frames': 1})
+animations.append({'name': 'idle', 'loop': False, 'frameMs': 0, 'directions': per_dir(0, 1, one_row=True)})
 for name, desc, loop, ms, by_view in anims:
     first = len(rows)
-    for d, v in DIRS:
-        meta_rows.append({'row': len(rows), 'type': 'animation', 'animation': name, 'direction': d, 'view': v, 'frame_count': len(by_view[v])})
+    for _, v in DIRS:
         rows.append(by_view[v])
-    animations.append({'name': name, 'description': desc, 'rows': {d: first + i for i, (d, _) in enumerate(DIRS)},
-                       'frames': 8, 'loop': loop, **({'frameMs': ms} if isinstance(ms, int) else {'frameDurationsMs': ms})})
+    animations.append({'name': name, 'loop': loop, 'frameMs': ms, 'directions': per_dir(first, 8)})
 # last row: hold (static, arms up holding something big overhead)
 rows.append([Image.open(f'{AI}/hold/v1/result/out/hold_{v}_a.png').convert('RGBA') for _, v in DIRS])
-meta_rows.append({'row': len(rows) - 1, 'type': 'rotations', 'animation': 'hold', 'frame_count': 4, 'directions': [d for d, _ in DIRS]})
-animations.append({'name': 'hold', 'description': 'Static pose, both arms up with empty hands as if carrying a big box overhead '
-                   '(draw the carried object on top). One frame per direction (columns: down, up, left, right).',
-                   'row': len(rows) - 1, 'columns': {d: i for i, (d, _) in enumerate(DIRS)}, 'frames': 1})
+animations.append({'name': 'hold', 'loop': False, 'frameMs': 0, 'directions': per_dir(len(rows) - 1, 1, one_row=True)})
+notes = {'idle': 'Standing still.'}
+notes.update({name: desc for name, desc, *_ in anims})
+notes['hold'] = 'Static pose, both arms up with empty hands as if carrying a big box overhead (draw the carried object on top).'
 
 sheet = Image.new('RGBA', (COLS * CELL, len(rows) * CELL))
 for r, fs in enumerate(rows):
@@ -75,18 +81,18 @@ for r, fs in enumerate(rows):
         sheet.alpha_composite(f, (c * CELL, r * CELL))
 os.makedirs(OUT, exist_ok=True)
 sheet.save(f'{OUT}/hero.png', optimize=True)
+# Native sprite animation format (src/spriteAnimations.ts)
 meta = {
-    'character': {
-        'name': 'Hero', 'description': 'Yellow-jacket hero: open grey shirt with yellow lining, white tee, dark blue jeans, black shoes, messy brown hair.',
-        'view': 'top-down RPG, 4 directions', 'west': 'the left (west) rows of run, strike, pickaxe and dig are the right (east) frames mirrored; walk, idle and hold have their own west frames',
-        'source': 'art_source/ai (walk/v2, run/v2, pickaxe/v4, shovel/v1, hold/v1); Scenario Nano Banana 3 + local clean-up',
-    },
-    'spritesheet': {
-        'path': 'hero.png', 'cell_size': {'width': CELL, 'height': CELL}, 'sheet_size': {'width': sheet.width, 'height': sheet.height},
-        'columns': COLS, 'pivot': {'x': FOOT[0], 'y': FOOT[1], 'note': 'bottom of the shoes, same spot in every cell'},
-        'foot_offset': CELL - 1 - FOOT[1], 'directions_order': [d for d, _ in DIRS], 'rows': meta_rows,
-    },
+    'format': 'jueguin-sprite', 'version': 1, 'image': 'hero.png',
+    'cell': {'w': CELL, 'h': CELL},
+    'pivot': {'x': FOOT[0], 'y': FOOT[1]},
     'animations': animations,
+    'meta': {
+        'name': 'Hero', 'description': 'Yellow-jacket hero: open grey shirt with yellow lining, white tee, dark blue jeans, black shoes, messy brown hair.',
+        'mirrored': 'the left rows of run, strike and dig are the right frames mirrored; walk, idle and hold have their own left frames',
+        'source': 'art_source/ai (walk/v2, run/v2, pickaxe/v4 no-tool strike, shovel/v1, hold/v1); Scenario Nano Banana 3 + local clean-up',
+        'animations': notes,
+    },
 }
 with open(f'{OUT}/hero.json', 'w', encoding='utf-8') as fh:
     json.dump(meta, fh, indent=2)
