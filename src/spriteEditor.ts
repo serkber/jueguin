@@ -154,6 +154,8 @@ interface Layer {
 let layers: Layer[] = [];
 /** The layer the tools paint on (null: the sheet itself). */
 let editLayer: Layer | null = null;
+/** The sheet's own pixels are drawn in the frame view (Layers → Base sheet's eye; not saved, back on when a sheet opens). */
+let baseVisible = true;
 /** The sheet's layer links as on disk (JSON of every strip's `layers`), to tell when the sheet's JSON is unsaved. */
 let savedLinks = '';
 
@@ -335,6 +337,7 @@ async function openSheet(url: string, opts: { restoreDraft?: boolean } = {}): Pr
   clips = [];
   layers = [];
   editLayer = null;
+  baseVisible = true;
   floating = null;
   savedLinks = '';
   selected = null;
@@ -1825,7 +1828,7 @@ function drawSheet(): void {
   }
   ctx.drawImage(src, 0, 0, cssW, cssH);
   for (const l of layers) {
-    if (!l.pix || !(l.visible || l === editLayer)) continue;
+    if (!l.pix || !l.visible) continue;
     const s0 = l.clip.strip;
     ctx.drawImage(l.canvas, s0.x * z, s0.y * z, l.canvas.width * z, l.canvas.height * z);
   }
@@ -1971,6 +1974,11 @@ showCells.addEventListener('change', () => { prefs.cells = showCells.checked; sa
 
 const fileOf = (url: string) => decodeURIComponent(url.split('/').pop() ?? url);
 
+const EYE_OPEN = '<svg viewBox="0 0 16 16"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z" fill="none" stroke="currentColor" stroke-width="1.3"/><circle cx="8" cy="8" r="2.1" fill="currentColor"/></svg>';
+const EYE_SHUT = '<svg viewBox="0 0 16 16"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 8 14.5 8 12.1 12.5 8 12.5 1.5 8 1.5 8z" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M2.5 13.5l11-11" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>';
+const eyeButton = (visible: boolean, act: string, what: string) =>
+  `<button class="layer-eye${visible ? '' : ' off'}" data-act="${act}" title="${visible ? 'Hide' : 'Show'} ${what}">${visible ? EYE_OPEN : EYE_SHUT}</button>`;
+
 function renderLayers(): void {
   drawTopBtn.hidden = !pix || !selected;
   drawTopBtn.disabled = saving || !data;
@@ -1991,8 +1999,8 @@ function renderLayers(): void {
     const status = statusText(l);
     return `<div class="layer-row${l === editLayer ? ' active' : ''}${l.pix ? '' : ' broken'}" data-layer="${i}"
         title="${l.pix ? 'Click to paint on this layer' : 'This layer can\'t be edited'} · ${esc(l.link.image)}">
-      <button class="layer-eye${l.visible ? '' : ' off'}" data-act="eye" title="Show / hide this layer">${l.visible ? '&#9673;' : '&#9675;'}</button>
-      <span class="layer-text"><span class="layer-name">${esc(l.link.name)}${dirty ? ' *' : ''}</span>
+      ${eyeButton(l.visible, 'eye', 'this layer')}
+      <span class="layer-text"><span class="layer-name">${esc(l.link.name)}${dirty ? ' *' : ''}${l.visible ? '' : ' <span class="layer-hidden">hidden</span>'}</span>
         <span class="layer-file">${esc(fileOf(l.link.image))}${status ? ` · <span class="${l.pix ? '' : 'layer-err'}">${esc(status)}</span>` : ''}</span></span>
       <button class="dbg-btn mini${dirty ? ' dirty' : ''}" data-act="save" ${dirty && !saving ? '' : 'disabled'}
         title="Save this layer's image (and the link in the sheet's JSON when it is new)">Save</button>
@@ -2001,8 +2009,8 @@ function renderLayers(): void {
   }).join('');
   layersEl.innerHTML = `<div class="layers-head">Layers <span class="layers-hint">click one to paint on it</span></div>
     <div class="layer-row base${editLayer ? '' : ' active'}" data-layer="-1" title="Paint on the sheet itself">
-      <span class="layer-eye fixed">&#9673;</span>
-      <span class="layer-text"><span class="layer-name">Base sheet</span><span class="layer-file">${esc(fileOf(sheetUrl))}</span></span>
+      ${eyeButton(baseVisible, 'eye-base', 'the sheet\'s own pixels (the frame view only)')}
+      <span class="layer-text"><span class="layer-name">Base sheet${baseVisible ? '' : ' <span class="layer-hidden">hidden</span>'}</span><span class="layer-file">${esc(fileOf(sheetUrl))}</span></span>
     </div>${rows}`;
 }
 
@@ -2117,7 +2125,11 @@ layersEl.addEventListener('click', (e) => {
   const i = Number(row.dataset.layer);
   const l = i >= 0 ? layers[i] : null;
   const act = t.closest<HTMLElement>('[data-act]')?.dataset.act;
-  if (l && act === 'eye') {
+  if (act === 'eye-base') {
+    baseVisible = !baseVisible;
+    renderLayers();
+    redrawPixels();
+  } else if (l && act === 'eye') {
     l.visible = !l.visible;
     renderLayers();
     redrawPixels();
@@ -2269,9 +2281,9 @@ const layerCanvas = document.createElement('canvas');
 const composeCanvas = document.createElement('canvas');
 let antsOffset = 0;
 
-/** Layers of the selected strip drawn over it: the visible ones and the one being painted. */
+/** Layers of the selected strip drawn over it (the visible ones, the one being painted included only when visible). */
 function shownLayers(): Layer[] {
-  return layers.filter((l) => l.clip === selected && l.pix && (l.visible || l === editLayer));
+  return layers.filter((l) => l.clip === selected && l.pix && l.visible);
 }
 
 /** Rect of frame `i` inside a layer's image. */
@@ -2287,7 +2299,7 @@ function composeFrame(i: number, shown: Layer[]): HTMLCanvasElement {
   composeCanvas.height = f.h;
   const c = composeCanvas.getContext('2d')!;
   c.clearRect(0, 0, f.w, f.h);
-  c.drawImage(src, f.x, f.y, f.w, f.h, 0, 0, f.w, f.h);
+  if (baseVisible) c.drawImage(src, f.x, f.y, f.w, f.h, 0, 0, f.w, f.h);
   for (const l of shown) {
     const lf = layerFrameRect(l, i);
     c.drawImage(l.canvas, lf.x, lf.y, lf.w, lf.h, 0, 0, f.w, f.h);
@@ -2361,7 +2373,7 @@ function drawFrame(): void {
     }
     ctx.drawImage(layerCanvas, 0, 0, f.w, f.h, ox, oy, dw, dh);
   } else {
-    ctx.drawImage(src, f.x, f.y, f.w, f.h, ox, oy, dw, dh);
+    if (baseVisible) ctx.drawImage(src, f.x, f.y, f.w, f.h, ox, oy, dw, dh);
     for (const l of shown) {
       const lf = layerFrameRect(l, frame);
       ctx.drawImage(l.canvas, lf.x, lf.y, lf.w, lf.h, ox, oy, dw, dh);
@@ -2391,7 +2403,7 @@ function drawFrame(): void {
   drawPencilCursor(ctx, dpr);
   frameTitle.textContent = selected.anim.name;
   frameDir.textContent = (prefs.allFrames ? `${selected.dir} · all ${selected.strip.frames} frames` : selected.dir) +
-    (editLayer ? ` · painting on layer ${editLayer.link.name}` : '') +
+    (editLayer ? ` · painting on layer ${editLayer.link.name}${editLayer.visible ? '' : ' (hidden)'}` : (baseVisible ? '' : ' · base hidden')) +
     (floating ? ' · pasted (Enter places it, Esc drops it)' : '') +
     (prefs.onion && !prefs.allFrames && selected.strip.frames > 1
       ? ` · onion: frame ${((frame - 1 + selected.strip.frames) % selected.strip.frames) + 1}` : '');
