@@ -9,7 +9,7 @@
 
 import { loadTextureInfo, type TextureInfo } from './gpu';
 import { loadDecoSet, type DecoSet } from './decoSets';
-import type { SpriteBatcher } from './spriteBatcher';
+import type { SpriteBatcher, SpriteCommand } from './spriteBatcher';
 import { Actor, EnemyChase, Health, Attack, Builder, CarryThrow, Firefly, Locomotion, needsActor, PlayerInput, SeekPlayer, Wander, type ActorWorld, type WorldBox } from './actor';
 import { getBehaviourParams, hasBehaviour, isPlayerEntity } from './behaviours';
 import { COLLISION_BUILD, COLLISION_SOLID, TileCollisionGrid, type TileCell } from './collision';
@@ -1734,6 +1734,7 @@ export class VillageLevel implements ActorWorld {
     let uv = this.mirrorUvIf(frameUv(ptex, heroCol, heroRow, fw, fh), isSpriteFlipped(pdef, pl.dir));
     let drawW = fw;
     let drawH = fh;
+    let heroFrame: SheetFrame | null = null;
     if (ps?.sheet) {
       // Generic sheet: animations by name (see SHEET_ROLES); a missing one falls back to walk / idle
       const nowMs = time * 1000;
@@ -1771,10 +1772,11 @@ export class VillageLevel implements ActorWorld {
         drawW = fr.w;
         drawH = fr.h;
       }
+      heroFrame = fr;
     }
 
     const charShadow = getDirShadow(pdef, pl.dir);
-    batcher.submit({
+    const heroCmd: SpriteCommand = {
       texture: ptex,
       layer: 3,
       layerName: '3 · Y-Sorted World',
@@ -1796,7 +1798,9 @@ export class VillageLevel implements ActorWorld {
       pivotY: 1.0,
       tint: combatTint(pl),
       uv,
-    });
+    };
+    batcher.submit(heroCmd);
+    this.submitSheetLayers(batcher, heroFrame, heroCmd);
 
     // Lifted object held over the player's head (sorted just in front of the player)
     const carried = carry?.carried;
@@ -1875,6 +1879,7 @@ export class VillageLevel implements ActorWorld {
     let drawW = s.frameW;
     let drawH = s.frameH;
     let sheetMirror = mirrored;
+    let sheetFrame: SheetFrame | null = null;
     if (s.sheet) {
       // Generic sheet: walk while moving, jump while hopping, else idle (per-prop phase so twins don't sync)
       const hopping = this.scriptedJumps.has(p) || (!!seek && seek.hopTimer > 0);
@@ -1888,8 +1893,9 @@ export class VillageLevel implements ActorWorld {
         drawH = fr.h;
         sheetMirror = fr.mirror;
       }
+      sheetFrame = fr;
     }
-    batcher.submit({
+    const cmd: SpriteCommand = {
       texture: tex,
       layer: 3,
       layerName: '3 · Y-Sorted World',
@@ -1912,7 +1918,38 @@ export class VillageLevel implements ActorWorld {
       pivotY: 1.0,
       tint: a ? combatTint(a) : undefined,
       uv,
-    });
+    };
+    batcher.submit(cmd);
+    this.submitSheetLayers(batcher, sheetFrame, cmd);
+  }
+
+  /** Layer images already asked for (each is loaded once; one that fails isn't retried every frame). */
+  private readonly requestedLayerTextures = new Set<string>();
+
+  /**
+   * Draws the layers of a generic-sheet frame (the Sprite editor's Draw on Top images, e.g. a pickaxe over the
+   * strike) over the sprite drawn with `cmd`: same place, size and mirroring, sorted just in front of it, no shadow of
+   * their own. A layer image is loaded the first time it's needed and shows from then on.
+   */
+  private submitSheetLayers(batcher: SpriteBatcher, fr: SheetFrame | null, cmd: SpriteCommand): void {
+    if (!fr?.layers) return;
+    for (const l of fr.layers) {
+      const tex = this.entityTextures.get(l.image);
+      if (!tex) {
+        if (!this.requestedLayerTextures.has(l.image)) {
+          this.requestedLayerTextures.add(l.image);
+          void this.ensureTexture(l.image);
+        }
+        continue;
+      }
+      batcher.submit({
+        ...cmd,
+        texture: tex,
+        castShadow: false,
+        sortY: (cmd.sortY ?? 0) + 0.25,
+        uv: sheetFrameUv(tex, { ...l, mirror: fr.mirror }),
+      });
+    }
   }
 
   render(batcher: SpriteBatcher, time: number): void {

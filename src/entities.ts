@@ -461,7 +461,16 @@ export function sheetFrameAt(anim: SpriteAnimation, frames: number, ms: number, 
   return frames - 1;
 }
 
-export interface SheetFrame { x: number; y: number; w: number; h: number; mirror: boolean }
+export interface SheetFrame {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  mirror: boolean;
+  /** The strip's layers (Sprite editor's Draw on Top, e.g. a pickaxe over the strike): the same frame's rect in each
+   *  layer image (root URL), drawn over the sprite in the same place. */
+  layers?: { image: string; x: number; y: number; w: number; h: number }[];
+}
 
 /**
  * Source rect of a generic-sheet entity's frame: animation `role` facing `dir`, `ms` into it, or at `progress` (0..1,
@@ -489,7 +498,11 @@ export function entitySheetFrame(
     i = sheetFrameAt(anim, n, ms);
   }
   const r = sheetStripFrameRect(pick.strip, i);
-  return { ...r, mirror: pick.mirror !== isSpriteFlipped(def, dir) };
+  const strip = pick.strip;
+  const layers = strip.layers?.length
+    ? strip.layers.map((l) => ({ image: l.image, x: r.x - strip.x, y: r.y - strip.y, w: r.w, h: r.h }))
+    : undefined;
+  return { ...r, mirror: pick.mirror !== isSpriteFlipped(def, dir), layers };
 }
 
 /** Length (ms) of a generic-sheet entity's animation `role` facing `dir` (0 when it has none or isn't loaded). */
