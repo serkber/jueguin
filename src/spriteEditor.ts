@@ -12,7 +12,8 @@
 //   - Right dock (F1, Spritesheet): the whole sheet with one labelled box per animation / direction strip; click a box
 //     to select it, a second click picks the frame under the cursor.
 //   - Same dock, lower half (Animation): the selected strip's data; for a left / right strip, a button that replaces it
-//     with a mirrored copy of the other side (around the pivot).
+//     with a mirrored copy of the other side (around the pivot), and Flip frames, which mirrors every frame of the
+//     strip in place (on the layer being painted, if one is).
 //   - Copy / Cut / Paste (Ctrl+C / X / V): the selected pixels of the current frame; a paste floats where it was
 //     copied from (Move tool drags it, arrows nudge it) until Enter or any other edit places it, Esc drops it.
 //   - Draw on Top (same panel): layers, other images of the strip's size drawn over its frames (a new one, or one of
@@ -206,6 +207,7 @@ const paletteInput = $<HTMLInputElement>('palette-input');
 const viewZoomEl = $('view-zoom');
 const viewFitBtn = $<HTMLButtonElement>('view-fit');
 const mirrorBtn = $<HTMLButtonElement>('btn-mirror');
+const flipBtn = $<HTMLButtonElement>('btn-flip');
 const drawTopBtn = $<HTMLButtonElement>('btn-draw-top');
 const onionBtn = $<HTMLButtonElement>('btn-onion');
 const layersEl = $('layers');
@@ -2027,6 +2029,7 @@ function setEditLayer(l: Layer | null): void {
   editLayer = l;
   renderLayers();
   renderMirrorButton();
+  renderFlipButton();
   redrawPixels();
 }
 
@@ -2212,6 +2215,48 @@ function mirrorFromOtherSide(): void {
 mirrorBtn.addEventListener('mousedown', (e) => e.preventDefault());
 mirrorBtn.addEventListener('click', mirrorFromOtherSide);
 
+// ---------- Flip the selected strip in place ----------
+
+function renderFlipButton(): void {
+  flipBtn.hidden = !pix || !selected;
+  if (!selected) return;
+  const surface = editLayer ? `layer "${editLayer.link.name}"` : 'the sheet';
+  flipBtn.disabled = !!editLayer && !editLayer.pix;
+  flipBtn.title = `Flip every frame of ${selected.anim.name} · ${selected.dir} left-right, in place, on ${surface}` +
+    (data?.pivot ? ' (around the pivot, so the feet stay put)' : ' (around the frame centre)') + '. Undoable.';
+}
+
+/** Mirrors every frame of the selected strip horizontally on the edited surface (one undo step). */
+function flipStrip(): void {
+  if (!selected || !pix || drag || (editLayer && !editLayer.pix)) return;
+  stop();
+  placeFloating();
+  const strip = selected.strip;
+  // Around the pivot column (feet stay on the pivot) or the frame centre without one
+  const px = data?.pivot ? data.pivot.x : null;
+  const befores: { r: Rect; before: Uint8ClampedArray }[] = [];
+  for (let i = 0; i < strip.frames; i++) {
+    const r = editFrameRect(i);
+    const before = readRect(r);
+    befores.push({ r, before });
+    const out = new Uint8ClampedArray(before.length);
+    for (let y = 0; y < r.h; y++) {
+      for (let x = 0; x < r.w; x++) {
+        const tx = px === null ? r.w - 1 - x : 2 * px - x;
+        if (tx < 0 || tx >= r.w) continue;
+        const si = (y * r.w + x) * 4;
+        out.set(before.subarray(si, si + 4), (y * r.w + tx) * 4);
+      }
+    }
+    writeRect(r, out);
+  }
+  pushPatch(`Flip ${selected.anim.name} · ${selected.dir}`, befores);
+  redrawPixels();
+}
+
+flipBtn.addEventListener('mousedown', (e) => e.preventDefault());
+flipBtn.addEventListener('click', flipStrip);
+
 /** Opacity of the onion skin (the previous frame over the current one). */
 const ONION_ALPHA = 0.35;
 
@@ -2231,6 +2276,7 @@ onionBtn.addEventListener('click', () => {
 
 function renderInfo(): void {
   renderMirrorButton();
+  renderFlipButton();
   renderOnionButton();
   if (!pix) {
     infoEl.innerHTML = `<div class="info-empty">${sheetUrl ? 'Loading…' : 'No spritesheet open.'}</div>`;
