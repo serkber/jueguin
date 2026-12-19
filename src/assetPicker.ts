@@ -42,6 +42,8 @@ export interface AssetPickRequest {
   title?: string;
   /** Never ask for a tileset area: any image is accepted as it is (e.g. the Sprite editor opening a spritesheet). */
   noArea?: boolean;
+  /** Only list (and accept) the images `test` accepts; `label` says which (shown under the title). */
+  only?: { test: (item: AssetItem) => boolean; label: string };
 }
 
 const STYLE_ID = 'asset-picker-style';
@@ -193,7 +195,7 @@ async function runPicker(req: AssetPickRequest): Promise<AssetPickResult | null>
       btnAccept.textContent = 'Accept';
     } else {
       selMeta.textContent = `${selected.id} · ${selected.width}×${selected.height}px${selected.gridHint ? ` · ${selected.gridHint.layout}` : ''}${tileset ? ' · tileset' : ''}`;
-      btnAccept.disabled = selected.type !== 'image';
+      btnAccept.disabled = selected.type !== 'image' || (!!req.only && !req.only.test(selected));
       btnAccept.textContent = tileset ? 'Accept · pick area →' : 'Accept';
     }
   };
@@ -204,7 +206,7 @@ async function runPicker(req: AssetPickRequest): Promise<AssetPickResult | null>
     area = null;
     stepEl.textContent = '1 / texture';
     titleEl.innerHTML = req.title ? esc(req.title) : `Select the texture for entity <b>${esc(req.entityName)}</b>`;
-    subEl.textContent = req.noArea ? '' : 'Tilesets ask for the entity\'s area next.';
+    subEl.textContent = req.only?.label ?? (req.noArea ? '' : 'Tilesets ask for the entity\'s area next.');
     btnBack.style.display = 'none';
     bodyEl.innerHTML = '';
     const filters = document.createElement('div');
@@ -258,7 +260,9 @@ async function runPicker(req: AssetPickRequest): Promise<AssetPickResult | null>
     },
   });
 
+  browser.setItemFilter(req.only?.test ?? null);
   selected = req.currentUrl ? browser.selectByUrl(req.currentUrl) : null;
+  if (selected && req.only && !req.only.test(selected)) selected = null;
   if (!selected) browser.setSelected(null);
 
   btnBack.addEventListener('click', showAssetStep);
@@ -302,6 +306,7 @@ async function runPicker(req: AssetPickRequest): Promise<AssetPickResult | null>
   window.removeEventListener('keyup', onKeyUp, true);
   (area as AreaSelector | null)?.destroy();
   // Detach the shared browser before removing the popup so it can be reused next time
+  browser.setItemFilter(null);
   browser.filtersEl.remove();
   browser.gridHostEl.remove();
   overlay.remove();

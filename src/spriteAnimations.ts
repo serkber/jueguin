@@ -14,7 +14,9 @@
 //     "meta": { ... }                        // free text (description, source), kept as is
 //   }
 // A strip starts at (x, y) px and its frames go across (axis "row", default) or down (axis "col"); "w" / "h" override
-// the cell size for that strip.
+// the cell size for that strip. "layers" (optional): other images of the strip's size drawn on top of it, e.g. a
+// pickaxe painted over the hero's dig frames (`[{ "name": "pickaxe", "image": "/library/.../hero_dig_down_pickaxe.png" }]`;
+// the Sprite editor's Draw on Top; the game doesn't draw them yet).
 //
 // Also read: the PixelLab-style export (`spritesheet.cell_size` + `spritesheet.rows[]` of `type: "rotations"` /
 // `type: "animation"` rows, e.g. public/library/custom/animals/boar/boar.json), turned into the same model.
@@ -41,6 +43,15 @@ export interface SpriteStrip {
   frames: number;
   /** Frames go across (`row`) or down (`col`). */
   axis: 'row' | 'col';
+  /** Images of the strip's size drawn on top of it (Draw on Top in the Sprite editor). */
+  layers?: SpriteLayerLink[];
+}
+
+/** A layer of a strip: another spritesheet image, exactly the strip's size, frame (0, 0) on the strip's first frame. */
+export interface SpriteLayerLink {
+  name: string;
+  /** Image URL (root path, e.g. /library/jueguin/characters/hero/hero_dig_down_pickaxe.png). */
+  image: string;
 }
 
 export interface SpriteAnimation {
@@ -125,6 +136,19 @@ function parseFrameMs(v: unknown): number | number[] {
   return Math.max(0, Math.round(num(v, DEFAULT_FRAME_MS)));
 }
 
+function parseLayers(v: unknown): SpriteLayerLink[] {
+  if (!Array.isArray(v)) return [];
+  const out: SpriteLayerLink[] = [];
+  for (const l of v) {
+    const lj = obj(l);
+    if (!lj || typeof lj.image !== 'string' || !lj.image.trim()) continue;
+    const image = lj.image.trim();
+    const name = typeof lj.name === 'string' && lj.name.trim() ? lj.name.trim() : image.split('/').pop()!.replace(/\.[^.]+$/, '');
+    out.push({ name, image });
+  }
+  return out;
+}
+
 function parseNative(json: Record<string, unknown>, imageName: string): SpriteSheetData {
   const cellJ = obj(json.cell);
   const cell = { w: Math.max(1, Math.round(num(cellJ?.w, 16))), h: Math.max(1, Math.round(num(cellJ?.h, 16))) };
@@ -147,6 +171,8 @@ function parseNative(json: Record<string, unknown>, imageName: string): SpriteSh
         frames: Math.max(1, Math.round(num(sj.frames, 1))),
         axis: sj.axis === 'col' ? 'col' : 'row',
       };
+      const layers = parseLayers(sj.layers);
+      if (layers.length) directions[dir]!.layers = layers;
     }
     animations.push({
       name: typeof aj.name === 'string' && aj.name.trim() ? aj.name.trim() : `anim${animations.length + 1}`,
@@ -231,6 +257,7 @@ export function serializeSpriteSheetData(data: SpriteSheetData): Record<string, 
           ...(s.w !== data.cell.w ? { w: s.w } : {}),
           ...(s.h !== data.cell.h ? { h: s.h } : {}),
           ...(s.axis === 'col' ? { axis: 'col' } : {}),
+          ...(s.layers?.length ? { layers: s.layers.map((l) => ({ name: l.name, image: l.image })) } : {}),
         }];
       })),
     })),

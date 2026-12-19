@@ -189,8 +189,9 @@ export async function handleProjectApi(
       }
 
       // POST { path: 'library/<...>.png', png: base64, data: object, register?: { fromUrl } }: a spritesheet and its
-      // animation sidecar (<name>.json, src/spriteAnimations.ts) from the Sprite editor. `register` (Save as) adds the
-      // new image to public/library/catalog.json, copying the catalog entry of the sheet it was made from.
+      // animation sidecar (<name>.json, src/spriteAnimations.ts) from the Sprite editor. `register` (Save as, a new
+      // layer) adds the new image to public/library/catalog.json, copying the catalog entry of the sheet it was made
+      // from. `dataOnly: true` (no png) writes only the sidecar JSON.
       case 'sprite-sheet': {
         if (method !== 'POST') return fail(405, 'Use POST.');
         const parsed = JSON.parse(body);
@@ -198,9 +199,13 @@ export async function handleProjectApi(
         if (!/^library\/[A-Za-z0-9_\-./ ]+\.png$/.test(path) || path.split('/').some((p) => p === '..' || p === '.' || !p)) {
           return fail(400, `Invalid sheet path '${path}' (expected library/<folders>/<name>.png).`);
         }
-        if (typeof parsed.png !== 'string' || !parsed.data || typeof parsed.data !== 'object') {
-          return fail(400, 'Expected { path, png: base64, data: object }.');
+        if (!parsed.data || typeof parsed.data !== 'object') return fail(400, 'Expected { path, png: base64, data: object }.');
+        if (parsed.dataOnly === true) {
+          // Only the animation JSON (e.g. the sheet's layer links changed, its pixels are left as they are on disk)
+          await pfs.writeText(`public/${path.replace(/\.png$/, '.json')}`, `${formatJson(parsed.data)}\n`);
+          return ok({ path: `public/${path.replace(/\.png$/, '.json')}` });
         }
+        if (typeof parsed.png !== 'string') return fail(400, 'Expected { path, png: base64, data: object }.');
         const bytes = base64ToBytes(parsed.png);
         await pfs.writeBytes(`public/${path}`, bytes);
         await pfs.writeText(`public/${path.replace(/\.png$/, '.json')}`, `${formatJson(parsed.data)}\n`);

@@ -13,6 +13,9 @@
 //     to select it, a second click picks the frame under the cursor.
 //   - Same dock, lower half (Animation): the selected strip's data; for a left / right strip, a button that replaces it
 //     with a mirrored copy of the other side (around the pivot).
+//   - Draw on Top (same panel): layers, other images of the strip's size drawn over its frames (a new one, or one of
+//     the catalog of that size). The Layers list picks what the tools paint on (Base sheet or one layer); each layer
+//     has its own Save, and removing one only drops the link (the strip's `layers` in the sheet's JSON).
 //   - Centre: the selected strip's current frame, large; frame stepping and playback below it. With "All frames" on,
 //     every frame of the strip is drawn on top of the others (additive, each at the chosen intensity) and selecting,
 //     moving and deleting act on the same pixels of every frame.
@@ -30,6 +33,7 @@ import { installDraftGuard, readDraft, writeDraft } from './editorDrafts';
 import { installGlobalErrorHandlers, reportError } from './errorOverlay';
 import { isTextEditing } from './undoHistory';
 import { mountTopbar, setTopbarDirty } from './topbar';
+import { askLayerSource } from './spriteLayerDialog';
 import {
   frameDuration,
   frameRect,
@@ -40,6 +44,7 @@ import {
   spriteDataUrl,
   stripRect,
   type SpriteClip,
+  type SpriteLayerLink,
   type SpriteSheetData,
 } from './spriteAnimations';
 
@@ -119,10 +124,39 @@ let loadToken = 0;
 let sel: Uint8Array | null = null;
 let selW = 0, selH = 0;
 
+/**
+ * A layer of a strip (Draw on Top): another image of the strip's size, drawn over its frames. `link` is the entry in
+ * the strip's `layers` (part of the sheet's JSON); the pixels live in their own canvas, like the sheet's.
+ */
+interface Layer {
+  link: SpriteLayerLink;
+  clip: SpriteClip;
+  canvas: HTMLCanvasElement;
+  ctx: CanvasRenderingContext2D;
+  /** null while loading, or when the image is missing / of another size (`status`). */
+  pix: ImageData | null;
+  status: 'loading' | 'ok' | 'missing' | 'size';
+  visible: boolean;
+  /** Like the sheet's version / savedVersion (-1: not on disk as it is, e.g. a new layer). */
+  version: number;
+  savedVersion: number;
+  /** The image's own sidecar JSON when it had one (kept as is on save), else null (one is generated). */
+  fileJson: Record<string, unknown> | null;
+  /** The image exists on disk (false for a new layer until its first save). */
+  onDisk: boolean;
+}
+let layers: Layer[] = [];
+/** The layer the tools paint on (null: the sheet itself). */
+let editLayer: Layer | null = null;
+/** The sheet's layer links as on disk (JSON of every strip's `layers`), to tell when the sheet's JSON is unsaved. */
+let savedLinks = '';
+
 interface SelSnap { mask: Uint8Array | null; w: number; h: number }
 interface UndoPatch {
   id: number;
   label: string;
+  /** Where the rects are: a layer, or null for the sheet. */
+  surface: Layer | null;
   rects: { r: Rect; before: Uint8ClampedArray; after: Uint8ClampedArray }[];
   /** Selection before / after the step (selection-only steps have no rects). */
   sel?: { before: SelSnap; after: SelSnap };
@@ -164,6 +198,8 @@ const paletteInput = $<HTMLInputElement>('palette-input');
 const viewZoomEl = $('view-zoom');
 const viewFitBtn = $<HTMLButtonElement>('view-fit');
 const mirrorBtn = $<HTMLButtonElement>('btn-mirror');
+const drawTopBtn = $<HTMLButtonElement>('btn-draw-top');
+const layersEl = $('layers');
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 const noFocus = (b: HTMLElement) => b.addEventListener('mousedown', (e) => e.preventDefault());
@@ -196,7 +232,11 @@ btnSave.addEventListener('click', () => void save());
 btnSaveAs.addEventListener('click', () => void saveAs());
 btnDiscard.addEventListener('click', () => void discard());
 
-const isDirty = () => version !== savedVersion;
+const linksJson = () => JSON.stringify(clips.map((c) => c.strip.layers ?? []));
+const layerDirty = (l: Layer) => l.version !== l.savedVersion;
+/** The sheet itself: its pixels or its JSON (layer links). */
+const sheetDirty = () => version !== savedVersion || (!!pix && linksJson() !== savedLinks);
+const isDirty = () => sheetDirty() || layers.some(layerDirty);
 
 function refreshDirty(): void {
   const dirty = isDirty();
@@ -209,6 +249,7 @@ function refreshDirty(): void {
   savePill.textContent = !pix ? '' : saving ? 'Saving…' : dirty ? 'Unsaved *' : 'Saved';
   setTopbarDirty(dirty);
   scheduleDraft();
+  renderLayers();
 }
 
 // ---------- Docks (collapse + F1 / F4 + resize handles) ----------
@@ -232,14 +273,23 @@ installDockResizers(undefined, DOCK_SIZES_KEY);
 
 // ---------- Drafts (unsaved pixels survive moving between editor pages) ----------
 
-interface SpritesDraft { url: string; png: string; data: Record<string, unknown> | null }
+interface SpritesDraft {
+  url: string;
+  png: string;
+  data: Record<string, unknown> | null;
+  /** Unsaved layers' pixels, by image URL. */
+  layers?: { image: string; png: string }[];
+}
 let draftTimer = 0;
 
 function storeDraft(): boolean {
   clearTimeout(draftTimer);
   if (!pix) return true;  // still loading: keep whatever draft there is
   if (!isDirty()) return writeDraft('sprites', null);
-  const draft: SpritesDraft = { url: sheetUrl, png: src.toDataURL('image/png'), data: data ? serializeSpriteSheetData(data) : null };
+  const draft: SpritesDraft = {
+    url: sheetUrl, png: src.toDataURL('image/png'), data: data ? serializeSpriteSheetData(data) : null,
+    layers: layers.filter((l) => l.pix && layerDirty(l)).map((l) => ({ image: l.link.image, png: l.canvas.toDataURL('image/png') })),
+  };
   return writeDraft('sprites', draft);
 }
 function scheduleDraft(): void {
@@ -275,6 +325,9 @@ async function openSheet(url: string, opts: { restoreDraft?: boolean } = {}): Pr
   pix = null;
   data = null;
   clips = [];
+  layers = [];
+  editLayer = null;
+  savedLinks = '';
   selected = null;
   hovered = null;
   frame = 0;
@@ -311,9 +364,76 @@ async function openSheet(url: string, opts: { restoreDraft?: boolean } = {}): Pr
   data = sheetData;
   clips = data ? spriteClips(data) : [];
   selected = clips[0] ?? null;
+  savedLinks = linksJson();
   if (useDraft) savedVersion = -1;  // restored unsaved pixels: dirty until saved or discarded
+  loadLayers(token, useDraft?.layers ?? []);
   refreshAll();
   refreshDirty();
+}
+
+function makeLayer(link: SpriteLayerLink, clip: SpriteClip): Layer {
+  const canvas = document.createElement('canvas');
+  const r = stripRect(clip.strip);
+  canvas.width = r.w;
+  canvas.height = r.h;
+  return {
+    link, clip, canvas, ctx: canvas.getContext('2d', { willReadFrequently: true })!, pix: null, status: 'loading',
+    visible: true, version: 0, savedVersion: 0, fileJson: null, onDisk: true,
+  };
+}
+
+/** Loads one layer's image into its canvas (or a draft's unsaved pixels); a wrong size keeps it unusable. */
+async function fillLayer(l: Layer, imageUrl: string): Promise<boolean> {
+  let img: HTMLImageElement;
+  try {
+    img = await loadImage(imageUrl);
+  } catch {
+    l.status = 'missing';
+    return false;
+  }
+  if (img.width !== l.canvas.width || img.height !== l.canvas.height) {
+    l.status = 'size';
+    return false;
+  }
+  l.ctx.clearRect(0, 0, l.canvas.width, l.canvas.height);
+  l.ctx.drawImage(img, 0, 0);
+  l.pix = l.ctx.getImageData(0, 0, l.canvas.width, l.canvas.height);
+  l.status = 'ok';
+  return true;
+}
+
+/** The image's own sidecar JSON, raw (kept when the layer is saved), or null. */
+async function readLayerJson(imageUrl: string): Promise<Record<string, unknown> | null> {
+  try {
+    const resp = await fetch(spriteDataUrl(imageUrl), { cache: 'no-store' });
+    if (!resp.ok) return null;
+    const j = await resp.json();
+    return j && typeof j === 'object' && !Array.isArray(j) ? j as Record<string, unknown> : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Creates and loads the layers every strip links to (after a sheet was opened). */
+function loadLayers(token: number, drafts: { image: string; png: string }[]): void {
+  for (const clip of clips) {
+    for (const link of clip.strip.layers ?? []) {
+      const l = makeLayer(link, clip);
+      layers.push(l);
+      const draft = drafts.find((d) => d.image === link.image);
+      void (async () => {
+        const [okFill, json] = await Promise.all([
+          fillLayer(l, draft ? draft.png : `${link.image}${link.image.includes('?') ? '&' : '?'}v=${Date.now()}`),
+          readLayerJson(link.image),
+        ]);
+        if (token !== loadToken) return;
+        l.fileJson = json;
+        if (okFill && draft) l.savedVersion = -1;
+        redrawPixels();
+        refreshDirty();
+      })();
+    }
+  }
 }
 
 function sheetPath(url: string): string | null {
@@ -321,8 +441,8 @@ function sheetPath(url: string): string | null {
   return /^library\/.+\.png$/i.test(path) ? decodeURIComponent(path) : null;
 }
 
-async function pngBase64(): Promise<string> {
-  const blob = await new Promise<Blob | null>((res) => src.toBlob(res, 'image/png'));
+async function pngBase64(canvas: HTMLCanvasElement = src): Promise<string> {
+  const blob = await new Promise<Blob | null>((res) => canvas.toBlob(res, 'image/png'));
   if (!blob) throw new Error('Could not encode the PNG.');
   const bytes = new Uint8Array(await blob.arrayBuffer());
   let bin = '';
@@ -335,7 +455,8 @@ function fileData(imageName: string): Record<string, unknown> {
   return { format: 'jueguin-sprite', version: 1, image: imageName, cell: { w: src.width, h: src.height }, animations: [] };
 }
 
-async function writeSheet(url: string, register: boolean): Promise<boolean> {
+/** POSTs a sheet (or only its JSON) to the save API; false (error reported) when it failed. */
+async function postSheet(url: string, body: () => Promise<Record<string, unknown>>): Promise<boolean> {
   const path = sheetPath(url);
   if (!path || !pix) {
     reportError('Sprites', `Only sheets in public/library can be saved (${url}).`);
@@ -344,12 +465,9 @@ async function writeSheet(url: string, register: boolean): Promise<boolean> {
   saving = true;
   refreshDirty();
   try {
-    const body = {
-      path, png: await pngBase64(), data: fileData(path.split('/').pop()!),
-      width: src.width, height: src.height,
-      ...(register ? { register: { fromUrl: sheetUrl } } : {}),
-    };
-    const resp = await fetch('/__api/sprite-sheet', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const resp = await fetch('/__api/sprite-sheet', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path, ...await body() }),
+    });
     const out = await resp.json().catch(() => ({}));
     if (!resp.ok || !out.ok) throw new Error(out.error ?? `HTTP ${resp.status}`);
     return true;
@@ -362,12 +480,79 @@ async function writeSheet(url: string, register: boolean): Promise<boolean> {
   }
 }
 
+async function writeSheet(url: string, register: boolean): Promise<boolean> {
+  const name = url.split('/').pop()!;
+  return postSheet(url, async () => ({
+    png: await pngBase64(), data: fileData(decodeURIComponent(name)), width: src.width, height: src.height,
+    ...(register ? { register: { fromUrl: sheetUrl } } : {}),
+  }));
+}
+
+/** Writes only the sheet's JSON (its layer links), leaving its pixels on disk as they are. */
+async function writeSheetJson(): Promise<boolean> {
+  const name = sheetUrl.split('/').pop()!;
+  if (!await postSheet(sheetUrl, async () => ({ dataOnly: true, data: fileData(decodeURIComponent(name)) }))) return false;
+  savedLinks = linksJson();
+  writeDraftIfClean();
+  refreshDirty();
+  return true;
+}
+
+/** The sidecar JSON a layer image gets: one animation (the strip's), its frames from (0, 0). */
+function layerFileData(l: Layer): Record<string, unknown> {
+  const fileName = decodeURIComponent(l.link.image.split('/').pop()!);
+  if (l.fileJson) return { ...l.fileJson, image: fileName };
+  const { anim, dir, strip } = l.clip;
+  return serializeSpriteSheetData({
+    image: fileName,
+    cell: { w: strip.w, h: strip.h },
+    pivot: data?.pivot,
+    animations: [{
+      name: anim.name, loop: anim.loop, frameMs: Array.isArray(anim.frameMs) ? [...anim.frameMs] : anim.frameMs,
+      directions: { [dir]: { x: 0, y: 0, w: strip.w, h: strip.h, frames: strip.frames, axis: strip.axis } },
+    }],
+    meta: { layerOf: { sheet: sheetUrl, animation: anim.name, direction: dir, name: l.link.name } },
+    source: 'native',
+  });
+}
+
+/** Writes a layer's PNG + JSON (a new one is added to the catalog as a copy of the sheet's entry). */
+async function writeLayer(l: Layer): Promise<boolean> {
+  if (!l.pix) return false;
+  const ok = await postSheet(l.link.image, async () => ({
+    png: await pngBase64(l.canvas), data: layerFileData(l), width: l.canvas.width, height: l.canvas.height,
+    register: { fromUrl: sheetUrl },
+  }));
+  if (ok) {
+    l.savedVersion = l.version;
+    l.fileJson ??= layerFileData(l);
+    l.onDisk = true;
+  }
+  return ok;
+}
+
+/** Drops the draft once nothing is unsaved. */
+function writeDraftIfClean(): void {
+  if (!isDirty()) writeDraft('sprites', null);
+}
+
+/** A layer's Save: its file, and the sheet's JSON too when the link isn't on disk yet. */
+async function saveLayer(l: Layer): Promise<void> {
+  if (saving || !await writeLayer(l)) return;
+  if (linksJson() !== savedLinks) await writeSheetJson();
+  writeDraftIfClean();
+  refreshDirty();
+}
+
+/** Save (Ctrl+S): every unsaved layer, then the sheet (pixels + JSON). */
 async function save(): Promise<void> {
   if (!pix || saving) return;
+  for (const l of layers) if (l.pix && layerDirty(l) && !await writeLayer(l)) return;
   if (await writeSheet(sheetUrl, false)) {
     savedVersion = version;
+    savedLinks = linksJson();
     if (data) data.image = sheetUrl.split('/').pop()!;
-    writeDraft('sprites', null);
+    writeDraftIfClean();
     refreshDirty();
   }
 }
@@ -392,7 +577,8 @@ async function saveAs(): Promise<void> {
     sheetNameEl.textContent = `${name}.png`;
     if (data) data.image = `${name}.png`;
     savedVersion = version;
-    writeDraft('sprites', null);
+    savedLinks = linksJson();
+    writeDraftIfClean();
     refreshDirty();
   }
 }
@@ -406,20 +592,32 @@ async function discard(): Promise<void> {
 
 // ---------- Pixels & undo ----------
 
-function readRect(r: Rect): Uint8ClampedArray {
+/** Pixels / canvas the tools edit: the open layer's, or the sheet's. */
+const surfacePix = (s: Layer | null = editLayer) => (s ? s.pix! : pix!);
+const surfaceCtx = (s: Layer | null = editLayer) => (s ? s.ctx : srcCtx);
+
+/** Rect of frame `i` of the selected strip on the edited surface (a layer starts at the strip's first frame). */
+function editFrameRect(i: number): Rect {
+  const r = frameRect(selected!.strip, i);
+  return editLayer ? { ...r, x: r.x - selected!.strip.x, y: r.y - selected!.strip.y } : r;
+}
+
+function readRect(r: Rect, s: Layer | null = editLayer): Uint8ClampedArray {
+  const img = surfacePix(s);
   const out = new Uint8ClampedArray(r.w * r.h * 4);
   for (let y = 0; y < r.h; y++) {
-    const s = ((r.y + y) * pix!.width + r.x) * 4;
-    out.set(pix!.data.subarray(s, s + r.w * 4), y * r.w * 4);
+    const o = ((r.y + y) * img.width + r.x) * 4;
+    out.set(img.data.subarray(o, o + r.w * 4), y * r.w * 4);
   }
   return out;
 }
 
-function writeRect(r: Rect, buf: Uint8ClampedArray): void {
+function writeRect(r: Rect, buf: Uint8ClampedArray, s: Layer | null = editLayer): void {
+  const img = surfacePix(s);
   for (let y = 0; y < r.h; y++) {
-    pix!.data.set(buf.subarray(y * r.w * 4, (y + 1) * r.w * 4), ((r.y + y) * pix!.width + r.x) * 4);
+    img.data.set(buf.subarray(y * r.w * 4, (y + 1) * r.w * 4), ((r.y + y) * img.width + r.x) * 4);
   }
-  srcCtx.putImageData(pix!, 0, 0, r.x, r.y, r.w, r.h);
+  surfaceCtx(s).putImageData(img, 0, 0, r.x, r.y, r.w, r.h);
 }
 
 function snapSel(): SelSnap {
@@ -440,10 +638,15 @@ function restoreSel(s: SelSnap): void {
   selEdges = null;
 }
 
-/** Id of the newest undo step that changed pixels (0 = none). */
-function pixelVersion(): number {
-  for (let i = undoStack.length - 1; i >= 0; i--) if (undoStack[i].rects.length) return undoStack[i].id;
+/** Id of the newest undo step that changed pixels of a surface (0 = none). */
+function pixelVersion(s: Layer | null): number {
+  for (let i = undoStack.length - 1; i >= 0; i--) if (undoStack[i].rects.length && undoStack[i].surface === s) return undoStack[i].id;
   return 0;
+}
+
+function refreshVersions(): void {
+  version = pixelVersion(null);
+  for (const l of layers) l.version = pixelVersion(l);
 }
 
 /** Records an edit of `rects` already written to the pixels (`before` = their content before it) and / or a selection
@@ -455,21 +658,24 @@ function pushPatch(label: string, rects: { r: Rect; before: Uint8ClampedArray }[
   const selAfter = selBefore ? snapSel() : null;
   const selChange = selBefore && selAfter && !sameSel(selBefore, selAfter) ? { before: selBefore, after: selAfter } : undefined;
   if (!changed.length && !selChange) return;
-  const patch: UndoPatch = { id: ++patchSeq, label, rects: changed, sel: selChange };
+  const patch: UndoPatch = { id: ++patchSeq, label, surface: editLayer, rects: changed, sel: selChange };
   undoStack.push(patch);
   if (undoStack.length > UNDO_LIMIT) undoStack.shift();
   redoStack.length = 0;
-  if (changed.length) version = patch.id;
+  if (changed.length) {
+    if (editLayer) editLayer.version = patch.id;
+    else version = patch.id;
+  }
   refreshDirty();
 }
 
 function undo(): void {
   const p = undoStack.pop();
   if (!p || !pix) return;
-  for (const { r, before } of p.rects) writeRect(r, before);
+  for (const { r, before } of p.rects) writeRect(r, before, p.surface);
   if (p.sel) restoreSel(p.sel.before);
   redoStack.push(p);
-  version = pixelVersion();
+  refreshVersions();
   refreshDirty();
   redrawPixels();
 }
@@ -477,10 +683,10 @@ function undo(): void {
 function redo(): void {
   const p = redoStack.pop();
   if (!p || !pix) return;
-  for (const { r, after } of p.rects) writeRect(r, after);
+  for (const { r, after } of p.rects) writeRect(r, after, p.surface);
   if (p.sel) restoreSel(p.sel.after);
   undoStack.push(p);
-  version = pixelVersion();
+  refreshVersions();
   refreshDirty();
   redrawPixels();
 }
@@ -488,8 +694,8 @@ function redo(): void {
 /** Frame rects the edit tools act on: every frame of the strip with "All frames" on, else the current one. */
 function targetRects(): Rect[] {
   if (!selected) return [];
-  if (!prefs.allFrames) return [frameRect(selected.strip, frame)];
-  return Array.from({ length: selected.strip.frames }, (_, i) => frameRect(selected!.strip, i));
+  if (!prefs.allFrames) return [editFrameRect(frame)];
+  return Array.from({ length: selected.strip.frames }, (_, i) => editFrameRect(i));
 }
 
 // ---------- Selection ----------
@@ -853,7 +1059,7 @@ function startMove(x: number, y: number): Extract<Drag, { kind: 'move' }> | null
   const { w, h } = frameSize();
   const mask = hasSelection() ? new Uint8Array(sel!) : new Uint8Array(w * h).fill(1);
   const rects = targetRects();
-  const before = rects.map(readRect);
+  const before = rects.map((r) => readRect(r));
   const lifted = before.map((b) => new Uint8ClampedArray(b));
   const base = before.map((b) => {
     const out = new Uint8ClampedArray(b);
@@ -917,7 +1123,7 @@ frameCanvas.addEventListener('pointerdown', (e) => {
     const rects = targetRects();
     const { w: fw, h: fh } = frameSize();
     const pt = { x: Math.floor(p.x), y: Math.floor(p.y) };
-    drag = { kind: 'pencil', rects, before: rects.map(readRect), last: pt, useSel: hasSelection() && selW === fw && selH === fh };
+    drag = { kind: 'pencil', rects, before: rects.map((r) => readRect(r)), last: pt, useSel: hasSelection() && selW === fw && selH === fh };
     paintStamp(drag, pt.x, pt.y);
     scheduleSheet();
   } else if (tool === 'move' && e.button === 0) {
@@ -1111,9 +1317,10 @@ function pickColor(p: { x: number; y: number }): void {
   const { w, h } = frameSize();
   const x = Math.floor(p.x), y = Math.floor(p.y);
   if (x < 0 || y < 0 || x >= w || y >= h) return;
-  const f = frameRect(selected.strip, frame);
-  const i = ((f.y + y) * pix.width + f.x + x) * 4;
-  const d = pix.data;
+  const f = editFrameRect(frame);
+  const img = surfacePix();
+  const i = ((f.y + y) * img.width + f.x + x) * 4;
+  const d = img.data;
   const c: Rgba = d[i + 3] === 0 ? [0, 0, 0, 0] : [d[i], d[i + 1], d[i + 2], d[i + 3]];
   const cur = prefs.palette[prefs.activeColor];
   if (cur.every((v, k) => v === c[k])) return;
@@ -1129,12 +1336,13 @@ function paintStamp(d: Extract<Drag, { kind: 'pencil' }>, cx: number, cy: number
   const size = prefs.pencilSize;
   const x0 = cx - Math.floor((size - 1) / 2), y0 = cy - Math.floor((size - 1) / 2);
   const c = prefs.palette[prefs.activeColor];
-  const px = pix.data;
+  const img = surfacePix();
+  const px = img.data;
   for (const r of d.rects) {
     for (let y = Math.max(0, y0); y < Math.min(h, y0 + size); y++) {
       for (let x = Math.max(0, x0); x < Math.min(w, x0 + size); x++) {
         if (d.useSel && !sel![y * w + x]) continue;
-        const i = ((r.y + y) * pix.width + r.x + x) * 4;
+        const i = ((r.y + y) * img.width + r.x + x) * 4;
         px[i] = c[0];
         px[i + 1] = c[1];
         px[i + 2] = c[2];
@@ -1143,7 +1351,7 @@ function paintStamp(d: Extract<Drag, { kind: 'pencil' }>, cx: number, cy: number
     }
     const dx = Math.max(0, x0), dy = Math.max(0, y0);
     const dw = Math.min(w, x0 + size) - dx, dh = Math.min(h, y0 + size) - dy;
-    if (dw > 0 && dh > 0) srcCtx.putImageData(pix, 0, 0, r.x + dx, r.y + dy, dw, dh);
+    if (dw > 0 && dh > 0) surfaceCtx().putImageData(img, 0, 0, r.x + dx, r.y + dy, dw, dh);
   }
 }
 
@@ -1230,6 +1438,7 @@ function select(clip: SpriteClip | null): void {
   stop();
   selected = clip;
   frame = 0;
+  if (editLayer && editLayer.clip !== clip) editLayer = null;  // a layer belongs to its strip
   // A selection drawn on frames of another size makes no sense on this strip
   if (sel && (!clip || clip.strip.w !== selW || clip.strip.h !== selH)) clearSelection(false);
   refreshAll();
@@ -1293,7 +1502,7 @@ frameBar.addEventListener('click', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (isTextEditing(e.target) || document.querySelector('.ap-overlay')) return;
+  if (isTextEditing(e.target) || document.querySelector('.ap-overlay, .sd-overlay')) return;
   const ctrl = e.ctrlKey || e.metaKey;
   const run = (fn: () => void) => { e.preventDefault(); fn(); };
   if (ctrl) {
@@ -1385,6 +1594,11 @@ function drawSheet(): void {
     }
   }
   ctx.drawImage(src, 0, 0, cssW, cssH);
+  for (const l of layers) {
+    if (!l.pix || !(l.visible || l === editLayer)) continue;
+    const s0 = l.clip.strip;
+    ctx.drawImage(l.canvas, s0.x * z, s0.y * z, l.canvas.width * z, l.canvas.height * z);
+  }
   if (!prefs.boxes && !prefs.cells && !selected) return;
 
   ctx.font = '600 11px -apple-system, "Segoe UI", Inter, sans-serif';
@@ -1523,6 +1737,166 @@ showCells.addEventListener('change', () => { prefs.cells = showCells.checked; sa
 
 // ---------- Bottom dock: the selected strip's data ----------
 
+// ---------- Layers (Draw on Top) ----------
+
+const fileOf = (url: string) => decodeURIComponent(url.split('/').pop() ?? url);
+
+function renderLayers(): void {
+  drawTopBtn.hidden = !pix || !selected;
+  drawTopBtn.disabled = saving || !data;
+  const list = selected ? layers.filter((l) => l.clip === selected) : [];
+  if (!pix || !selected || !list.length) {
+    layersEl.innerHTML = '';
+    layersEl.hidden = true;
+    return;
+  }
+  layersEl.hidden = false;
+  const statusText = (l: Layer) => l.status === 'loading' ? 'loading…'
+    : l.status === 'missing' ? 'image not found'
+    : l.status === 'size' ? `not ${l.canvas.width} × ${l.canvas.height} px`
+    : !l.onDisk ? 'new, not saved' : layerDirty(l) ? 'unsaved' : '';
+  const rows = list.map((l) => {
+    const i = layers.indexOf(l);
+    const dirty = l.pix && layerDirty(l);
+    const status = statusText(l);
+    return `<div class="layer-row${l === editLayer ? ' active' : ''}${l.pix ? '' : ' broken'}" data-layer="${i}"
+        title="${l.pix ? 'Click to paint on this layer' : 'This layer can\'t be edited'} · ${esc(l.link.image)}">
+      <button class="layer-eye${l.visible ? '' : ' off'}" data-act="eye" title="Show / hide this layer">${l.visible ? '&#9673;' : '&#9675;'}</button>
+      <span class="layer-text"><span class="layer-name">${esc(l.link.name)}${dirty ? ' *' : ''}</span>
+        <span class="layer-file">${esc(fileOf(l.link.image))}${status ? ` · <span class="${l.pix ? '' : 'layer-err'}">${esc(status)}</span>` : ''}</span></span>
+      <button class="dbg-btn mini${dirty ? ' dirty' : ''}" data-act="save" ${dirty && !saving ? '' : 'disabled'}
+        title="Save this layer's image (and the link in the sheet's JSON when it is new)">Save</button>
+      <button class="dbg-btn mini layer-del" data-act="delete" title="Remove this layer from the strip (a saved image stays on disk)">&#10005;</button>
+    </div>`;
+  }).join('');
+  layersEl.innerHTML = `<div class="layers-head">Layers <span class="layers-hint">click one to paint on it</span></div>
+    <div class="layer-row base${editLayer ? '' : ' active'}" data-layer="-1" title="Paint on the sheet itself">
+      <span class="layer-eye fixed">&#9673;</span>
+      <span class="layer-text"><span class="layer-name">Base sheet</span><span class="layer-file">${esc(fileOf(sheetUrl))}</span></span>
+    </div>${rows}`;
+}
+
+function setEditLayer(l: Layer | null): void {
+  if (drag || l === editLayer || (l && !l.pix)) return;
+  stop();
+  editLayer = l;
+  renderLayers();
+  renderMirrorButton();
+  redrawPixels();
+}
+
+function deleteLayer(l: Layer): void {
+  const target = `${l.clip.anim.name} · ${l.clip.dir}`;
+  const msg = l.onDisk
+    ? `Remove the layer "${l.link.name}" from ${target}?\n\nOnly the link goes (the sheet's JSON changes: Save to keep it); ` +
+      `${fileOf(l.link.image)} stays on disk.${l.pix && layerDirty(l) ? '\n\nIts unsaved pixels are lost.' : ''}`
+    : `Delete the new layer "${l.link.name}" of ${target}? It was never saved, so its pixels are lost.`;
+  if (!window.confirm(msg)) return;
+  const strip = l.clip.strip;
+  strip.layers = (strip.layers ?? []).filter((x) => x !== l.link);
+  if (!strip.layers.length) delete strip.layers;
+  layers = layers.filter((x) => x !== l);
+  if (editLayer === l) editLayer = null;
+  // Its undo steps can't be applied any more
+  const keep = (p: UndoPatch) => p.surface !== l;
+  const u = undoStack.filter(keep), r = redoStack.filter(keep);
+  undoStack.length = 0;
+  undoStack.push(...u);
+  redoStack.length = 0;
+  redoStack.push(...r);
+  refreshVersions();
+  writeDraftIfClean();
+  refreshAll();
+}
+
+/** Draw on Top: a new layer image for the selected strip, or an existing one of its size from the catalog. */
+async function drawOnTop(): Promise<void> {
+  if (!selected || !pix || !data || saving) return;
+  const clip = selected;
+  const r = stripRect(clip.strip);
+  const base = fileOf(sheetUrl).replace(/\.png$/i, '');
+  const slug = (v: string) => v.replace(/[^A-Za-z0-9_-]+/g, '-');
+  const fileFor = (name: string) => `${base}_${slug(clip.anim.name)}_${slug(clip.dir)}_${name}.png`;
+  const urlFor = (name: string) => sheetUrl.replace(/[^/]+$/, fileFor(name));
+  const taken = (url: string) => layers.some((l) => l.link.image === url);
+  let defName = 'layer';
+  for (let n = 2; taken(urlFor(defName)); n++) defName = `layer${n}`;
+  const choice = await askLayerSource({
+    target: `${clip.anim.name} · ${clip.dir}`, w: r.w, h: r.h, name: defName, fileFor,
+    validate: async (name) => {
+      if (!name) return 'Enter a name.';
+      if (!/^[A-Za-z0-9_-]+$/.test(name)) return 'Use only letters, digits, - and _.';
+      const url = urlFor(name);
+      if (taken(url)) return 'This strip already has that layer.';
+      const exists = await fetch(url, { method: 'HEAD', cache: 'no-store' }).then((res) => res.ok).catch(() => false);
+      return exists ? `${fileFor(name)} already exists: pick it with Use existing…, or choose another name.` : null;
+    },
+  });
+  if (!choice || selected !== clip) return;
+  let l: Layer;
+  if (choice.kind === 'new') {
+    l = makeLayer({ name: choice.name, image: urlFor(choice.name) }, clip);
+    l.pix = l.ctx.getImageData(0, 0, l.canvas.width, l.canvas.height);
+    l.status = 'ok';
+    l.savedVersion = -1;
+    l.onDisk = false;
+  } else {
+    const pick = await pickEntityTexture({
+      entityName: '', title: `Pick the layer to draw on top of ${clip.anim.name} · ${clip.dir}`, noArea: true, tile: 16,
+      only: {
+        test: (item) => item.type === 'image' && item.width === r.w && item.height === r.h && item.url !== sheetUrl,
+        label: `Only ${r.w} × ${r.h} px images (the strip's size)`,
+      },
+    });
+    if (!pick || selected !== clip) return;
+    if (taken(pick.item.url)) {
+      window.alert(`${fileOf(pick.item.url)} is already a layer of this strip.`);
+      return;
+    }
+    l = makeLayer({ name: fileOf(pick.item.url).replace(/\.[^.]+$/, ''), image: pick.item.url }, clip);
+    const [okFill, json] = await Promise.all([
+      fillLayer(l, `${pick.item.url}${pick.item.url.includes('?') ? '&' : '?'}v=${Date.now()}`), readLayerJson(pick.item.url),
+    ]);
+    if (!okFill) {
+      window.alert(l.status === 'size'
+        ? `${fileOf(pick.item.url)} isn't ${r.w} × ${r.h} px, the strip's size.`
+        : `Could not load ${pick.item.url}.`);
+      return;
+    }
+    l.fileJson = json;
+    if (selected !== clip || !pix) return;
+  }
+  clip.strip.layers = [...(clip.strip.layers ?? []), l.link];
+  layers.push(l);
+  editLayer = l;
+  refreshAll();
+}
+
+drawTopBtn.addEventListener('mousedown', (e) => e.preventDefault());
+drawTopBtn.addEventListener('click', () => void drawOnTop());
+layersEl.addEventListener('mousedown', (e) => {
+  if ((e.target as HTMLElement).closest('button')) e.preventDefault();
+});
+layersEl.addEventListener('click', (e) => {
+  const t = e.target as HTMLElement;
+  const row = t.closest<HTMLElement>('.layer-row');
+  if (!row) return;
+  const i = Number(row.dataset.layer);
+  const l = i >= 0 ? layers[i] : null;
+  const act = t.closest<HTMLElement>('[data-act]')?.dataset.act;
+  if (l && act === 'eye') {
+    l.visible = !l.visible;
+    renderLayers();
+    redrawPixels();
+  } else if (l && act === 'save') {
+    void saveLayer(l);
+  } else if (l && act === 'delete') {
+    deleteLayer(l);
+  } else if (!act) {
+    setEditLayer(l);
+  }
+});
+
 // ---------- Mirror left <-> right ----------
 
 /** For a left / right strip: the other side's strip of the same animation (null when there is none). */
@@ -1539,8 +1913,8 @@ function renderMirrorButton(): void {
   const from = selected.dir === 'left' ? 'right' : 'left';
   const srcClip = mirrorSource();
   mirrorBtn.textContent = `⇋ Mirror ${from} → ${selected.dir}`;
-  mirrorBtn.disabled = !srcClip;
-  mirrorBtn.title = srcClip
+  mirrorBtn.disabled = !srcClip || !!editLayer;
+  mirrorBtn.title = editLayer ? 'Mirrors the sheet\'s frames: select Base sheet in Layers first.' : srcClip
     ? `Replace every frame of ${selected.anim.name} · ${selected.dir} with ${from}'s frames flipped left-right` +
       (data?.pivot ? ' (around the pivot, so the feet stay put)' : ' (around the frame centre)') + '. Undoable.'
     : `${selected.anim.name} has no ${from} strip to mirror.`;
@@ -1549,7 +1923,7 @@ function renderMirrorButton(): void {
 /** Replaces the selected left / right strip with the other side's frames flipped horizontally (one undo step). */
 function mirrorFromOtherSide(): void {
   const srcClip = mirrorSource();
-  if (!srcClip || !selected || !pix) return;
+  if (!srcClip || !selected || !pix || editLayer) return;
   const to = selected;
   const a = srcClip.strip, b = to.strip;
   const n = Math.min(a.frames, b.frames);
@@ -1640,7 +2014,34 @@ function renderInfo(): void {
 // ---------- Centre: the current frame (or all of them), large ----------
 
 const layerCanvas = document.createElement('canvas');
+const composeCanvas = document.createElement('canvas');
 let antsOffset = 0;
+
+/** Layers of the selected strip drawn over it: the visible ones and the one being painted. */
+function shownLayers(): Layer[] {
+  return layers.filter((l) => l.clip === selected && l.pix && (l.visible || l === editLayer));
+}
+
+/** Rect of frame `i` inside a layer's image. */
+function layerFrameRect(l: Layer, i: number): Rect {
+  const r = frameRect(l.clip.strip, i);
+  return { ...r, x: r.x - l.clip.strip.x, y: r.y - l.clip.strip.y };
+}
+
+/** Frame `i` of the selected strip with its layers on top (for the All frames view). */
+function composeFrame(i: number, shown: Layer[]): HTMLCanvasElement {
+  const f = frameRect(selected!.strip, i);
+  composeCanvas.width = f.w;
+  composeCanvas.height = f.h;
+  const c = composeCanvas.getContext('2d')!;
+  c.clearRect(0, 0, f.w, f.h);
+  c.drawImage(src, f.x, f.y, f.w, f.h, 0, 0, f.w, f.h);
+  for (const l of shown) {
+    const lf = layerFrameRect(l, i);
+    c.drawImage(l.canvas, lf.x, lf.y, lf.w, lf.h, 0, 0, f.w, f.h);
+  }
+  return composeCanvas;
+}
 
 function drawFrame(): void {
   const rect = frameView.getBoundingClientRect();
@@ -1693,8 +2094,10 @@ function drawFrame(): void {
   }
   ctx.restore();
   ctx.imageSmoothingEnabled = false;
+  const shown = shownLayers();
   if (prefs.allFrames && selected.strip.frames > 1) {
-    // Every frame of the strip on top of each other, added together, each at the layer intensity
+    // Every frame of the strip on top of each other, added together, each at the layer intensity (each frame with
+    // its layers on top first)
     layerCanvas.width = f.w;
     layerCanvas.height = f.h;
     const lc = layerCanvas.getContext('2d')!;
@@ -1702,12 +2105,15 @@ function drawFrame(): void {
     lc.globalCompositeOperation = 'lighter';
     lc.globalAlpha = prefs.layerIntensity;
     for (let i = 0; i < selected.strip.frames; i++) {
-      const fi = frameRect(selected.strip, i);
-      lc.drawImage(src, fi.x, fi.y, fi.w, fi.h, 0, 0, f.w, f.h);
+      lc.drawImage(composeFrame(i, shown), 0, 0);
     }
     ctx.drawImage(layerCanvas, 0, 0, f.w, f.h, ox, oy, dw, dh);
   } else {
     ctx.drawImage(src, f.x, f.y, f.w, f.h, ox, oy, dw, dh);
+    for (const l of shown) {
+      const lf = layerFrameRect(l, frame);
+      ctx.drawImage(l.canvas, lf.x, lf.y, lf.w, lf.h, ox, oy, dw, dh);
+    }
   }
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.16)';
   ctx.lineWidth = 1;
@@ -1725,7 +2131,8 @@ function drawFrame(): void {
   drawSelectionOverlay(ctx, dpr);
   drawPencilCursor(ctx, dpr);
   frameTitle.textContent = selected.anim.name;
-  frameDir.textContent = prefs.allFrames ? `${selected.dir} · all ${selected.strip.frames} frames` : selected.dir;
+  frameDir.textContent = (prefs.allFrames ? `${selected.dir} · all ${selected.strip.frames} frames` : selected.dir) +
+    (editLayer ? ` · painting on layer ${editLayer.link.name}` : '');
 }
 
 function drawSelectionOverlay(ctx: CanvasRenderingContext2D, dpr: number): void {
