@@ -484,7 +484,13 @@ async function postSheet(url: string, body: () => Promise<Record<string, unknown
     if (!resp.ok || !out.ok) throw new Error(out.error ?? `HTTP ${resp.status}`);
     return true;
   } catch (err) {
-    reportError('Sprites', `Save failed: ${String(err)}`);
+    // Keep the unsaved pixels (sheet and layers) in this tab's draft right away, so a reload can't lose them
+    const kept = storeDraft();
+    const offline = err instanceof TypeError;
+    reportError('Sprites', offline
+      ? `Save failed: the dev server is not answering (${String(err)}). Start it again (npx.cmd vite --port 5173 --strictPort) and press Save: `
+        + (kept ? 'your changes stay in this tab and survive a reload.' : 'keep this tab open, your changes could not be stored as a draft.')
+      : `Save failed: ${String(err)}`);
     return false;
   } finally {
     saving = false;
