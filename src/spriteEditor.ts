@@ -33,6 +33,7 @@
 // and pans with the middle button.
 import './projectBoot';
 import { pickEntityTexture } from './assetPicker';
+import { forgetAssetCatalog } from './assetCatalog';
 import { installDockResizers } from './dockResize';
 import { installDockViewport } from './dockViewport';
 import { installDraftGuard, readDraft, writeDraft } from './editorDrafts';
@@ -524,6 +525,8 @@ async function postSheet(url: string, body: () => Promise<Record<string, unknown
     });
     const out = await resp.json().catch(() => ({}));
     if (!resp.ok || !out.ok) throw new Error(out.error ?? `HTTP ${resp.status}`);
+    // Save as / a new layer may have added it to catalog.json: Open… and the layer picker read it again
+    forgetAssetCatalog();
     return true;
   } catch (err) {
     // Keep the unsaved pixels (sheet and layers) in this tab's draft right away, so a reload can't lose them

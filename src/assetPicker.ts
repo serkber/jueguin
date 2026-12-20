@@ -124,6 +124,8 @@ function esc(s: string): string {
 
 /** One picker per page; the asset grid is built once and kept between openings. */
 let browser: AssetBrowser | null = null;
+/** The catalog `browser` lists (a reloaded catalog gets a new browser). */
+let browserCatalog: object | null = null;
 let openPromise: Promise<AssetPickResult | null> | null = null;
 
 /** Opens the picker; resolves with the choice, or null when cancelled. */
@@ -246,7 +248,9 @@ async function runPicker(req: AssetPickRequest): Promise<AssetPickResult | null>
     }
   };
 
+  if (browserCatalog !== catalog) browser = null;
   browser ??= new AssetBrowser(catalog, { types: ['image'], storageKey: 'jueguin.scene.assetPicker.v1' });
+  browserCatalog = catalog;
   // Re-bind the callbacks to this opening (the browser outlives it)
   browser.setCallbacks({
     onSelect: (item) => {

@@ -71,10 +71,16 @@ export function loadedAssetCatalog(): LoadedCatalog | null {
   return loaded;
 }
 
+/** Makes the next `loadAssetCatalog()` read catalog.json again (after a page added entries to it, e.g. Save as). */
+export function forgetAssetCatalog(): void {
+  loading = null;
+  loaded = null;
+}
+
 /** Loads catalog.json once per page (later calls share the same promise) and applies the saved grid overrides. */
 export function loadAssetCatalog(): Promise<LoadedCatalog> {
   loading ??= (async () => {
-    const resp = await fetch('/library/catalog.json');
+    const resp = await fetch('/library/catalog.json', { cache: 'no-store' });
     if (!resp.ok) throw new Error(`Failed to load /library/catalog.json (HTTP ${resp.status}). Run: npm.cmd run assets:fetch`);
     const catalog: CatalogData = await resp.json();
 
