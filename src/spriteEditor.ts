@@ -4,8 +4,7 @@
 //     textures), Save (Ctrl+S), Save as..., Discard.
 //   - Left strip, Tools: Select (Rectangle M, Mask B: paint the selection, Lasso L), Draw (Pencil P, Line U), Edit (Move V).
 //   - Palette: a floating window over the centre (drag it by its title) with 6 colour slots; left click on a slot makes
-//     it the Pencil's colour, right click changes it (colour picker). The mouse wheel over the frame cycles them
-//     (Pencil); on the frame, the left button paints with the active one, the right button picks the colour under the
+//     it the Pencil's colour, right click changes it (colour picker); on the frame, the left button paints with the active one, the right button picks the colour under the
 //     cursor into it.
 //   - Tool options bar (top of the centre): changes with the tool (selection mode, brush size / shape, All frames and
 //     its layer intensity...).
@@ -26,7 +25,7 @@
 // Pixels: the whole sheet is one ImageData (the source of truth) mirrored into an offscreen canvas for drawing; a frame
 // is just a rect of it, so no per-frame textures are needed. Undo stores the changed rects (before / after), not
 // whole-sheet snapshots; selection changes are undo steps too. The selection is a mask in frame-local pixels, shared
-// by every frame of the strip. The frame view zooms with Ctrl + wheel (toward the cursor; the page itself never zooms)
+// by every frame of the strip. The frame view zooms with the mouse wheel (toward the cursor; the page itself never zooms)
 // and pans with the middle button.
 import './projectBoot';
 import { pickEntityTexture } from './assetPicker';
@@ -1059,7 +1058,7 @@ function renderOptions(): void {
     html += `<span class="opt-group"><span class="opt-lbl">Size</span>
         <input type="range" min="1" max="16" step="1" value="${prefs.pencilSize}" data-opt="pencilSize" /></span>` +
       allFrames.replace('Select all frames', 'All frames') +
-      '<span class="opt-hint">Left paints · right picks a colour · wheel cycles the colours · [ ] size · paints only inside a selection</span>';
+      '<span class="opt-hint">Left paints · right picks a colour · [ ] size · paints only inside a selection</span>';
   } else if (tool === 'line') {
     html += `<span class="opt-group"><span class="opt-lbl">Size</span>
         <input type="range" min="1" max="16" step="1" value="${prefs.pencilSize}" data-opt="pencilSize" /></span>` +
@@ -1145,8 +1144,8 @@ function fitFrame(): void {
   drawFrame();
 }
 
+// The mouse wheel zooms the frame toward the cursor (with or without Ctrl)
 frameCanvas.addEventListener('wheel', (e) => {
-  if (!e.ctrlKey) return;
   e.preventDefault();
   const r = frameCanvas.getBoundingClientRect();
   const dpr = window.devicePixelRatio || 1;
@@ -1667,15 +1666,6 @@ paletteInput.addEventListener('input', () => {
   renderPalette();
   drawFrame();
 });
-// Mouse wheel cycles the colours: always over the palette, over the frame while the Pencil is the tool (Ctrl zooms)
-const cycleColors = (e: WheelEvent) => {
-  e.preventDefault();
-  if (e.deltaY !== 0) setActiveColor(prefs.activeColor + (e.deltaY > 0 ? 1 : -1));
-};
-paletteEl.addEventListener('wheel', cycleColors, { passive: false });
-frameCanvas.addEventListener('wheel', (e) => {
-  if (isPaintTool(tool) && !e.ctrlKey) cycleColors(e);
-}, { passive: false });
 
 // ---------- Selection & playback ----------
 
