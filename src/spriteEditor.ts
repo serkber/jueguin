@@ -121,6 +121,14 @@ const srcCtx = src.getContext('2d', { willReadFrequently: true })!;
 let data: SpriteSheetData | null = null;
 let clips: SpriteClip[] = [];
 let selected: SpriteClip | null = null;
+/** The sheet has no animations: `clips` is one made-up strip, the whole image as a single frame (never saved). */
+let wholeImage = false;
+
+/** The whole image as one frame, so a sprite with no animation data can be edited too. */
+function wholeImageClip(w: number, h: number): SpriteClip {
+  const strip = { x: 0, y: 0, w, h, frames: 1, axis: 'row' as const };
+  return { anim: { name: 'Whole image', loop: false, frameMs: 100, directions: { none: strip } }, dir: 'none', strip };
+}
 let hovered: SpriteClip | null = null;
 let frame = 0;
 let playing = false;
@@ -209,6 +217,7 @@ const viewFitBtn = $<HTMLButtonElement>('view-fit');
 const mirrorBtn = $<HTMLButtonElement>('btn-mirror');
 const flipBtn = $<HTMLButtonElement>('btn-flip');
 const drawTopBtn = $<HTMLButtonElement>('btn-draw-top');
+const DRAW_TOP_TITLE = drawTopBtn.title;
 const onionBtn = $<HTMLButtonElement>('btn-onion');
 const layersEl = $('layers');
 
@@ -337,6 +346,7 @@ async function openSheet(url: string, opts: { restoreDraft?: boolean } = {}): Pr
   pix = null;
   data = null;
   clips = [];
+  wholeImage = false;
   layers = [];
   editLayer = null;
   baseVisible = true;
@@ -377,6 +387,8 @@ async function openSheet(url: string, opts: { restoreDraft?: boolean } = {}): Pr
   pix = srcCtx.getImageData(0, 0, src.width, src.height);
   data = sheetData;
   clips = data ? spriteClips(data) : [];
+  wholeImage = clips.length === 0;
+  if (wholeImage) clips = [wholeImageClip(src.width, src.height)];
   selected = clips[0] ?? null;
   savedLinks = linksJson();
   if (useDraft) savedVersion = -1;  // restored unsaved pixels: dirty until saved or discarded
@@ -503,7 +515,8 @@ async function postSheet(url: string, body: () => Promise<Record<string, unknown
 async function writeSheet(url: string, register: boolean): Promise<boolean> {
   const name = url.split('/').pop()!;
   return postSheet(url, async () => ({
-    png: await pngBase64(), data: fileData(decodeURIComponent(name)), width: src.width, height: src.height,
+    // A plain image (no animation data) gets no sidecar JSON
+    png: await pngBase64(), data: data ? fileData(decodeURIComponent(name)) : null, width: src.width, height: src.height,
     ...(register ? { register: { fromUrl: sheetUrl } } : {}),
   }));
 }
@@ -1989,7 +2002,8 @@ const eyeButton = (visible: boolean, act: string, what: string) =>
 
 function renderLayers(): void {
   drawTopBtn.hidden = !pix || !selected;
-  drawTopBtn.disabled = saving || !data;
+  drawTopBtn.disabled = saving || !data || wholeImage;
+  drawTopBtn.title = wholeImage ? 'Layers belong to an animation strip: this image has no animation data.' : DRAW_TOP_TITLE;
   const list = selected ? layers.filter((l) => l.clip === selected) : [];
   if (!pix || !selected || !list.length) {
     layersEl.innerHTML = '';
@@ -2060,7 +2074,7 @@ function deleteLayer(l: Layer): void {
 
 /** Draw on Top: a new layer image for the selected strip, or an existing one of its size from the catalog. */
 async function drawOnTop(): Promise<void> {
-  if (!selected || !pix || !data || saving) return;
+  if (!selected || !pix || !data || wholeImage || saving) return;
   placeFloating();
   const clip = selected;
   const r = stripRect(clip.strip);
@@ -2454,7 +2468,8 @@ function drawFrame(): void {
   drawSelectionOverlay(ctx, dpr);
   drawPencilCursor(ctx, dpr);
   frameTitle.textContent = selected.anim.name;
-  frameDir.textContent = (prefs.allFrames ? `${selected.dir} · all ${selected.strip.frames} frames` : selected.dir) +
+  const dirText = wholeImage ? `${selected.strip.w} × ${selected.strip.h} px, no animation data` : selected.dir;
+  frameDir.textContent = (prefs.allFrames ? `${dirText} · all ${selected.strip.frames} frames` : dirText) +
     (editLayer ? ` · painting on layer ${editLayer.link.name}${editLayer.visible ? '' : ' (hidden)'}` : (baseVisible ? '' : ' · base hidden')) +
     (floating ? ' · pasted (Enter places it, Esc drops it)' : '') +
     (prefs.onion && !prefs.allFrames && selected.strip.frames > 1
