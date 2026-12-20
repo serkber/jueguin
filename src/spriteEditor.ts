@@ -2513,10 +2513,34 @@ function drawSelectionOverlay(ctx: CanvasRenderingContext2D, dpr: number): void 
     const size = prefs.pencilSize;
     const x0 = Math.floor(cursor.x) - Math.floor((size - 1) / 2), y0 = Math.floor(cursor.y) - Math.floor((size - 1) / 2);
     const c = prefs.palette[prefs.activeColor];
+    // Exactly what a click paints: the pixels it would replace (inside the frame, and inside the selection when the
+    // Pencil is limited to it) shown with the colour as it will be, over the empty background where it isn't opaque
+    const { w: fw, h: fh } = frameSize();
+    const useSel = hasSelection() && selW === fw && selH === fh;
+    ctx.save();
+    ctx.beginPath();
+    for (let y = Math.max(0, y0); y < Math.min(fh, y0 + size); y++) {
+      for (let x = Math.max(0, x0); x < Math.min(fw, x0 + size); x++) {
+        if (!useSel || sel![y * fw + x]) ctx.rect(X(x), Y(y), scale, scale);
+      }
+    }
+    ctx.clip();
+    if (c[3] < 255) {
+      // The paint replaces the pixel (alpha included): the frame's checker shows through, not the old pixel
+      const cs = Math.max(4, Math.round(scale * 4));
+      const bx0 = X(Math.max(0, x0)), by0 = Y(Math.max(0, y0));
+      for (let y = Math.floor((by0 - view.oy) / cs) * cs; view.oy + y < by0 + size * scale; y += cs) {
+        for (let x = Math.floor((bx0 - view.ox) / cs) * cs; view.ox + x < bx0 + size * scale; x += cs) {
+          ctx.fillStyle = ((x / cs + y / cs) & 1) ? '#1d1d22' : '#26262c';
+          ctx.fillRect(view.ox + x, view.oy + y, cs, cs);
+        }
+      }
+    }
     if (c[3] > 0) {
-      ctx.fillStyle = rgbaCss([c[0], c[1], c[2], Math.round(c[3] * 0.55)]);
+      ctx.fillStyle = rgbaCss(c);
       ctx.fillRect(X(x0), Y(y0), size * scale, size * scale);
     }
+    ctx.restore();
     if (size > 1) {  // a 1-px pencil only shows its colour under the cursor's dot
       ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
       ctx.strokeRect(X(x0) + 0.5, Y(y0) + 0.5, size * scale - 1, size * scale - 1);
