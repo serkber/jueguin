@@ -4974,16 +4974,16 @@
       "type": "image",
       "ext": "png",
       "width": 576,
-      "height": 1296,
-      "sizeBytes": 152607,
+      "height": 864,
+      "sizeBytes": 78406,
       "gridHint": {
         "cols": 8,
-        "rows": 18,
+        "rows": 12,
         "frameW": 72,
         "frameH": 72,
         "axis": "row",
         "frameCount": 8,
-        "layout": "8x18 (72x72)"
+        "layout": "8x12 (72x72)"
       }
     },
     {
