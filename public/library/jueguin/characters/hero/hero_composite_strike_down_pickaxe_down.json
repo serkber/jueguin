@@ -35,7 +35,7 @@
   ],
   "meta": {
     "layerOf": {
-      "sheet": "/library/jueguin/characters/hero/hero_composite.png",
+      "sheet": "/library/jueguin/characters/hero/hero_composite_torso.png",
       "animation": "strike",
       "direction": "down",
       "name": "pickaxe_down"

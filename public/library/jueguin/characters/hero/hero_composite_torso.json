@@ -1,41 +1,30 @@
 {
   "format": "jueguin-sprite",
   "version": 1,
-  "image": "hero_composite.png",
-  "cell": {
-    "w": 72,
-    "h": 72
-  },
-  "pivot": {
-    "x": 36,
-    "y": 61
-  },
+  "image": "hero_composite_torso.png",
+  "cell": { "w": 72, "h": 72 },
+  "pivot": { "x": 36, "y": 61 },
   "animations": [
     {
       "name": "idle",
       "loop": false,
       "frameMs": 0,
       "directions": {
-        "down": {
-          "x": 0,
-          "y": 0,
-          "frames": 1
-        },
-        "up": {
-          "x": 72,
-          "y": 0,
-          "frames": 1
-        },
-        "left": {
-          "x": 144,
-          "y": 0,
-          "frames": 1
-        },
-        "right": {
-          "x": 216,
-          "y": 0,
-          "frames": 1
-        }
+        "down": { "x": 0, "y": 0, "frames": 1 },
+        "up": { "x": 72, "y": 0, "frames": 1 },
+        "left": { "x": 144, "y": 0, "frames": 1 },
+        "right": { "x": 216, "y": 0, "frames": 1 }
+      }
+    },
+    {
+      "name": "hold",
+      "loop": false,
+      "frameMs": 0,
+      "directions": {
+        "down": { "x": 288, "y": 0, "frames": 1 },
+        "up": { "x": 360, "y": 0, "frames": 1 },
+        "left": { "x": 432, "y": 0, "frames": 1 },
+        "right": { "x": 504, "y": 0, "frames": 1 }
       }
     },
     {
@@ -43,26 +32,10 @@
       "loop": true,
       "frameMs": 125,
       "directions": {
-        "down": {
-          "x": 0,
-          "y": 72,
-          "frames": 8
-        },
-        "up": {
-          "x": 0,
-          "y": 144,
-          "frames": 8
-        },
-        "left": {
-          "x": 0,
-          "y": 216,
-          "frames": 8
-        },
-        "right": {
-          "x": 0,
-          "y": 288,
-          "frames": 8
-        }
+        "down": { "x": 0, "y": 72, "frames": 8 },
+        "up": { "x": 0, "y": 144, "frames": 8 },
+        "left": { "x": 0, "y": 216, "frames": 8 },
+        "right": { "x": 0, "y": 288, "frames": 8 }
       }
     },
     {
@@ -70,41 +43,16 @@
       "loop": true,
       "frameMs": 90,
       "directions": {
-        "down": {
-          "x": 0,
-          "y": 360,
-          "frames": 8
-        },
-        "up": {
-          "x": 0,
-          "y": 432,
-          "frames": 8
-        },
-        "left": {
-          "x": 0,
-          "y": 504,
-          "frames": 8
-        },
-        "right": {
-          "x": 0,
-          "y": 576,
-          "frames": 8
-        }
+        "down": { "x": 0, "y": 360, "frames": 8 },
+        "up": { "x": 0, "y": 432, "frames": 8 },
+        "left": { "x": 0, "y": 504, "frames": 8 },
+        "right": { "x": 0, "y": 576, "frames": 8 }
       }
     },
     {
       "name": "strike",
       "loop": false,
-      "frameMs": [
-        160,
-        110,
-        110,
-        120,
-        220,
-        70,
-        240,
-        140
-      ],
+      "frameMs": [160, 110, 110, 120, 220, 70, 240, 140],
       "directions": {
         "down": {
           "x": 0,
@@ -155,64 +103,12 @@
     {
       "name": "dig",
       "loop": false,
-      "frameMs": [
-        200,
-        120,
-        170,
-        190,
-        160,
-        260,
-        140,
-        200
-      ],
+      "frameMs": [200, 120, 170, 190, 160, 260, 140, 200],
       "directions": {
-        "down": {
-          "x": 0,
-          "y": 936,
-          "frames": 8
-        },
-        "up": {
-          "x": 0,
-          "y": 1008,
-          "frames": 8
-        },
-        "left": {
-          "x": 0,
-          "y": 1080,
-          "frames": 8
-        },
-        "right": {
-          "x": 0,
-          "y": 1152,
-          "frames": 8
-        }
-      }
-    },
-    {
-      "name": "hold",
-      "loop": false,
-      "frameMs": 0,
-      "directions": {
-        "down": {
-          "x": 0,
-          "y": 1224,
-          "frames": 1
-        },
-        "up": {
-          "x": 72,
-          "y": 1224,
-          "frames": 1
-        },
-        "left": {
-          "x": 144,
-          "y": 1224,
-          "frames": 1
-        },
-        "right": {
-          "x": 216,
-          "y": 1224,
-          "frames": 1
-        }
+        "down": { "x": 0, "y": 936, "frames": 8 },
+        "up": { "x": 0, "y": 1008, "frames": 8 },
+        "left": { "x": 0, "y": 1080, "frames": 8 },
+        "right": { "x": 0, "y": 1152, "frames": 8 }
       }
     }
   ],
