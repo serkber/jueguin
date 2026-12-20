@@ -1,7 +1,7 @@
 {
   "generatedAt": "2026-12-12T08:11:28.428Z",
   "license": "CC0-1.0 (Public Domain)",
-  "totalCount": 1133,
+  "totalCount": 1138,
   "packs": [
     {
       "id": "jueguin",
@@ -5080,6 +5080,126 @@
         "axis": "row",
         "frameCount": 8,
         "layout": "8x18 (72x72)"
+      }
+    },
+    {
+      "id": "jueguin/characters/hero/hero_composite.png",
+      "name": "hero / hero_composite",
+      "path": "public/library/jueguin/characters/hero/hero_composite.png",
+      "url": "/library/jueguin/characters/hero/hero_composite.png",
+      "packId": "jueguin",
+      "packName": "Jueguin",
+      "category": "Characters",
+      "license": "Project-owned",
+      "type": "image",
+      "ext": "png",
+      "width": 576,
+      "height": 1296,
+      "sizeBytes": 152607,
+      "gridHint": {
+        "cols": 8,
+        "rows": 18,
+        "frameW": 72,
+        "frameH": 72,
+        "axis": "row",
+        "frameCount": 8,
+        "layout": "8x18 (72x72)"
+      }
+    },
+    {
+      "id": "jueguin/characters/hero/hero_composite_strike_down_pickaxe_down.png",
+      "name": "hero / hero_composite_strike_down_pickaxe_down",
+      "path": "public/library/jueguin/characters/hero/hero_composite_strike_down_pickaxe_down.png",
+      "url": "/library/jueguin/characters/hero/hero_composite_strike_down_pickaxe_down.png",
+      "packId": "jueguin",
+      "packName": "Jueguin",
+      "category": "Characters",
+      "license": "Project-owned",
+      "type": "image",
+      "ext": "png",
+      "width": 576,
+      "height": 72,
+      "sizeBytes": 1786,
+      "gridHint": {
+        "cols": 8,
+        "rows": 1,
+        "frameW": 72,
+        "frameH": 72,
+        "axis": "row",
+        "frameCount": 8,
+        "layout": "8x1 (72x72)"
+      }
+    },
+    {
+      "id": "jueguin/characters/hero/hero_composite_strike_left_pickaxe_left.png",
+      "name": "hero / hero_composite_strike_left_pickaxe_left",
+      "path": "public/library/jueguin/characters/hero/hero_composite_strike_left_pickaxe_left.png",
+      "url": "/library/jueguin/characters/hero/hero_composite_strike_left_pickaxe_left.png",
+      "packId": "jueguin",
+      "packName": "Jueguin",
+      "category": "Characters",
+      "license": "Project-owned",
+      "type": "image",
+      "ext": "png",
+      "width": 576,
+      "height": 72,
+      "sizeBytes": 2525,
+      "gridHint": {
+        "cols": 8,
+        "rows": 1,
+        "frameW": 72,
+        "frameH": 72,
+        "axis": "row",
+        "frameCount": 8,
+        "layout": "8x1 (72x72)"
+      }
+    },
+    {
+      "id": "jueguin/characters/hero/hero_composite_strike_left_pickaxe_right.png",
+      "name": "hero / hero_composite_strike_left_pickaxe_right",
+      "path": "public/library/jueguin/characters/hero/hero_composite_strike_left_pickaxe_right.png",
+      "url": "/library/jueguin/characters/hero/hero_composite_strike_left_pickaxe_right.png",
+      "packId": "jueguin",
+      "packName": "Jueguin",
+      "category": "Characters",
+      "license": "Project-owned",
+      "type": "image",
+      "ext": "png",
+      "width": 576,
+      "height": 72,
+      "sizeBytes": 2508,
+      "gridHint": {
+        "cols": 8,
+        "rows": 1,
+        "frameW": 72,
+        "frameH": 72,
+        "axis": "row",
+        "frameCount": 8,
+        "layout": "8x1 (72x72)"
+      }
+    },
+    {
+      "id": "jueguin/characters/hero/hero_composite_strike_up_pickaxe_up.png",
+      "name": "hero / hero_composite_strike_up_pickaxe_up",
+      "path": "public/library/jueguin/characters/hero/hero_composite_strike_up_pickaxe_up.png",
+      "url": "/library/jueguin/characters/hero/hero_composite_strike_up_pickaxe_up.png",
+      "packId": "jueguin",
+      "packName": "Jueguin",
+      "category": "Characters",
+      "license": "Project-owned",
+      "type": "image",
+      "ext": "png",
+      "width": 576,
+      "height": 72,
+      "sizeBytes": 1448,
+      "gridHint": {
+        "cols": 8,
+        "rows": 1,
+        "frameW": 72,
+        "frameH": 72,
+        "axis": "row",
+        "frameCount": 8,
+        "layout": "8x1 (72x72)"
       }
     },
     {

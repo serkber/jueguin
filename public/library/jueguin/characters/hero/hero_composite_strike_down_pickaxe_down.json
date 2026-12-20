@@ -1,0 +1,44 @@
+{
+  "format": "jueguin-sprite",
+  "version": 1,
+  "image": "hero_composite_strike_down_pickaxe_down.png",
+  "cell": {
+    "w": 72,
+    "h": 72
+  },
+  "pivot": {
+    "x": 36,
+    "y": 61
+  },
+  "animations": [
+    {
+      "name": "strike",
+      "loop": false,
+      "frameMs": [
+        160,
+        110,
+        110,
+        120,
+        220,
+        70,
+        240,
+        140
+      ],
+      "directions": {
+        "down": {
+          "x": 0,
+          "y": 0,
+          "frames": 8
+        }
+      }
+    }
+  ],
+  "meta": {
+    "layerOf": {
+      "sheet": "/library/jueguin/characters/hero/hero_composite.png",
+      "animation": "strike",
+      "direction": "down",
+      "name": "pickaxe_down"
+    }
+  }
+}

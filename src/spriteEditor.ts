@@ -10,7 +10,10 @@
 //     its layer intensity...).
 //   - Right dock (F1, Spritesheet): the whole sheet with one labelled box per animation / direction strip; click a box
 //     to select it, a second click picks the frame under the cursor.
-//   - Same dock, lower half: the selected strip's animation name and direction, its controls (See previous frame with
+//   - Same dock, lower half: the selected strip's animation name and direction (editable: they move the strip into that
+//     animation / direction), Frames (lengthen / shorten), Duplicate animation, New animation…, Delete (structural
+//     edits: undo steps holding the whole layout, StructSnap; new strips go in the first free gap of the cell grid or
+//     new rows), then its controls (See previous frame with
 //     its opacity, Mirror from <other side> on a left / right strip, Mirror V / H all frames, in place, on the layer
 //     being painted if one is), then Layers: the strip's layers topmost first and Base sheet at the bottom (always
 //     shown), other images of the strip's size drawn over its frames. Click a row to paint on it, drag one to reorder
@@ -36,8 +39,10 @@ import { installDraftGuard, readDraft, writeDraft } from './editorDrafts';
 import { installGlobalErrorHandlers, reportError } from './errorOverlay';
 import { isTextEditing } from './undoHistory';
 import { mountTopbar, setTopbarDirty } from './topbar';
-import { askLayerSource } from './spriteLayerDialog';
+import { askLayerSource, askNewAnimation } from './spriteLayerDialog';
 import {
+  DEFAULT_FRAME_MS,
+  SPRITE_DIRS,
   frameDuration,
   frameRect,
   loadSpriteSheetData,
@@ -46,8 +51,11 @@ import {
   spriteClips,
   spriteDataUrl,
   stripRect,
+  type SpriteAnimation,
   type SpriteClip,
+  type SpriteDir,
   type SpriteLayerLink,
+  type SpriteStrip,
   type SpriteSheetData,
 } from './spriteAnimations';
 
@@ -180,6 +188,8 @@ interface UndoPatch {
   rects: { r: Rect; before: Uint8ClampedArray; after: Uint8ClampedArray }[];
   /** Selection before / after the step (selection-only steps have no rects). */
   sel?: { before: SelSnap; after: SelSnap };
+  /** Structural step (animations added / moved / resized / deleted): the whole layout before / after. */
+  struct?: { before: StructSnap; after: StructSnap };
 }
 const undoStack: UndoPatch[] = [];
 const redoStack: UndoPatch[] = [];
@@ -221,6 +231,14 @@ const mirrorBtn = $<HTMLButtonElement>('btn-mirror');
 const flipBtn = $<HTMLButtonElement>('btn-flip');
 const flipVBtn = $<HTMLButtonElement>('btn-flip-v');
 const animTitle = $('anim-title');
+const animHead = animTitle.parentElement!;
+const animNameEl = $<HTMLInputElement>('anim-name');
+const animDirEl = $<HTMLSelectElement>('anim-dir');
+const animFramesEl = $<HTMLInputElement>('anim-frames');
+const dupBtn = $<HTMLButtonElement>('btn-anim-dup');
+const newAnimBtn = $<HTMLButtonElement>('btn-anim-new');
+const delAnimBtn = $<HTMLButtonElement>('btn-anim-del');
+const NEW_ANIM_TITLE = newAnimBtn.title;
 const animControls = $('anim-controls');
 const onionAlphaEl = $<HTMLInputElement>('onion-alpha');
 const infoBtn = $<HTMLButtonElement>('btn-info');
@@ -279,6 +297,7 @@ function refreshDirty(): void {
   setTopbarDirty(dirty);
   scheduleDraft();
   renderLayers();
+  renderStructControls();
 }
 
 // ---------- Docks (collapse + F1 / F4 + resize handles) ----------
@@ -696,7 +715,10 @@ function restoreSel(s: SelSnap): void {
 
 /** Id of the newest undo step that changed pixels of a surface (0 = none). */
 function pixelVersion(s: Layer | null): number {
-  for (let i = undoStack.length - 1; i >= 0; i--) if (undoStack[i].rects.length && undoStack[i].surface === s) return undoStack[i].id;
+  for (let i = undoStack.length - 1; i >= 0; i--) {
+    const p = undoStack[i];
+    if ((p.rects.length || p.struct) && p.surface === s) return p.id;
+  }
   return 0;
 }
 
@@ -729,10 +751,13 @@ function undo(): void {
   placeFloating();
   const p = undoStack.pop();
   if (!p || !pix) return;
+  stop();
+  if (p.struct) restoreStruct(p.struct.before);
   for (const { r, before } of p.rects) writeRect(r, before, p.surface);
   if (p.sel) restoreSel(p.sel.before);
   redoStack.push(p);
   refreshVersions();
+  if (p.struct) refreshAll();
   refreshDirty();
   redrawPixels();
 }
@@ -741,10 +766,13 @@ function redo(): void {
   placeFloating();
   const p = redoStack.pop();
   if (!p || !pix) return;
+  stop();
+  if (p.struct) restoreStruct(p.struct.after);
   for (const { r, after } of p.rects) writeRect(r, after, p.surface);
   if (p.sel) restoreSel(p.sel.after);
   undoStack.push(p);
   refreshVersions();
+  if (p.struct) refreshAll();
   refreshDirty();
   redrawPixels();
 }
@@ -1750,7 +1778,8 @@ frameBar.addEventListener('click', (e) => {
 });
 
 window.addEventListener('keydown', (e) => {
-  if (isTextEditing(e.target) || document.querySelector('.ap-overlay, .sd-overlay')) return;
+  // A focused dropdown keeps its own arrow keys
+  if (isTextEditing(e.target) || (e.target as HTMLElement | null)?.tagName === 'SELECT' || document.querySelector('.ap-overlay, .sd-overlay')) return;
   const ctrl = e.ctrlKey || e.metaKey;
   const run = (fn: () => void) => { e.preventDefault(); fn(); };
   if (ctrl) {
@@ -2235,6 +2264,355 @@ layersEl.addEventListener('click', (e) => {
   }
 });
 
+// ---------- Animation structure: rename / move, new, duplicate, delete, frame count ----------
+
+/** Directions a strip can face, with their labels in the direction dropdowns. */
+const DIR_OPTIONS: [SpriteDir, string][] = SPRITE_DIRS.map((d) => [d, d === 'none' ? 'n/a' : d]);
+animDirEl.innerHTML = DIR_OPTIONS.map(([v, label]) => `<option value="${v}">${label}</option>`).join('');
+
+/** The sheet's layout (pixels + animation data + layers) before / after a structural edit: one undo step each. */
+interface StructSnap {
+  w: number;
+  h: number;
+  px: Uint8ClampedArray;
+  data: SpriteSheetData;
+  layers: Layer[];
+  sel: { name: string; dir: SpriteDir } | null;
+}
+
+/** Copy of the animation data with new animation / strip objects; layer links stay the same objects (layers find
+ *  their strip by them). */
+function cloneSheetData(d: SpriteSheetData): SpriteSheetData {
+  return {
+    ...d,
+    cell: { ...d.cell },
+    ...(d.pivot ? { pivot: { ...d.pivot } } : {}),
+    animations: d.animations.map((a) => ({
+      ...a,
+      frameMs: Array.isArray(a.frameMs) ? [...a.frameMs] : a.frameMs,
+      directions: Object.fromEntries(Object.entries(a.directions).map(([k, s]) =>
+        [k, { ...s!, ...(s!.layers ? { layers: [...s!.layers] } : {}) }])) as SpriteAnimation['directions'],
+    })),
+  };
+}
+
+function snapStruct(): StructSnap {
+  return {
+    w: pix!.width, h: pix!.height, px: new Uint8ClampedArray(pix!.data), data: cloneSheetData(data!), layers: [...layers],
+    sel: selected && !wholeImage ? { name: selected.anim.name, dir: selected.dir } : null,
+  };
+}
+
+/** Rebuilds the strips after the layout changed, re-attaches the layers to theirs (a layer whose strip is gone is
+ *  dropped) and selects `strip` (or the first one). */
+function relayout(pick: SpriteStrip | null | ((c: SpriteClip) => boolean)): void {
+  clips = data ? spriteClips(data) : [];
+  wholeImage = clips.length === 0;
+  if (wholeImage) clips = [wholeImageClip(src.width, src.height)];
+  layers = layers.filter((l) => {
+    const clip = clips.find((c) => c.strip.layers?.includes(l.link));
+    if (clip) l.clip = clip;
+    return !!clip;
+  });
+  if (editLayer && !layers.includes(editLayer)) editLayer = null;
+  const found = typeof pick === 'function' ? clips.find(pick) : clips.find((c) => c.strip === pick);
+  selected = found ?? clips[0] ?? null;
+  if (editLayer && editLayer.clip !== selected) editLayer = null;
+  frame = Math.min(frame, Math.max(0, frameCount() - 1));
+  if (sel && (!selected || selected.strip.w !== selW || selected.strip.h !== selH)) clearSelection(false);
+}
+
+function restoreStruct(s: StructSnap): void {
+  src.width = s.w;
+  src.height = s.h;
+  pix = new ImageData(new Uint8ClampedArray(s.px), s.w, s.h);
+  srcCtx.putImageData(pix, 0, 0);
+  data = cloneSheetData(s.data);
+  layers = [...s.layers];
+  relayout(s.sel ? (c) => c.anim.name === s.sel!.name && c.dir === s.sel!.dir : null);
+}
+
+/** Most structural undo steps kept (each holds two copies of the sheet's pixels). */
+const STRUCT_UNDO_LIMIT = 30;
+
+function pushStruct(label: string, before: StructSnap): void {
+  const patch: UndoPatch = { id: ++patchSeq, label, surface: null, rects: [], struct: { before, after: snapStruct() } };
+  undoStack.push(patch);
+  while (undoStack.length > UNDO_LIMIT || undoStack.filter((p) => p.struct).length > STRUCT_UNDO_LIMIT) undoStack.shift();
+  redoStack.length = 0;
+  version = patch.id;
+}
+
+/** Structure can change: a sheet with animation data, nothing being dragged or saved. */
+const canRestructure = () => !!pix && !!data && !drag && !saving;
+
+/** Does `r` overlap a strip (other than `ignore`) or hold any non-transparent base pixel outside `ignore`'s strip? */
+function isFree(r: Rect, ignore?: SpriteStrip): boolean {
+  if (!pix || r.x < 0 || r.y < 0 || r.x + r.w > pix.width || r.y + r.h > pix.height) return false;
+  const hit = (a: Rect, b: Rect) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  for (const c of clips) if (c.strip !== ignore && !wholeImage && hit(r, stripRect(c.strip))) return false;
+  const skip = ignore ? stripRect(ignore) : null;
+  for (let y = r.y; y < r.y + r.h; y++) {
+    for (let x = r.x; x < r.x + r.w; x++) {
+      if (skip && x >= skip.x && x < skip.x + skip.w && y >= skip.y && y < skip.y + skip.h) continue;
+      if (pix.data[(y * pix.width + x) * 4 + 3] !== 0) return false;
+    }
+  }
+  return true;
+}
+
+/** First free spot of the sheet's cell grid for a `w` x `h` rect (top to bottom, left to right), or null. */
+function findFreeSpot(w: number, h: number, ignore?: SpriteStrip): { x: number; y: number } | null {
+  if (!pix || !data) return null;
+  const gw = Math.max(1, data.cell.w), gh = Math.max(1, data.cell.h);
+  for (let y = 0; y + h <= pix.height; y += gh) {
+    for (let x = 0; x + w <= pix.width; x += gw) {
+      if (isFree({ x, y, w, h }, ignore)) return { x, y };
+    }
+  }
+  return null;
+}
+
+/** Inserts `n` empty pixel rows at `atY` (the sheet grows); strips from there down move with their pixels. */
+function insertRows(atY: number, n: number): void {
+  const W = pix!.width, H = pix!.height;
+  const out = new ImageData(W, H + n);
+  out.data.set(pix!.data.subarray(0, atY * W * 4), 0);
+  out.data.set(pix!.data.subarray(atY * W * 4), (atY + n) * W * 4);
+  src.height = H + n;
+  pix = out;
+  srcCtx.putImageData(pix, 0, 0);
+  for (const a of data!.animations) for (const s of Object.values(a.directions)) if (s && s.y >= atY) s.y += n;
+}
+
+/** A row just below `r` where new rows can go in without cutting a strip in two. */
+function rowBelow(r: Rect): number {
+  let y = r.y + r.h;
+  for (let moved = true; moved;) {
+    moved = false;
+    for (const c of clips) {
+      const s = stripRect(c.strip);
+      if (s.y < y && s.y + s.h > y) {
+        y = s.y + s.h;
+        moved = true;
+      }
+    }
+  }
+  return y;
+}
+
+function uniqueAnimName(base: string): string {
+  const taken = new Set(data!.animations.map((a) => a.name));
+  if (!taken.has(base)) return base;
+  for (let n = 2; ; n++) if (!taken.has(`${base}${n}`)) return `${base}${n}`;
+}
+
+const blank = (r: Rect) => new Uint8ClampedArray(r.w * r.h * 4);
+const dirLabel = (d: SpriteDir) => (d === 'none' ? 'n/a' : d);
+
+/** Name / direction fields: moves the selected strip to animation `name` facing `dir` (a new animation, or another
+ *  existing one that has no strip facing that way). The pixels stay where they are. */
+function moveStrip(name: string, dir: SpriteDir): void {
+  if (!selected || wholeImage || !canRestructure()) return renderInfo();
+  name = name.trim();
+  const from = selected.anim, strip = selected.strip;
+  if (!name) return renderInfo();
+  if (name === from.name && dir === selected.dir) return renderInfo();
+  const target = data!.animations.find((a) => a.name === name);
+  if (target && target.directions[dir]) {
+    window.alert(`"${name}" already has a ${dirLabel(dir)} strip. Pick another direction or name.`);
+    return renderInfo();
+  }
+  stop();
+  placeFloating();
+  const before = snapStruct();
+  delete from.directions[selected.dir];
+  const fromIndex = data!.animations.indexOf(from);
+  let to = target;
+  if (!to) {
+    to = { name, loop: from.loop, frameMs: Array.isArray(from.frameMs) ? [...from.frameMs] : from.frameMs, directions: {} };
+    data!.animations.splice(fromIndex + 1, 0, to);
+  }
+  to.directions[dir] = strip;
+  if (!Object.keys(from.directions).length) data!.animations.splice(data!.animations.indexOf(from), 1);
+  relayout(strip);
+  pushStruct(`Move to ${name} · ${dirLabel(dir)}`, before);
+  refreshAll();
+}
+
+/** Duplicate animation: the selected strip copied as a new animation, beside it when there's room, else on new rows
+ *  inserted just below it. */
+function duplicateStrip(): void {
+  if (!selected || wholeImage || !canRestructure()) return;
+  stop();
+  placeFloating();
+  const before = snapStruct();
+  const { anim, dir, strip } = selected;
+  const r = stripRect(strip);
+  const pixels = readRect(r, null);
+  let at = { x: r.x + r.w, y: r.y };
+  if (!isFree({ ...at, w: r.w, h: r.h })) {
+    const y = rowBelow(r);
+    insertRows(y, r.h);
+    at = { x: r.x, y };
+  }
+  writeRect({ ...at, w: r.w, h: r.h }, pixels, null);
+  const copy: SpriteStrip = { x: at.x, y: at.y, w: strip.w, h: strip.h, frames: strip.frames, axis: strip.axis };
+  const name = uniqueAnimName(`${anim.name}_copy`);
+  data!.animations.splice(data!.animations.indexOf(anim) + 1, 0, {
+    name, loop: anim.loop, frameMs: Array.isArray(anim.frameMs) ? [...anim.frameMs] : anim.frameMs, directions: { [dir]: copy },
+  });
+  relayout(copy);
+  pushStruct(`Duplicate ${anim.name} · ${dirLabel(dir)}`, before);
+  refreshAll();
+}
+
+/** New animation…: an empty strip of the sheet's cell size in the first free gap (the sheet grows when none fits). */
+async function newAnimation(): Promise<void> {
+  if (!canRestructure()) return;
+  stop();
+  placeFloating();
+  const cell = data!.cell;
+  const maxFrames = Math.max(1, Math.floor(pix!.width / cell.w));
+  const spec = await askNewAnimation({
+    name: uniqueAnimName('new'), dir: selected && !wholeImage ? selected.dir : 'down', frames: Math.min(8, maxFrames), maxFrames,
+    dirs: DIR_OPTIONS,
+    validate: ({ name, dir }) => {
+      const a = data?.animations.find((x) => x.name === name);
+      return a && a.directions[dir as SpriteDir] ? `"${name}" already has a ${dirLabel(dir as SpriteDir)} strip.` : null;
+    },
+  });
+  if (!spec || !canRestructure()) return;
+  const dir = spec.dir as SpriteDir;
+  const before = snapStruct();
+  const w = cell.w * spec.frames, h = cell.h;
+  let at = findFreeSpot(w, h);
+  if (!at) {
+    at = { x: 0, y: pix!.height };
+    insertRows(pix!.height, h);
+  }
+  const strip: SpriteStrip = { x: at.x, y: at.y, w: cell.w, h: cell.h, frames: spec.frames, axis: 'row' };
+  const existing = data!.animations.find((a) => a.name === spec.name);
+  if (existing) existing.directions[dir] = strip;
+  else data!.animations.push({ name: spec.name, loop: true, frameMs: DEFAULT_FRAME_MS, directions: { [dir]: strip } });
+  relayout(strip);
+  pushStruct(`New animation ${spec.name} · ${dirLabel(dir)}`, before);
+  refreshAll();
+}
+
+/** Delete: removes the selected strip (its animation too when it was the last one) and clears its pixels. */
+function deleteStrip(): void {
+  if (!selected || wholeImage || !canRestructure()) return;
+  const { anim, dir, strip } = selected;
+  const own = layers.filter((l) => l.clip === selected);
+  const unsaved = own.filter((l) => l.pix && (layerDirty(l) || !l.onDisk));
+  const ok = window.confirm(`Delete ${anim.name} · ${dirLabel(dir)} (${strip.frames} frames)? Its pixels are cleared.` +
+    (own.length ? `\n\nIts ${own.length} layer link(s) go with it (saved layer images stay on disk).` : '') +
+    (unsaved.length ? `\nUnsaved layer pixels are lost: ${unsaved.map((l) => l.link.name).join(', ')}.` : '') +
+    '\n\nYou can undo it (Ctrl+Z).');
+  if (!ok) return;
+  stop();
+  placeFloating();
+  const before = snapStruct();
+  const at = clips.indexOf(selected);
+  const r = stripRect(strip);
+  writeRect(r, blank(r), null);
+  delete anim.directions[dir];
+  if (!Object.keys(anim.directions).length) data!.animations.splice(data!.animations.indexOf(anim), 1);
+  relayout(null);
+  // The strip that took its place in the list (or the new last one)
+  selected = clips[Math.min(at, clips.length - 1)] ?? null;
+  frame = 0;
+  pushStruct(`Delete ${anim.name} · ${dirLabel(dir)}`, before);
+  refreshAll();
+}
+
+/** Frames field: lengthens (in place when the cells after it are free, else the strip moves to a free gap or new rows
+ *  below it) or shortens (asks first; the dropped frames are cleared) the selected strip. */
+function setStripFrames(n: number): void {
+  if (!selected || wholeImage || !canRestructure()) return renderInfo();
+  const { anim, dir, strip } = selected;
+  const cur = strip.frames;
+  const along = strip.axis === 'col' ? strip.h : strip.w;
+  const room = strip.axis === 'col' ? pix!.height : pix!.width;
+  const max = Math.max(1, Math.floor(room / along));
+  n = Math.round(n);
+  if (!(n >= 1) || n === cur) return renderInfo();
+  if (n > max) {
+    window.alert(`A ${strip.axis === 'col' ? 'column' : 'row'} of the sheet holds at most ${max} frames of this size.`);
+    return renderInfo();
+  }
+  if (strip.layers?.length) {
+    window.alert('This strip has layers, whose images have its current length: changing its frame count isn\'t supported yet.');
+    return renderInfo();
+  }
+  if (n < cur && !window.confirm(`Shorten ${anim.name} · ${dirLabel(dir)} from ${cur} to ${n} frames? ` +
+    `Frames ${n + 1}..${cur} are cleared.\n\nYou can undo it (Ctrl+Z).`)) return renderInfo();
+  stop();
+  placeFloating();
+  const before = snapStruct();
+  if (n < cur) {
+    for (let i = n; i < cur; i++) writeRect(frameRect(strip, i), blank(frameRect(strip, i)), null);
+    strip.frames = n;
+  } else {
+    const r = stripRect(strip);
+    const extra = strip.axis === 'col'
+      ? { x: r.x, y: r.y + r.h, w: r.w, h: (n - cur) * strip.h }
+      : { x: r.x + r.w, y: r.y, w: (n - cur) * strip.w, h: r.h };
+    if (!isFree(extra)) {
+      // Move the whole strip where the longer one fits
+      const w = strip.axis === 'col' ? strip.w : n * strip.w, h = strip.axis === 'col' ? n * strip.h : strip.h;
+      const pixels = readRect(r, null);
+      let at = findFreeSpot(w, h, strip);
+      if (!at) {
+        const y = rowBelow(r);
+        insertRows(y, h);
+        at = { x: 0, y };
+      }
+      writeRect(r, blank(r), null);
+      writeRect({ ...at, w: r.w, h: r.h }, pixels, null);
+      strip.x = at.x;
+      strip.y = at.y;
+    }
+    strip.frames = n;
+  }
+  relayout(strip);
+  pushStruct(`${n < cur ? 'Shorten' : 'Lengthen'} ${anim.name} · ${dirLabel(dir)} to ${n} frames`, before);
+  refreshAll();
+}
+
+for (const b of [dupBtn, newAnimBtn, delAnimBtn]) b.addEventListener('mousedown', (e) => e.preventDefault());
+dupBtn.addEventListener('click', duplicateStrip);
+newAnimBtn.addEventListener('click', () => void newAnimation());
+delAnimBtn.addEventListener('click', deleteStrip);
+animNameEl.addEventListener('change', () => moveStrip(animNameEl.value, animDirEl.value as SpriteDir));
+animDirEl.addEventListener('change', () => moveStrip(animNameEl.value, animDirEl.value as SpriteDir));
+animFramesEl.addEventListener('change', () => setStripFrames(Number(animFramesEl.value)));
+for (const el of [animNameEl, animFramesEl]) {
+  el.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') el.blur();
+    else if (e.key === 'Escape') {
+      // Back to the strip's own value (refilled once the field has no focus), without applying it
+      el.value = el === animNameEl ? selected?.anim.name ?? '' : String(selected?.strip.frames ?? '');
+      el.blur();
+    }
+  });
+}
+
+/** Name, direction and structure controls for the selected strip. */
+function renderStructControls(): void {
+  const has = !!selected && !wholeImage;
+  animHead.toggleAttribute('data-empty', !has);
+  if (has && document.activeElement !== animNameEl) animNameEl.value = selected!.anim.name;
+  if (has) animDirEl.value = selected!.dir;
+  if (has && document.activeElement !== animFramesEl) animFramesEl.value = String(selected!.strip.frames);
+  const ok = canRestructure();
+  animNameEl.disabled = animDirEl.disabled = animFramesEl.disabled = !has || !ok;
+  dupBtn.disabled = delAnimBtn.disabled = !has || !ok;
+  newAnimBtn.disabled = !ok;
+  newAnimBtn.title = data ? NEW_ANIM_TITLE : 'This image has no animation data (no sidecar JSON) to add animations to.';
+}
+
 // ---------- Mirror left <-> right ----------
 
 /** For a left / right strip: the other side's strip of the same animation (null when there is none). */
@@ -2372,16 +2750,16 @@ function renderInfo(): void {
   renderMirrorButton();
   renderFlipButton();
   renderOnionButton();
-  animControls.hidden = !pix || !selected;
+  renderStructControls();
+  animControls.hidden = !pix;
   infoBtn.disabled = !pix;
   if (!pix) {
     animTitle.textContent = sheetUrl ? 'Loading…' : 'No spritesheet open.';
     infoEl.hidden = true;
     return;
   }
-  animTitle.innerHTML = selected
-    ? `<b>${esc(selected.anim.name)}</b>${wholeImage ? '' : `, ${esc(selected.dir)}`}`
-    : 'Click a box in the Spritesheet to pick an animation.';
+  animTitle.textContent = !selected ? 'Click a box in the Spritesheet to pick an animation.'
+    : wholeImage ? 'Whole image (no animations)' : '';
   renderInfoPanel();
 }
 
