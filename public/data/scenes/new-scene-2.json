@@ -36,7 +36,7 @@
   },
   "decos": [],
   "entities": [
-    { "entity": "player", "uid": "player-2", "x": 228.84, "y": 198.58 },
+    { "entity": "player", "uid": "player-2", "x": 101.84, "y": 195.25 },
     {
       "entity": "pig_copy",
       "uid": "pig_copy-1",

@@ -245,6 +245,7 @@
         "type": "locomotion",
         "params": {
           "maxSpeed": 78,
+          "runSpeed": 140,
           "acceleration": 2000,
           "deceleration": 2000,
           "feetHalfW": 5,
@@ -266,7 +267,7 @@
         "params": {
           "liftReach": 10,
           "liftBoxHalf": 6,
-          "carryHeight": 12,
+          "carryHeight": 37,
           "carrySpeedScale": 0.75,
           "throwSpeed": 150,
           "throwUpSpeed": 70,
