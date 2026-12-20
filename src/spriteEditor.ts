@@ -240,6 +240,7 @@ const dupBtn = $<HTMLButtonElement>('btn-anim-dup');
 const newAnimBtn = $<HTMLButtonElement>('btn-anim-new');
 const delAnimBtn = $<HTMLButtonElement>('btn-anim-del');
 const NEW_ANIM_TITLE = newAnimBtn.title;
+const compactBtn = $<HTMLButtonElement>('btn-compact');
 const animControls = $('anim-controls');
 const onionAlphaEl = $<HTMLInputElement>('onion-alpha');
 const infoBtn = $<HTMLButtonElement>('btn-info');
@@ -2584,6 +2585,72 @@ function setStripFrames(n: number): void {
   refreshAll();
 }
 
+/** Remove Empty Space: drops every band of empty rows (no strip, no pixel; whole cells, so strips stay on the grid)
+ *  and the empty columns on the right; strips below a dropped band move up. One undo step. */
+function removeEmptySpace(): void {
+  if (!canRestructure() || wholeImage) return;
+  const W = pix!.width, H = pix!.height;
+  const gh = Math.max(1, data!.cell.h), gw = Math.max(1, data!.cell.w);
+  const rects = clips.map((c) => stripRect(c.strip));
+  const rowUsed = new Uint8Array(H);
+  for (const r of rects) rowUsed.fill(1, Math.max(0, r.y), Math.min(H, r.y + r.h));
+  let usedW = 0;
+  for (const r of rects) usedW = Math.max(usedW, r.x + r.w);
+  for (let y = 0; y < H; y++) {
+    for (let x = 0; x < W; x++) {
+      if (pix!.data[(y * W + x) * 4 + 3] !== 0) {
+        rowUsed[y] = 1;
+        if (x + 1 > usedW) usedW = x + 1;
+      }
+    }
+  }
+  // Empty bands, trimmed to whole cells so the strips below keep their place on the grid
+  const drops: { y: number; n: number }[] = [];
+  for (let y = 0; y < H;) {
+    if (rowUsed[y]) { y++; continue; }
+    let end = y;
+    while (end < H && !rowUsed[end]) end++;
+    const n = Math.floor((end - y) / gh) * gh;
+    if (n > 0) drops.push({ y: end - n, n });
+    y = end;
+  }
+  const newW = Math.max(gw, Math.ceil(usedW / gw) * gw);
+  const dropped = drops.reduce((a, d) => a + d.n, 0);
+  if (!dropped && newW >= W) {
+    window.alert('There is no empty space to remove.');
+    return;
+  }
+  stop();
+  placeFloating();
+  const before = snapStruct();
+  const newH = Math.max(gh, H - dropped);
+  const out = new ImageData(Math.min(W, newW), newH);
+  // Copy the kept rows (cropped to the new width), top to bottom
+  let dy = 0;
+  for (let y = 0; y < H && dy < newH; y++) {
+    if (drops.some((d) => y >= d.y && y < d.y + d.n)) continue;
+    out.data.set(pix!.data.subarray(y * W * 4, (y * W + out.width) * 4), dy * out.width * 4);
+    dy++;
+  }
+  for (const a of data!.animations) {
+    for (const s of Object.values(a.directions)) {
+      if (!s) continue;
+      s.y -= drops.filter((d) => d.y + d.n <= s.y).reduce((sum, d) => sum + d.n, 0);
+    }
+  }
+  src.width = out.width;
+  src.height = out.height;
+  pix = out;
+  srcCtx.putImageData(pix, 0, 0);
+  const keep = selected?.strip ?? null;
+  relayout(keep);
+  pushStruct(`Remove empty space (${W}×${H} → ${out.width}×${out.height})`, before);
+  refreshAll();
+}
+
+compactBtn.addEventListener('mousedown', (e) => e.preventDefault());
+compactBtn.addEventListener('click', removeEmptySpace);
+
 for (const b of [dupBtn, newAnimBtn, delAnimBtn]) b.addEventListener('mousedown', (e) => e.preventDefault());
 dupBtn.addEventListener('click', duplicateStrip);
 newAnimBtn.addEventListener('click', () => void newAnimation());
@@ -2613,6 +2680,7 @@ function renderStructControls(): void {
   animNameEl.disabled = animDirEl.disabled = animFramesEl.disabled = !has || !ok;
   dupBtn.disabled = delAnimBtn.disabled = !has || !ok;
   newAnimBtn.disabled = !ok;
+  compactBtn.disabled = !ok || wholeImage;
   newAnimBtn.title = data ? NEW_ANIM_TITLE : 'This image has no animation data (no sidecar JSON) to add animations to.';
 }
 
