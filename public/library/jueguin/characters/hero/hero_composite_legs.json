@@ -37,68 +37,6 @@
         "left": { "x": 0, "y": 504, "frames": 8 },
         "right": { "x": 0, "y": 576, "frames": 8 }
       }
-    },
-    {
-      "name": "strike",
-      "loop": false,
-      "frameMs": [160, 110, 110, 120, 220, 70, 240, 140],
-      "directions": {
-        "down": {
-          "x": 0,
-          "y": 648,
-          "frames": 8,
-          "layers": [
-            {
-              "name": "pickaxe_down",
-              "image": "/library/jueguin/characters/hero/hero_strike_down_pickaxe_down.png"
-            }
-          ]
-        },
-        "up": {
-          "x": 0,
-          "y": 720,
-          "frames": 8,
-          "layers": [
-            {
-              "name": "pickaxe_up",
-              "image": "/library/jueguin/characters/hero/hero_strike_up_pickaxe_up.png"
-            }
-          ]
-        },
-        "left": {
-          "x": 0,
-          "y": 792,
-          "frames": 8,
-          "layers": [
-            {
-              "name": "pickaxe_left",
-              "image": "/library/jueguin/characters/hero/hero_strike_left_pickaxe_left.png"
-            }
-          ]
-        },
-        "right": {
-          "x": 0,
-          "y": 864,
-          "frames": 8,
-          "layers": [
-            {
-              "name": "hero_strike_left_pickaxe_right",
-              "image": "/library/jueguin/characters/hero/hero_strike_left_pickaxe_right.png"
-            }
-          ]
-        }
-      }
-    },
-    {
-      "name": "dig",
-      "loop": false,
-      "frameMs": [200, 120, 170, 190, 160, 260, 140, 200],
-      "directions": {
-        "down": { "x": 0, "y": 936, "frames": 8 },
-        "up": { "x": 0, "y": 1008, "frames": 8 },
-        "left": { "x": 0, "y": 1080, "frames": 8 },
-        "right": { "x": 0, "y": 1152, "frames": 8 }
-      }
     }
   ],
   "meta": {

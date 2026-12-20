@@ -6,6 +6,7 @@
 // Every scene instance (PlacedProp) whose entity has runtime behaviours gets an Actor; the actor's position IS the
 // instance's position. The player is just an instance of an entity with PlayerInput (scenes may have none).
 
+import { actionFrameStartMs, Animator, STRIKE_HIT_FRAME, THROW_RELEASE_FRAME } from './animator';
 import type { TileCollisionGrid } from './collision';
 import { getBehaviourParams, hasBehaviour, type BehaviourParams, type BehaviourType } from './behaviours';
 import type { EntityDef, FacingDir } from './entities';
@@ -277,9 +278,19 @@ export class Attack extends Behaviour<'attack'> {
   readonly type = 'attack';
   /** Seconds left of the swing pose. */
   swingTimer = 0;
+  /** Counts strikes (each press that swings), so the Animator restarts the strike animation on a new one. */
+  swingId = 0;
+  /** Seconds until the pending hit lands (the strike animation's hit frame, STRIKE_HIT_FRAME), or -1. */
+  private hitIn = -1;
 
   reset(): void {
     this.swingTimer = 0;
+    this.hitIn = -1;
+  }
+
+  /** Drops a hit that hasn't landed yet (lifting something, a build celebration). */
+  cancelHit(): void {
+    this.hitIn = -1;
   }
 
   get hitBox(): WorldBox {
@@ -293,10 +304,22 @@ export class Attack extends Behaviour<'attack'> {
   }
 
   /**
+   * Swings: the hit lands when the strike animation reaches its hit frame (STRIKE_HIT_FRAME, at once for entities
+   * without one). One swing at a time: a press while a hit is pending is ignored.
+   */
+  strike(): void {
+    if (this.hitIn >= 0) return;
+    this.swingId++;
+    const delay = actionFrameStartMs(this.actor.def, 'strike', this.actor.dir, STRIKE_HIT_FRAME) / 1000;
+    if (delay > 0) this.hitIn = delay;
+    else this.hit();
+  }
+
+  /**
    * One hit on the closest prop in the hit box: damages it if it has Health, otherwise knocks it out (only
    * Breakable ones when Targets is "Health / Breakable only").
    */
-  strike(): void {
+  private hit(): void {
     const a = this.actor;
     const p = this.params;
     const onlyHealth = p.targets === 'health';
@@ -318,6 +341,13 @@ export class Attack extends Behaviour<'attack'> {
 
   update(dt: number): void {
     if (this.swingTimer > 0) this.swingTimer = Math.max(0, this.swingTimer - dt);
+    if (this.hitIn >= 0) {
+      this.hitIn -= dt;
+      if (this.hitIn <= 0) {
+        this.hitIn = -1;
+        this.hit();
+      }
+    }
   }
 }
 
@@ -331,10 +361,20 @@ export class CarryThrow extends Behaviour<'carryThrow'> {
   carried: EntityDef | null = null;
   /** Seconds left of the throw pose. */
   throwPoseTimer = 0;
+  /** Counts throws (each press that throws), so the Animator restarts the throw animation on a new one. */
+  throwId = 0;
+  /** Seconds until the carried object leaves the hands (the throw animation's release frame), or -1. */
+  private throwIn = -1;
 
   reset(): void {
     this.carried = null;
     this.throwPoseTimer = 0;
+    this.throwIn = -1;
+  }
+
+  /** Throwing: winding up to the release frame, or in the pose right after it. */
+  get throwing(): boolean {
+    return this.throwIn >= 0 || this.throwPoseTimer > 0;
   }
 
   get liftBox(): WorldBox {
@@ -348,11 +388,26 @@ export class CarryThrow extends Behaviour<'carryThrow'> {
     if (!target) return;
     this.carried = a.world.pickUpProp(target);
     const attack = a.get(Attack);
-    if (attack) attack.swingTimer = 0;
+    if (attack) {
+      attack.swingTimer = 0;
+      attack.cancelHit();
+    }
   }
 
-  /** Throws the carried object in the facing direction (a short arc; it lands as a prop again). */
+  /**
+   * Throws the carried object: it leaves the hands when the throw animation reaches its release frame
+   * (THROW_RELEASE_FRAME, at once for entities without one). A press while a throw is pending is ignored.
+   */
   throwCarried(): void {
+    if (!this.carried || this.throwIn >= 0) return;
+    this.throwId++;
+    const delay = actionFrameStartMs(this.actor.def, 'throw', this.actor.dir, THROW_RELEASE_FRAME) / 1000;
+    if (delay > 0) this.throwIn = delay;
+    else this.launch();
+  }
+
+  /** The carried object leaves the hands in the facing direction (a short arc; it lands as a prop again). */
+  private launch(): void {
     const stamp = this.carried;
     if (!stamp) return;
     const a = this.actor;
@@ -366,6 +421,13 @@ export class CarryThrow extends Behaviour<'carryThrow'> {
 
   update(dt: number): void {
     if (this.throwPoseTimer > 0) this.throwPoseTimer = Math.max(0, this.throwPoseTimer - dt);
+    if (this.throwIn >= 0) {
+      this.throwIn -= dt;
+      if (this.throwIn <= 0) {
+        this.throwIn = -1;
+        this.launch();
+      }
+    }
     const loco = this.actor.get(Locomotion);
     if (loco) loco.speedScale = this.carried ? this.params.carrySpeedScale : 1;
   }
@@ -394,7 +456,10 @@ export class Builder extends Behaviour<'builder'> {
   celebrate(): void {
     this.celebrateTimer = this.params.celebrateTime;
     const attack = this.actor.get(Attack);
-    if (attack) attack.swingTimer = 0;
+    if (attack) {
+      attack.swingTimer = 0;
+      attack.cancelHit();
+    }
   }
 
   update(dt: number): void {
@@ -1137,6 +1202,8 @@ export class Actor {
   faceRight = false;
   moving = false;
   animTime = 0;
+  /** Which sprite frames it shows (generic-sheet entities; src/animator.ts). */
+  readonly animator: Animator = new Animator(this);
   private behaviours: AnyBehaviour[] = [];
   private typesKey = '';
 
@@ -1225,6 +1292,7 @@ export class Actor {
     this.dir = 'down';
     this.moving = false;
     this.animTime = 0;
+    this.animator.reset();
     for (const b of this.behaviours) b.reset();
   }
 

@@ -292,6 +292,9 @@ export class BaseEntityInspector {
       <div class="dbg-sec be-tex">
         <div class="field-row"><span class="field-lbl">Albedo</span><input id="be-albedo" class="dbg-input mono" type="text" value="${esc(def.albedoUrl)}" /></div>
         <div class="field-row"><span class="field-lbl">Normal</span><input id="be-normal" class="dbg-input mono" type="text" value="${esc(def.normalUrl)}" placeholder="(none)" /></div>
+        ${def.sprite?.sheet ? `
+        <div class="field-row" title="Sheet drawn under the albedo's for idle / walk / run (the albedo is then the upper body)"><span class="field-lbl">Legs</span><input id="be-part-legs" class="dbg-input mono" type="text" value="${esc(def.sprite.parts?.legs ?? '')}" placeholder="(none)" /></div>
+        <div class="field-row" title="Sheet of whole-body one-shot animations (strike, dig, throw...) drawn on their own"><span class="field-lbl">Actions</span><input id="be-part-actions" class="dbg-input mono" type="text" value="${esc(def.sprite.parts?.actions ?? '')}" placeholder="(none)" /></div>` : ''}
         ${def.sprite ? '' : `<span class="be-sub">Area: col ${def.col}, row ${def.row} &middot; ${def.w}&times;${def.h} tiles</span>`}
         <div class="btn-row be-tex-btns">
           <button id="be-select-tex" class="dbg-btn be-select" title="Pick the texture from the asset catalog (tilesets: then select the entity's area)">Select texture&hellip;</button>
@@ -521,6 +524,20 @@ export class BaseEntityInspector {
     };
     wireUrl('be-albedo', (v) => { def.albedoUrl = v; });
     wireUrl('be-normal', (v) => { def.normalUrl = v; });
+    // Sheet parts (src/animator.ts): legs under the albedo's upper body, actions drawn on their own
+    for (const part of ['legs', 'actions'] as const) {
+      if (!el.querySelector(`#be-part-${part}`)) continue;
+      wireUrl(`be-part-${part}`, (v) => {
+        const sprite = def.sprite;
+        if (!sprite) return;
+        const parts = { ...sprite.parts };
+        if (v) parts[part] = v;
+        else delete parts[part];
+        if (Object.keys(parts).length > 0) sprite.parts = parts;
+        else delete sprite.parts;
+        if (v) void loadEntitySheet(v);
+      });
+    }
     q('be-select-tex').addEventListener('click', () => { void this.selectTexture(def); });
     el.querySelector('#be-delete')?.addEventListener('click', () => this.hooks.deleteBase?.(def));
     el.querySelector('#be-select-tiles')?.addEventListener('click', () => { void this.selectTexture(def, 'area'); });
@@ -685,6 +702,7 @@ export class BaseEntityInspector {
       const w = Math.max(1, Math.ceil(sprite.frameW / ENTITY_TILE));
       const h = Math.max(1, Math.ceil(sprite.frameH / ENTITY_TILE));
       const wasSheet = !!def.sprite?.sheet && def.w === w && def.h === h;
+      if (def.sprite?.sheet && def.sprite.parts) sprite.parts = { ...def.sprite.parts }; // keeps its legs / actions sheets
       def.sprite = sprite;
       def.col = 0;
       def.row = 0;

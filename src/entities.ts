@@ -68,6 +68,14 @@ export interface EntitySpriteAnim {
    * keeps working; `walk` / `loop` / `jumpRow` / `mirrorRight` are unused.
    */
   sheet?: boolean;
+  /**
+   * Generic sheet drawn in parts (a character split into several sheets, e.g. the hero). The albedo's sheet is the
+   * upper body. `legs`: a sheet drawn under it for idle / walk / run (the upper body plays the same animation over
+   * them, or its `hold` pose while carrying). `actions`: a sheet of whole-body one-shot animations (strike, dig, throw,
+   * jump, cheer...) drawn on their own instead of the parts. Image URLs; their sidecar JSON holds the animations. An
+   * animation a part lacks falls back to the albedo's sheet.
+   */
+  parts?: { legs?: string; actions?: string };
 }
 
 export interface EntityDef {
@@ -400,16 +408,37 @@ export function forgetEntitySheet(url?: string): void {
   else sheetCache.clear();
 }
 
-/**
- * Animation data of a generic-sheet entity (`sprite.sheet`), or null for other entities and while it loads (the first
- * call starts loading it; until then the entity shows its idle frame).
- */
-export function entitySheet(def: EntityDef): SpriteSheetData | null {
-  if (!def.sprite?.sheet || !def.albedoUrl) return null;
-  const key = def.albedoUrl.split('?')[0];
+/** Animation data of the sheet image `url` (cached), or null while it loads (the first call starts loading it) or when it has none. */
+export function sheetDataFor(url: string | undefined): SpriteSheetData | null {
+  if (!url) return null;
+  const key = url.split('?')[0];
   const d = sheetCache.get(key);
   if (d === undefined) void loadEntitySheet(key);
   return d ?? null;
+}
+
+/** Which sheet of a generic-sheet entity: its albedo's (`body`, the upper body when it has parts) or a part's. */
+export type SheetPart = 'body' | 'legs' | 'actions';
+
+/** Image URL of an entity's sheet `part` ('' when it has no such part). */
+export function entitySheetUrl(def: EntityDef, part: SheetPart = 'body'): string {
+  if (!def.sprite?.sheet) return '';
+  if (part === 'body') return def.albedoUrl;
+  return def.sprite.parts?.[part] ?? '';
+}
+
+/** Every sheet image of a generic-sheet entity (albedo first, then its parts). */
+export function entitySheetUrls(def: EntityDef): string[] {
+  if (!def.sprite?.sheet) return [];
+  return [def.albedoUrl, def.sprite.parts?.legs ?? '', def.sprite.parts?.actions ?? ''].filter((u) => !!u);
+}
+
+/**
+ * Animation data of a generic-sheet entity (`sprite.sheet`) or of one of its parts, or null for other entities and
+ * while it loads (the first call starts loading it; until then the entity shows its idle frame).
+ */
+export function entitySheet(def: EntityDef, part: SheetPart = 'body'): SpriteSheetData | null {
+  return sheetDataFor(entitySheetUrl(def, part));
 }
 
 /**
@@ -425,6 +454,7 @@ export const SHEET_ROLES: Record<string, string[]> = {
   throw: ['throw', 'strike', 'attack'],
   hold: ['hold', 'carry', 'lift'],
   cheer: ['cheer', 'celebrate', 'hold'],
+  dig: ['dig', 'shovel'],
 };
 
 /** The animation of `data` that plays `role` (see SHEET_ROLES), or null. */
@@ -467,6 +497,8 @@ export interface SheetFrame {
   w: number;
   h: number;
   mirror: boolean;
+  /** The sheet image (root URL) the rect is in: the albedo, or a part's sheet. */
+  image: string;
   /** The strip's layers (Sprite editor's Layers, bottom first, e.g. a pickaxe over the strike): the same frame's rect in each
    *  layer image (root URL), drawn over the sprite in the same place. */
   layers?: { image: string; x: number; y: number; w: number; h: number }[];
@@ -474,8 +506,8 @@ export interface SheetFrame {
 
 /**
  * Source rect of a generic-sheet entity's frame: animation `role` facing `dir`, `ms` into it, or at `progress` (0..1,
- * the whole animation stretched over an action of known length, e.g. a swing). Null when the sheet isn't loaded or has
- * no such animation. `mirror` includes the entity's own Flip H.
+ * the whole animation stretched over an action of known length, e.g. a swing), in the sheet of `part`. Null when that
+ * sheet isn't loaded or has no such animation. `mirror` includes the entity's own Flip H.
  */
 export function entitySheetFrame(
   def: EntityDef,
@@ -483,8 +515,9 @@ export function entitySheetFrame(
   dir: FacingDir,
   ms: number,
   progress?: number,
+  part: SheetPart = 'body',
 ): SheetFrame | null {
-  const data = entitySheet(def);
+  const data = entitySheet(def, part);
   const anim = data ? findSheetAnim(data, role) : null;
   const pick = anim ? sheetStripFor(anim, dir) : null;
   if (!anim || !pick) return null;
@@ -502,18 +535,35 @@ export function entitySheetFrame(
   const layers = strip.layers?.length
     ? strip.layers.map((l) => ({ image: l.image, x: r.x - strip.x, y: r.y - strip.y, w: r.w, h: r.h }))
     : undefined;
-  return { ...r, mirror: pick.mirror !== isSpriteFlipped(def, dir), layers };
+  return { ...r, mirror: pick.mirror !== isSpriteFlipped(def, dir), image: entitySheetUrl(def, part), layers };
 }
 
-/** Length (ms) of a generic-sheet entity's animation `role` facing `dir` (0 when it has none or isn't loaded). */
-export function entitySheetAnimMs(def: EntityDef, role: string, dir: FacingDir): number {
-  const data = entitySheet(def);
+/**
+ * Length (ms) of a generic-sheet entity's animation `role` facing `dir` in the sheet of `part` (0 when it has none or
+ * isn't loaded).
+ */
+export function entitySheetAnimMs(def: EntityDef, role: string, dir: FacingDir, part: SheetPart = 'body'): number {
+  const data = entitySheet(def, part);
   const anim = data ? findSheetAnim(data, role) : null;
   const pick = anim ? sheetStripFor(anim, dir) : null;
   if (!anim || !pick) return 0;
   let total = 0;
   for (let i = 0; i < pick.strip.frames; i++) total += frameDuration(anim, i);
   return total;
+}
+
+/**
+ * When (ms after it starts) frame `frame` of a generic-sheet entity's animation `role` facing `dir` begins, in the
+ * sheet of `part`; -1 when that sheet has no such animation or it has fewer frames.
+ */
+export function entitySheetFrameStartMs(def: EntityDef, role: string, dir: FacingDir, frame: number, part: SheetPart = 'body'): number {
+  const data = entitySheet(def, part);
+  const anim = data ? findSheetAnim(data, role) : null;
+  const pick = anim ? sheetStripFor(anim, dir) : null;
+  if (!anim || !pick || frame >= pick.strip.frames) return -1;
+  let t = 0;
+  for (let i = 0; i < frame; i++) t += frameDuration(anim, i);
+  return t;
 }
 
 /**
@@ -1003,6 +1053,7 @@ export function cloneEntity(e: EntityDef): EntityDef {
   }
   if (e.flipH) out.flipH = { ...e.flipH };
   if (e.dialogue) out.dialogue = { ...e.dialogue };
+  if (e.sprite) out.sprite = { ...e.sprite, ...(e.sprite.parts ? { parts: { ...e.sprite.parts } } : {}) };
   return out;
 }
 
@@ -1123,7 +1174,7 @@ export async function loadEntitiesAsync(): Promise<EntityDef[]> {
     const parsed = await resp.json();
     const list = normalizeEntities(parsed);
     // Generic sheets' animation data, so the first frames already animate
-    await Promise.all(list.filter((d) => d.sprite?.sheet && d.albedoUrl).map((d) => loadEntitySheet(d.albedoUrl)));
+    await Promise.all(list.flatMap((d) => entitySheetUrls(d)).map((u) => loadEntitySheet(u)));
     return list;
   } catch {
     return DEFAULT_ENTITIES.map(cloneEntity);
