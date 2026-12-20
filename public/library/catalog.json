@@ -1,7 +1,7 @@
 {
   "generatedAt": "2026-12-12T08:11:28.428Z",
   "license": "CC0-1.0 (Public Domain)",
-  "totalCount": 1141,
+  "totalCount": 1142,
   "packs": [
     {
       "id": "jueguin",
@@ -5272,6 +5272,30 @@
         "axis": "row",
         "frameCount": 8,
         "layout": "8x18 (72x72)"
+      }
+    },
+    {
+      "id": "jueguin/characters/hoodie/hoodie.png",
+      "name": "hoodie / hoodie",
+      "path": "public/library/jueguin/characters/hoodie/hoodie.png",
+      "url": "/library/jueguin/characters/hoodie/hoodie.png",
+      "packId": "jueguin",
+      "packName": "Jueguin",
+      "category": "Characters",
+      "license": "Project-owned",
+      "type": "image",
+      "ext": "png",
+      "width": 384,
+      "height": 432,
+      "sizeBytes": 60283,
+      "gridHint": {
+        "cols": 8,
+        "rows": 9,
+        "frameW": 48,
+        "frameH": 48,
+        "axis": "row",
+        "frameCount": 8,
+        "layout": "8x9 (48x48)"
       }
     },
     {

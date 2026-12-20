@@ -1,0 +1,53 @@
+{
+  "format": "jueguin-sprite",
+  "version": 1,
+  "image": "hoodie.png",
+  "cell": { "w": 48, "h": 48 },
+  "pivot": { "x": 24, "y": 41 },
+  "animations": [
+    {
+      "name": "idle",
+      "loop": false,
+      "frameMs": 0,
+      "directions": {
+        "down": { "x": 0, "y": 0, "frames": 1 },
+        "up": { "x": 48, "y": 0, "frames": 1 },
+        "left": { "x": 96, "y": 0, "frames": 1 },
+        "right": { "x": 144, "y": 0, "frames": 1 }
+      }
+    },
+    {
+      "name": "walk",
+      "loop": true,
+      "frameMs": 125,
+      "directions": {
+        "down": { "x": 0, "y": 48, "frames": 8 },
+        "up": { "x": 0, "y": 96, "frames": 8 },
+        "left": { "x": 0, "y": 144, "frames": 8 },
+        "right": { "x": 0, "y": 192, "frames": 8 }
+      }
+    },
+    {
+      "name": "run",
+      "loop": true,
+      "frameMs": 90,
+      "directions": {
+        "down": { "x": 0, "y": 240, "frames": 8 },
+        "up": { "x": 0, "y": 288, "frames": 8 },
+        "left": { "x": 0, "y": 336, "frames": 8 },
+        "right": { "x": 0, "y": 384, "frames": 8 }
+      }
+    }
+  ],
+  "meta": {
+    "name": "Hoodie",
+    "description": "Baggy olive green hoodie (hood down), messy black hair with long bangs, grey-blue ripped jeans, dark brown boots.",
+    "mirrored": "the left rows are the right frames mirrored",
+    "source": "art_source/ai/hoodie (walk / run: Scenario Nano Banana 3 from the walk / run mannequin poses with coloured limbs + local clean-up)",
+    "animations": {
+      "idle": "Standing still (the original sprites).",
+      "walk": "Walk cycle, 8 frames (frame 1: left foot lands in front).",
+      "run": "Run cycle, 8 frames; 4 and 8 are the flight (both feet off the ground)."
+    }
+  }
+}
