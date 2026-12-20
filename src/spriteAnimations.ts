@@ -17,6 +17,11 @@
 // the cell size for that strip. "layers" (optional): other images of the strip's size drawn on top of it, e.g. a
 // pickaxe painted over the hero's dig frames (`[{ "name": "pickaxe", "image": "/library/.../hero_dig_down_pickaxe.png" }]`;
 // the Sprite editor's Layers; the game draws them over the entity's frame, in this order).
+// "anchors" (optional): named points per frame, frame-local px (the pixel's top-left corner), e.g. where the head goes
+// on a body strip (`"anchors": { "head": [[24, 21], [24, 22], null, ...] }`; a frame without its own point (null, or
+// past the end of the list) holds the previous frame's). Anchor names: `head` on a body (torso, legs, actions) strip:
+// where the neck of the head sprite goes; `neck` on a head strip: the neck in the head's own frame. The game draws
+// a separate head sheet there (`sprite.parts.head`, src/animator.ts); the Sprite editor's Anchor tool edits them.
 //
 // Also read: the PixelLab-style export (`spritesheet.cell_size` + `spritesheet.rows[]` of `type: "rotations"` /
 // `type: "animation"` rows, e.g. public/library/custom/animals/boar/boar.json), turned into the same model.
@@ -45,6 +50,27 @@ export interface SpriteStrip {
   axis: 'row' | 'col';
   /** Images of the strip's size drawn on top of it (the Sprite editor's Layers, bottom first). */
   layers?: SpriteLayerLink[];
+  /** Named points per frame (frame-local px), e.g. `head`; a missing / null entry holds the previous frame's. */
+  anchors?: Record<string, (AnchorPoint | null)[]>;
+}
+
+/** A point inside a frame, px from its top-left corner. */
+export interface AnchorPoint {
+  x: number;
+  y: number;
+}
+
+/** Where a body strip's frames put the head sprite's neck. */
+export const HEAD_ANCHOR = 'head';
+/** Where a head strip's frames have the neck. */
+export const NECK_ANCHOR = 'neck';
+
+/** Anchor `name` of frame `i` of a strip: its own point, else the closest earlier frame's, else the first one set. */
+export function stripAnchor(strip: SpriteStrip, name: string, i: number): AnchorPoint | null {
+  const list = strip.anchors?.[name];
+  if (!list?.length) return null;
+  for (let k = Math.min(i, list.length - 1); k >= 0; k--) if (list[k]) return list[k];
+  return list.find((p) => !!p) ?? null;
 }
 
 /** A layer of a strip: another spritesheet image, exactly the strip's size, frame (0, 0) on the strip's first frame. */
@@ -149,6 +175,24 @@ function parseLayers(v: unknown): SpriteLayerLink[] {
   return out;
 }
 
+function parseAnchors(v: unknown): Record<string, (AnchorPoint | null)[]> | null {
+  const j = obj(v);
+  if (!j) return null;
+  const out: Record<string, (AnchorPoint | null)[]> = {};
+  for (const [name, list] of Object.entries(j)) {
+    if (!Array.isArray(list)) continue;
+    const pts = list.map((p) => {
+      if (Array.isArray(p) && p.length >= 2 && Number.isFinite(p[0]) && Number.isFinite(p[1])) {
+        return { x: Math.round(p[0] as number), y: Math.round(p[1] as number) };
+      }
+      const pj = obj(p);
+      return pj && Number.isFinite(pj.x) && Number.isFinite(pj.y) ? { x: Math.round(pj.x as number), y: Math.round(pj.y as number) } : null;
+    });
+    if (pts.some((p) => !!p)) out[name] = pts;
+  }
+  return Object.keys(out).length ? out : null;
+}
+
 function parseNative(json: Record<string, unknown>, imageName: string): SpriteSheetData {
   const cellJ = obj(json.cell);
   const cell = { w: Math.max(1, Math.round(num(cellJ?.w, 16))), h: Math.max(1, Math.round(num(cellJ?.h, 16))) };
@@ -173,6 +217,8 @@ function parseNative(json: Record<string, unknown>, imageName: string): SpriteSh
       };
       const layers = parseLayers(sj.layers);
       if (layers.length) directions[dir]!.layers = layers;
+      const anchors = parseAnchors(sj.anchors);
+      if (anchors) directions[dir]!.anchors = anchors;
     }
     animations.push({
       name: typeof aj.name === 'string' && aj.name.trim() ? aj.name.trim() : `anim${animations.length + 1}`,
@@ -258,11 +304,24 @@ export function serializeSpriteSheetData(data: SpriteSheetData): Record<string, 
           ...(s.h !== data.cell.h ? { h: s.h } : {}),
           ...(s.axis === 'col' ? { axis: 'col' } : {}),
           ...(s.layers?.length ? { layers: s.layers.map((l) => ({ name: l.name, image: l.image })) } : {}),
+          ...(s.anchors && Object.keys(s.anchors).length ? { anchors: serializeAnchors(s.anchors, s.frames) } : {}),
         }];
       })),
     })),
     ...(data.meta ? { meta: data.meta } : {}),
   };
+}
+
+/** Anchors as written to the file: `[x, y]` or null per frame, the list cut after the strip's last frame and after
+ *  its last point. */
+function serializeAnchors(a: Record<string, (AnchorPoint | null)[]>, frames: number): Record<string, ([number, number] | null)[]> {
+  const out: Record<string, ([number, number] | null)[]> = {};
+  for (const [name, list] of Object.entries(a)) {
+    const pts = list.slice(0, frames).map((p) => (p ? [p.x, p.y] as [number, number] : null));
+    while (pts.length && !pts.at(-1)) pts.pop();
+    if (pts.length) out[name] = pts;
+  }
+  return out;
 }
 
 /** Loads the sidecar JSON of a spritesheet image: null when there is none (404) or it isn't a known format. */

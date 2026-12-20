@@ -6,6 +6,8 @@ import type { VolumeShape } from './spriteBatcher';
 import {
   frameDuration,
   frameRect as sheetStripFrameRect,
+  stripAnchor,
+  type AnchorPoint,
   loadSpriteSheetData,
   type SpriteAnimation,
   type SpriteSheetData,
@@ -73,9 +75,11 @@ export interface EntitySpriteAnim {
    * upper body. `legs`: a sheet drawn under it for idle / walk / run (the upper body plays the same animation over
    * them, or its `hold` pose while carrying). `actions`: a sheet of whole-body one-shot animations (strike, dig, throw,
    * jump, cheer...) drawn on their own instead of the parts. Image URLs; their sidecar JSON holds the animations. An
-   * animation a part lacks falls back to the albedo's sheet.
+   * animation a part lacks falls back to the albedo's sheet. `head`: a sheet with the head on its own (one strip per
+   * direction, its frames' `neck` anchor where the neck is), drawn over every frame of the other sheets that has a
+   * `head` anchor, its neck on that point (src/animator.ts): the head stays the same pixels whatever the body does.
    */
-  parts?: { legs?: string; actions?: string };
+  parts?: { legs?: string; actions?: string; head?: string };
 }
 
 export interface EntityDef {
@@ -418,7 +422,7 @@ export function sheetDataFor(url: string | undefined): SpriteSheetData | null {
 }
 
 /** Which sheet of a generic-sheet entity: its albedo's (`body`, the upper body when it has parts) or a part's. */
-export type SheetPart = 'body' | 'legs' | 'actions';
+export type SheetPart = 'body' | 'legs' | 'actions' | 'head';
 
 /** Image URL of an entity's sheet `part` ('' when it has no such part). */
 export function entitySheetUrl(def: EntityDef, part: SheetPart = 'body'): string {
@@ -430,7 +434,8 @@ export function entitySheetUrl(def: EntityDef, part: SheetPart = 'body'): string
 /** Every sheet image of a generic-sheet entity (albedo first, then its parts). */
 export function entitySheetUrls(def: EntityDef): string[] {
   if (!def.sprite?.sheet) return [];
-  return [def.albedoUrl, def.sprite.parts?.legs ?? '', def.sprite.parts?.actions ?? ''].filter((u) => !!u);
+  const p = def.sprite.parts;
+  return [def.albedoUrl, p?.legs ?? '', p?.actions ?? '', p?.head ?? ''].filter((u) => !!u);
 }
 
 /**
@@ -502,6 +507,8 @@ export interface SheetFrame {
   /** The strip's layers (Sprite editor's Layers, bottom first, e.g. a pickaxe over the strike): the same frame's rect in each
    *  layer image (root URL), drawn over the sprite in the same place. */
   layers?: { image: string; x: number; y: number; w: number; h: number }[];
+  /** The strip's anchors at this frame (frame-local px, before mirroring), e.g. `head`. */
+  anchors?: Record<string, AnchorPoint>;
 }
 
 /**
@@ -535,7 +542,12 @@ export function entitySheetFrame(
   const layers = strip.layers?.length
     ? strip.layers.map((l) => ({ image: l.image, x: r.x - strip.x, y: r.y - strip.y, w: r.w, h: r.h }))
     : undefined;
-  return { ...r, mirror: pick.mirror !== isSpriteFlipped(def, dir), image: entitySheetUrl(def, part), layers };
+  let anchors: Record<string, AnchorPoint> | undefined;
+  for (const name of Object.keys(strip.anchors ?? {})) {
+    const p = stripAnchor(strip, name, i);
+    if (p) (anchors ??= {})[name] = p;
+  }
+  return { ...r, mirror: pick.mirror !== isSpriteFlipped(def, dir), image: entitySheetUrl(def, part), layers, anchors };
 }
 
 /**

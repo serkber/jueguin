@@ -294,7 +294,8 @@ export class BaseEntityInspector {
         <div class="field-row"><span class="field-lbl">Normal</span><input id="be-normal" class="dbg-input mono" type="text" value="${esc(def.normalUrl)}" placeholder="(none)" /></div>
         ${def.sprite?.sheet ? `
         <div class="field-row" title="Sheet drawn under the albedo's for idle / walk / run (the albedo is then the upper body)"><span class="field-lbl">Legs</span><input id="be-part-legs" class="dbg-input mono" type="text" value="${esc(def.sprite.parts?.legs ?? '')}" placeholder="(none)" /></div>
-        <div class="field-row" title="Sheet of whole-body one-shot animations (strike, dig, throw...) drawn on their own"><span class="field-lbl">Actions</span><input id="be-part-actions" class="dbg-input mono" type="text" value="${esc(def.sprite.parts?.actions ?? '')}" placeholder="(none)" /></div>` : ''}
+        <div class="field-row" title="Sheet of whole-body one-shot animations (strike, dig, throw...) drawn on their own"><span class="field-lbl">Actions</span><input id="be-part-actions" class="dbg-input mono" type="text" value="${esc(def.sprite.parts?.actions ?? '')}" placeholder="(none)" /></div>
+        <div class="field-row" title="Sheet with the head on its own, drawn on every frame that has a head anchor (Sprite editor's Anchor tool)"><span class="field-lbl">Head</span><input id="be-part-head" class="dbg-input mono" type="text" value="${esc(def.sprite.parts?.head ?? '')}" placeholder="(none)" /></div>` : ''}
         ${def.sprite ? '' : `<span class="be-sub">Area: col ${def.col}, row ${def.row} &middot; ${def.w}&times;${def.h} tiles</span>`}
         <div class="btn-row be-tex-btns">
           <button id="be-select-tex" class="dbg-btn be-select" title="Pick the texture from the asset catalog (tilesets: then select the entity's area)">Select texture&hellip;</button>
@@ -524,8 +525,8 @@ export class BaseEntityInspector {
     };
     wireUrl('be-albedo', (v) => { def.albedoUrl = v; });
     wireUrl('be-normal', (v) => { def.normalUrl = v; });
-    // Sheet parts (src/animator.ts): legs under the albedo's upper body, actions drawn on their own
-    for (const part of ['legs', 'actions'] as const) {
+    // Sheet parts (src/animator.ts): legs under the albedo's upper body, actions drawn on their own, the head on top
+    for (const part of ['legs', 'actions', 'head'] as const) {
       if (!el.querySelector(`#be-part-${part}`)) continue;
       wireUrl(`be-part-${part}`, (v) => {
         const sprite = def.sprite;

@@ -2,7 +2,7 @@
 // describes (src/spriteAnimations.ts: N named animations x N facing directions) and edits its pixels.
 //   - Top bar (right): Undo / Redo, status, Open... (Ctrl+O, the catalog picker the Scene editor uses for entity
 //     textures), Save (Ctrl+S), Save as..., Discard.
-//   - Left strip, Tools: Select (Rectangle M, Mask B: paint the selection, Lasso L), Draw (Pencil P, Line U), Edit (Move V).
+//   - Left strip, Tools: Select (Rectangle M, Mask B: paint the selection, Lasso L), Draw (Pencil P, Line U; Symmetry X: mirrored left-right / top-bottom / both), Edit (Move V).
 //   - Palette: a floating window over the centre (drag it by its title) with 6 colour slots; left click on a slot makes
 //     it the Pencil's colour, right click changes it (colour picker); on the frame, the left button paints with the active one, the right button picks the colour under the
 //     cursor into it.
@@ -43,7 +43,11 @@ import { mountTopbar, setTopbarDirty } from './topbar';
 import { askLayerSource, askNewAnimation } from './spriteLayerDialog';
 import {
   DEFAULT_FRAME_MS,
+  HEAD_ANCHOR,
+  NECK_ANCHOR,
   SPRITE_DIRS,
+  stripAnchor,
+  type AnchorPoint,
   frameDuration,
   frameRect,
   loadSpriteSheetData,
@@ -66,7 +70,8 @@ const VIEW_KEY = 'jueguin.spriteEditor.view.v2';
 const ZOOMS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8];
 const UNDO_LIMIT = 200;
 
-type Tool = 'rect' | 'mask' | 'lasso' | 'pencil' | 'line' | 'move';
+type Tool = 'rect' | 'mask' | 'lasso' | 'pencil' | 'line' | 'move' | 'anchor';
+type Symmetry = 'off' | 'h' | 'v' | 'hv';
 /** Tools that paint with the palette's active colour and the pencil size (left paints, right picks a colour). */
 const isPaintTool = (t: Tool) => t === 'pencil' || t === 'line';
 type Rgba = [number, number, number, number];
@@ -91,11 +96,19 @@ interface Prefs {
   /** Onion skin opacity (0.05..1). */
   onionAlpha: number;
   pencilSize: number;
+  /** Pencil / Line symmetry: every stamp is also painted mirrored left-right (`h`, around the line x = pivot.x, or the
+   *  frame centre without a pivot), upside down (`v`, around the frame centre) or both. */
+  symmetry: Symmetry;
   /** The palette's colour slots; alpha 0 = paints transparent (erases). */
   palette: Rgba[];
   activeColor: number;
   /** Top-left of the floating palette window in the centre view (css px); null = bottom left. */
   palettePos: { x: number; y: number } | null;
+  /** Anchor tool: the anchor being edited (`head` on bodies, `neck` on heads, or any name). */
+  anchorName: string;
+  /** Anchor tool: a head sheet drawn on the `head` anchor ('' = none) and whether it shows. */
+  anchorPreview: string;
+  anchorPreviewOn: boolean;
 }
 
 const PALETTE_SLOTS = 6;
@@ -107,14 +120,19 @@ const prefs: Prefs = {
   zoom: 0, boxes: true, cells: false, tool: 'rect', selMode: 'new', brushSize: 3, brushShape: 'square',
   brushErase: false, allFrames: false, layerIntensity: 0.45, onion: false, onionAlpha: 0.35,
   pencilSize: 1,
+  symmetry: 'off',
   palette: DEFAULT_PALETTE.map((c) => [...c] as Rgba),
   activeColor: 0,
   palettePos: null,
+  anchorName: HEAD_ANCHOR,
+  anchorPreview: '',
+  anchorPreviewOn: true,
 };
 try {
   Object.assign(prefs, JSON.parse(localStorage.getItem(VIEW_KEY) ?? '{}'));
 } catch { /* defaults */ }
 if (!Array.isArray(prefs.palette)) prefs.palette = [];
+if (!['off', 'h', 'v', 'hv'].includes(prefs.symmetry)) prefs.symmetry = 'off';
 // Older prefs had 4 colours: keep them, fill the new slots with the defaults
 prefs.palette = DEFAULT_PALETTE.map((c, i) => [...(prefs.palette[i] ?? c)] as Rgba);
 prefs.onionAlpha = Math.min(1, Math.max(0.05, Number(prefs.onionAlpha) || 0.35));
@@ -611,6 +629,7 @@ async function saveLayer(l: Layer): Promise<void> {
 
 /** Save (Ctrl+S): every unsaved layer, then the sheet (pixels + JSON). */
 async function save(): Promise<void> {
+  flushAnchorNudge();
   if (!pix || saving) return;
   placeFloating();
   for (const l of layers) if (l.pix && layerDirty(l) && !await writeLayer(l)) return;
@@ -752,6 +771,7 @@ function pushPatch(label: string, rects: { r: Rect; before: Uint8ClampedArray }[
 }
 
 function undo(): void {
+  flushAnchorNudge();
   placeFloating();
   const p = undoStack.pop();
   if (!p || !pix) return;
@@ -767,6 +787,7 @@ function undo(): void {
 }
 
 function redo(): void {
+  flushAnchorNudge();
   placeFloating();
   const p = redoStack.pop();
   if (!p || !pix) return;
@@ -1057,7 +1078,9 @@ toolbarEl.addEventListener('click', (e) => {
   if (t) setTool(t);
 });
 
-const TOOL_NAMES: Record<Tool, string> = { rect: 'Rectangle', mask: 'Mask', lasso: 'Lasso', pencil: 'Pencil', line: 'Line', move: 'Move' };
+const TOOL_NAMES: Record<Tool, string> = {
+  rect: 'Rectangle', mask: 'Mask', lasso: 'Lasso', pencil: 'Pencil', line: 'Line', move: 'Move', anchor: 'Anchor',
+};
 
 function renderOptions(): void {
   const seg = (name: string, value: string, options: [string, string, string][]) =>
@@ -1080,6 +1103,12 @@ function renderOptions(): void {
     <button class="dbg-btn mini" data-act="all" title="Select every pixel (Ctrl+A)">All</button>
     <button class="dbg-btn mini" data-act="none" title="Deselect (Ctrl+D, Esc)">None</button>
     <button class="dbg-btn mini" data-act="invert" title="Invert the selection (Ctrl+Shift+I)">Invert</button>` + clipButtons;
+  const symmetryGroup = `<span class="opt-group"><span class="opt-lbl">Symmetry</span>${seg('symmetry', prefs.symmetry, [
+    ['off', 'Off', 'No symmetry (X cycles the modes)'],
+    ['h', '⇆', 'Left-right: also paints mirrored around the pivot line (between the pivot pixel and the one left of it; the frame centre without a pivot)'],
+    ['v', '⇅', 'Top-bottom: also paints mirrored around the frame centre'],
+    ['hv', 'Both', 'Both: four mirrored copies'],
+  ])}</span>`;
   let html = `<span class="opt-name">${TOOL_NAMES[tool]}</span>`;
   if (tool === 'rect' || tool === 'lasso') {
     html += `<span class="opt-group"><span class="opt-lbl">Mode</span>${seg('selMode', prefs.selMode, [
@@ -1099,13 +1128,15 @@ function renderOptions(): void {
   } else if (tool === 'pencil') {
     html += `<span class="opt-group"><span class="opt-lbl">Size</span>
         <input type="range" min="1" max="16" step="1" value="${prefs.pencilSize}" data-opt="pencilSize" /></span>` +
-      allFrames.replace('Select all frames', 'All frames') +
-      '<span class="opt-hint">Left paints · right picks a colour · [ ] size · paints only inside a selection</span>';
+      symmetryGroup + allFrames.replace('Select all frames', 'All frames') +
+      '<span class="opt-hint">Left paints · right picks a colour · [ ] size · X symmetry · paints only inside a selection</span>';
   } else if (tool === 'line') {
     html += `<span class="opt-group"><span class="opt-lbl">Size</span>
         <input type="range" min="1" max="16" step="1" value="${prefs.pencilSize}" data-opt="pencilSize" /></span>` +
-      allFrames.replace('Select all frames', 'All frames') +
-      '<span class="opt-hint">Drag from start to end · Shift snaps to 45° · right picks a colour · [ ] size · paints only inside a selection</span>';
+      symmetryGroup + allFrames.replace('Select all frames', 'All frames') +
+      '<span class="opt-hint">Drag from start to end · Shift snaps to 45° · right picks a colour · [ ] size · X symmetry · paints only inside a selection</span>';
+  } else if (tool === 'anchor') {
+    html += anchorOptionsHtml();
   } else {
     html += allFrames.replace('Select all frames', 'All frames') + clipButtons +
       (floating
@@ -1127,11 +1158,16 @@ optionsEl.addEventListener('click', (e) => {
     if (name === 'selMode') prefs.selMode = v as SelMode;
     else if (name === 'brushShape') prefs.brushShape = v as Prefs['brushShape'];
     else if (name === 'brushErase') prefs.brushErase = v === 'erase';
+    else if (name === 'symmetry') prefs.symmetry = v as Symmetry;
     savePrefs();
     renderOptions();
     return;
   }
   const act = t.closest<HTMLElement>('[data-act]')?.dataset.act;
+  if (act?.startsWith('anchor-')) {
+    anchorAction(act);
+    return;
+  }
   if (act === 'all') selectAll();
   else if (act === 'none') clearSelection();
   else if (act === 'invert') invertSelection();
@@ -1139,12 +1175,23 @@ optionsEl.addEventListener('click', (e) => {
   else if (act === 'cut') copySelection(true);
   else if (act === 'paste') pasteClipboard();
 });
+optionsEl.addEventListener('change', (e) => {
+  const el = e.target as HTMLInputElement | HTMLSelectElement;
+  if (el.dataset.opt !== 'anchorName') return;
+  flushAnchorNudge();
+  const v = el.value === '+' ? (window.prompt('Name of the new anchor (e.g. head, neck, hand):', '') ?? '').trim() : el.value;
+  if (v && /^[A-Za-z0-9_-]+$/.test(v)) prefs.anchorName = v;
+  savePrefs();
+  renderOptions();
+  drawFrame();
+});
 optionsEl.addEventListener('input', (e) => {
   const el = e.target as HTMLInputElement;
   const opt = el.dataset.opt;
   if (opt === 'brushSize') prefs.brushSize = Math.max(1, Math.round(Number(el.value)));
   else if (opt === 'pencilSize') prefs.pencilSize = Math.max(1, Math.round(Number(el.value)));
   else if (opt === 'layerIntensity') prefs.layerIntensity = Math.min(1, Math.max(0.05, Number(el.value)));
+  else if (opt === 'anchorPreviewOn') prefs.anchorPreviewOn = el.checked;
   else if (opt === 'allFrames') {
     placeFloating();
     prefs.allFrames = el.checked;
@@ -1217,6 +1264,7 @@ type Drag =
   | { kind: 'float'; x0: number; y0: number; fx: number; fy: number }
   | { kind: 'line'; rects: Rect[]; before: Uint8ClampedArray[]; a: { x: number; y: number }; b: { x: number; y: number }; useSel: boolean }
   | { kind: 'pick' }
+  | { kind: 'anchor'; before: StructSnap; changed: boolean }
   | { kind: 'move'; x0: number; y0: number; dx: number; dy: number; rects: Rect[]; base: Uint8ClampedArray[]; lifted: Uint8ClampedArray[];
       before: Uint8ClampedArray[]; mask: Uint8Array };
 let drag: Drag | null = null;
@@ -1352,6 +1400,16 @@ frameCanvas.addEventListener('pointerdown', (e) => {
     return;
   }
   if (!selected || !pix || e.button === 1 || (e.button === 2 && tool !== 'mask' && !isPaintTool(tool))) return;
+  if (tool === 'anchor') {
+    if (e.button !== 0 || !canAnchor()) return;
+    flushAnchorNudge();
+    stop();
+    frameCanvas.setPointerCapture(e.pointerId);
+    drag = { kind: 'anchor', before: snapStruct(), changed: false };
+    dragAnchor(drag, toFrame(e));
+    drawFrame();
+    return;
+  }
   if (floating && !(tool === 'move' && e.button === 0)) placeFloating();  // any other edit places a paste first
   const p = toFrame(e);
   const { w, h } = frameSize();
@@ -1433,6 +1491,8 @@ frameCanvas.addEventListener('pointermove', (e) => {
       drawLinePreview(drag);
       scheduleSheet();
     }
+  } else if (drag.kind === 'anchor') {
+    dragAnchor(drag, p);
   } else if (drag.kind === 'float') {
     moveFloating(drag.fx + Math.floor(p.x) - drag.x0, drag.fy + Math.floor(p.y) - drag.y0);
   } else if (drag.kind === 'move') {
@@ -1476,6 +1536,9 @@ function endDrag(e: PointerEvent): void {
   } else if (d.kind === 'mask') {
     pushPatch('Mask', [], d.selBefore);
     drawFrame();
+  } else if (d.kind === 'anchor') {
+    if (d.changed) pushStruct(`Anchor ${prefs.anchorName}`, d.before);
+    refreshAll();
   } else {
     drawFrame();
   }
@@ -1488,6 +1551,246 @@ frameCanvas.addEventListener('pointerleave', () => {
   cursorPx = null;
   if (!drag && (tool === 'mask' || isPaintTool(tool))) drawFrame();
 });
+
+// ---------- Anchors: per-frame points (where the head sprite goes, the head's neck...) ----------
+//
+// The Anchor tool (A) sets anchor `prefs.anchorName` of the current frame: click or drag on the frame, arrows nudge
+// it. A frame without its own point holds the previous frame's (drawn dashed). With a head sheet picked in the
+// options bar, the `head` anchor shows that head on the frame, its `neck` anchor on the point, as the game draws it.
+
+/** Anchors need the sheet's animation data (a strip of its own, saved in the JSON). */
+const canAnchor = () => !!data && !!selected && !wholeImage && !saving && !!pix;
+
+/** Sets (or clears, `p` null) the anchor `name` of frame `i`; new lists and maps, so undo snapshots stay intact. */
+function setAnchor(strip: SpriteStrip, name: string, i: number, p: AnchorPoint | null): void {
+  const list = [...(strip.anchors?.[name] ?? [])];
+  while (list.length <= i) list.push(null);
+  list[i] = p;
+  while (list.length && !list.at(-1)) list.pop();
+  const anchors = { ...strip.anchors };
+  if (list.length) anchors[name] = list;
+  else delete anchors[name];
+  if (Object.keys(anchors).length) strip.anchors = anchors;
+  else delete strip.anchors;
+}
+
+function dragAnchor(d: Extract<Drag, { kind: 'anchor' }>, p: { x: number; y: number }): void {
+  if (!selected) return;
+  const { w, h } = frameSize();
+  const pt = { x: clampPx(p.x, w), y: clampPx(p.y, h) };
+  const strip = selected.strip;
+  const own = strip.anchors?.[prefs.anchorName]?.[frame];
+  if (own && own.x === pt.x && own.y === pt.y) return;
+  setAnchor(strip, prefs.anchorName, frame, pt);
+  d.changed = true;
+}
+
+/** Arrow nudges: one undo step per burst of key presses (written 0.5 s after the last one, or on the next edit). */
+let nudgeBefore: StructSnap | null = null;
+let nudgeTimer = 0;
+
+function nudgeAnchor(dx: number, dy: number): void {
+  if (!selected) return;
+  const p = stripAnchor(selected.strip, prefs.anchorName, frame);
+  if (!p) return;
+  nudgeBefore ??= snapStruct();
+  const { w, h } = frameSize();
+  setAnchor(selected.strip, prefs.anchorName, frame, {
+    x: Math.min(w - 1, Math.max(0, p.x + dx)), y: Math.min(h - 1, Math.max(0, p.y + dy)),
+  });
+  clearTimeout(nudgeTimer);
+  nudgeTimer = window.setTimeout(flushAnchorNudge, 500);
+  drawFrame();
+}
+
+function flushAnchorNudge(): void {
+  clearTimeout(nudgeTimer);
+  if (!nudgeBefore) return;
+  pushStruct(`Move anchor ${prefs.anchorName}`, nudgeBefore);
+  nudgeBefore = null;
+  refreshDirty();
+}
+
+function anchorAction(act: string): void {
+  if (!canAnchor() || !selected) return;
+  flushAnchorNudge();
+  if (act === 'anchor-preview') {
+    void pickAnchorPreview();
+    return;
+  }
+  if (act === 'anchor-preview-clear') {
+    prefs.anchorPreview = '';
+    savePrefs();
+    renderOptions();
+    drawFrame();
+    return;
+  }
+  const strip = selected.strip;
+  const name = prefs.anchorName;
+  const p = stripAnchor(strip, name, frame);
+  const before = snapStruct();
+  let label = '';
+  if (act === 'anchor-all' && p) {
+    // Frame 0 only: every other frame holds it
+    const anchors = { ...strip.anchors, [name]: [p] };
+    strip.anchors = anchors;
+    label = `Anchor ${name} on every frame`;
+  } else if (act === 'anchor-clear-frame' && strip.anchors?.[name]?.[frame]) {
+    setAnchor(strip, name, frame, null);
+    label = `Clear anchor ${name} (frame ${frame + 1})`;
+  } else if (act === 'anchor-clear-all' && strip.anchors?.[name]) {
+    if (!window.confirm(`Remove anchor "${name}" from every frame of ${selected.anim.name} · ${selected.dir}?`)) return;
+    const anchors = { ...strip.anchors };
+    delete anchors[name];
+    if (Object.keys(anchors).length) strip.anchors = anchors;
+    else delete strip.anchors;
+    label = `Remove anchor ${name}`;
+  }
+  if (!label) return;
+  pushStruct(label, before);
+  renderOptions();
+  refreshAll();
+}
+
+function anchorOptionsHtml(): string {
+  if (!canAnchor() || !selected) {
+    return '<span class="opt-hint">Anchors are saved in the animation data: open a sheet with animations and select a strip.</span>';
+  }
+  const strip = selected.strip;
+  const names = new Set<string>([HEAD_ANCHOR, NECK_ANCHOR, prefs.anchorName, ...Object.keys(strip.anchors ?? {})]);
+  const own = !!strip.anchors?.[prefs.anchorName]?.[frame];
+  const any = !!strip.anchors?.[prefs.anchorName];
+  const preview = prefs.anchorPreview ? prefs.anchorPreview.split('/').pop()! : '';
+  return `<span class="opt-group" title="The anchor being edited: head on a body strip (where the head sprite's neck goes), neck on a head strip">
+      <span class="opt-lbl">Anchor</span>
+      <select class="dbg-input" data-opt="anchorName">${[...names].map((n) =>
+        `<option value="${esc(n)}"${n === prefs.anchorName ? ' selected' : ''}>${esc(n)}</option>`).join('')}
+        <option value="+">+ New anchor…</option></select></span>
+    <span class="opt-sep"></span>
+    <button class="dbg-btn mini" data-act="anchor-all" ${stripAnchor(strip, prefs.anchorName, frame) ? '' : 'disabled'}
+      title="Every frame of the strip takes this frame's point">Same on all frames</button>
+    <button class="dbg-btn mini" data-act="anchor-clear-frame" ${own ? '' : 'disabled'}
+      title="This frame drops its own point and holds the previous frame's">Clear frame</button>
+    <button class="dbg-btn mini" data-act="anchor-clear-all" ${any ? '' : 'disabled'}
+      title="Remove the anchor from every frame of the strip">Remove</button>
+    <span class="opt-sep"></span>
+    <span class="opt-group" title="A head sheet drawn on the head anchor, its neck on the point, as the game draws it">
+      <label class="chk"><input type="checkbox" data-opt="anchorPreviewOn"${prefs.anchorPreviewOn ? ' checked' : ''} /> Head</label>
+      <button class="dbg-btn mini" data-act="anchor-preview">${preview ? esc(preview) : 'Pick…'}</button>
+      ${preview ? '<button class="dbg-btn mini" data-act="anchor-preview-clear" title="No head preview">✕</button>' : ''}</span>
+    <span class="opt-hint">Click / drag sets this frame's point · arrows nudge 1 px, Shift 10 · dashed = held from an earlier frame</span>`;
+}
+
+// Head preview: the picked sheet's image and animation data, loaded once per URL
+let anchorPreviewImg: HTMLImageElement | null = null;
+let anchorPreviewData: SpriteSheetData | null = null;
+let anchorPreviewUrl = '';
+
+async function pickAnchorPreview(): Promise<void> {
+  const pick = await pickEntityTexture({
+    entityName: '', title: 'Head sheet to preview on the head anchor', noArea: true, tile: 16,
+    currentUrl: prefs.anchorPreview || undefined,
+  });
+  if (!pick) return;
+  prefs.anchorPreview = pick.item.url;
+  prefs.anchorPreviewOn = true;
+  savePrefs();
+  renderOptions();
+  drawFrame();
+}
+
+function anchorPreviewReady(): boolean {
+  const url = prefs.anchorPreview;
+  if (!url) return false;
+  if (url !== anchorPreviewUrl) {
+    anchorPreviewUrl = url;
+    anchorPreviewImg = null;
+    anchorPreviewData = null;
+    void Promise.all([loadImage(url), loadSpriteSheetData(url)]).then(([img, d]) => {
+      if (anchorPreviewUrl !== url) return;
+      anchorPreviewImg = img;
+      anchorPreviewData = d;
+      drawFrame();
+    }).catch(() => { /* no preview */ });
+    return false;
+  }
+  return !!anchorPreviewImg;
+}
+
+/** The head frame the game would draw facing `dir`: the `idle` (or first) animation's strip, mirrored from the other
+ *  side when it lacks that one. */
+function previewHeadFrame(dir: SpriteDir): { r: Rect; mirror: boolean; neck: AnchorPoint } | null {
+  const img = anchorPreviewImg!;
+  const d = anchorPreviewData;
+  if (!d) return { r: { x: 0, y: 0, w: img.width, h: img.height }, mirror: false, neck: { x: Math.floor(img.width / 2), y: img.height - 1 } };
+  const anim = d.animations.find((a) => a.name.toLowerCase() === 'idle') ?? d.animations[0];
+  if (!anim) return null;
+  const opposite = dir === 'left' ? 'right' : dir === 'right' ? 'left' : null;
+  let strip = anim.directions[dir];
+  let mirror = false;
+  if (!strip && opposite && anim.directions[opposite]) {
+    strip = anim.directions[opposite];
+    mirror = true;
+  }
+  strip ??= anim.directions.down ?? anim.directions.none ?? Object.values(anim.directions)[0];
+  if (!strip) return null;
+  const r = frameRect(strip, 0);
+  const neck = stripAnchor(strip, NECK_ANCHOR, 0) ?? { x: Math.floor(r.w / 2), y: r.h - 1 };
+  return { r, mirror, neck };
+}
+
+function drawAnchors(ctx: CanvasRenderingContext2D, dpr: number): void {
+  if (!selected || !canAnchor()) return;
+  const { ox, oy, scale } = view;
+  const strip = selected.strip;
+  const names = new Set<string>([prefs.anchorName, ...Object.keys(strip.anchors ?? {})]);
+  // The head on the head anchor first, the markers over it
+  const headAt = stripAnchor(strip, HEAD_ANCHOR, frame);
+  if (headAt && prefs.anchorPreviewOn && anchorPreviewReady()) {
+    const hf = previewHeadFrame(selected.dir);
+    if (hf) {
+      const nx = hf.mirror ? hf.r.w - 1 - hf.neck.x : hf.neck.x;
+      const x = ox + (headAt.x - nx) * scale;
+      const y = oy + (headAt.y - hf.neck.y) * scale;
+      ctx.save();
+      ctx.imageSmoothingEnabled = false;
+      if (hf.mirror) {
+        ctx.translate(x + hf.r.w * scale, y);
+        ctx.scale(-1, 1);
+        ctx.drawImage(anchorPreviewImg!, hf.r.x, hf.r.y, hf.r.w, hf.r.h, 0, 0, hf.r.w * scale, hf.r.h * scale);
+      } else {
+        ctx.drawImage(anchorPreviewImg!, hf.r.x, hf.r.y, hf.r.w, hf.r.h, x, y, hf.r.w * scale, hf.r.h * scale);
+      }
+      ctx.restore();
+    }
+  }
+  ctx.save();
+  ctx.lineWidth = Math.max(1, dpr);
+  ctx.font = `${Math.round(11 * dpr)}px ui-monospace, monospace`;
+  for (const name of names) {
+    const p = stripAnchor(strip, name, frame);
+    if (!p) continue;
+    const held = !strip.anchors?.[name]?.[frame];
+    const active = name === prefs.anchorName;
+    const color = active ? 'rgba(120, 240, 140, 0.95)' : 'rgba(255, 196, 92, 0.8)';
+    const x = ox + p.x * scale, y = oy + p.y * scale;
+    const c = { x: x + scale / 2, y: y + scale / 2 };
+    const arm = Math.max(6 * dpr, scale * 1.5);
+    ctx.strokeStyle = color;
+    ctx.setLineDash(held ? [3 * dpr, 3 * dpr] : []);
+    ctx.strokeRect(x + 0.5, y + 0.5, Math.max(1, scale - 1), Math.max(1, scale - 1));
+    ctx.beginPath();
+    ctx.moveTo(c.x - arm, c.y); ctx.lineTo(x, c.y);
+    ctx.moveTo(x + scale, c.y); ctx.lineTo(c.x + arm, c.y);
+    ctx.moveTo(c.x, c.y - arm); ctx.lineTo(c.x, y);
+    ctx.moveTo(c.x, y + scale); ctx.lineTo(c.x, c.y + arm);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = color;
+    ctx.fillText(`${name} ${p.x},${p.y}${held ? ' (held)' : ''}`, c.x + arm + 3 * dpr, c.y - 3 * dpr);
+  }
+  ctx.restore();
+}
 
 // ---------- Pencil & palette ----------
 
@@ -1598,30 +1901,73 @@ function pickColor(p: { x: number; y: number }): void {
   renderPalette();
 }
 
-/** Paints a pencil-size square (top-left aligned around the cursor pixel) in every target frame. */
+/** Frame-local mirror of column `x` (Symmetry ⇆): around the vertical line x = pivot.x, the left edge of the pivot
+ *  pixel (where the engine centres the frame: pivot 36 in a 72 px cell is the line between columns 35 and 36), or
+ *  the frame's centre line without a pivot. */
+function mirrorX(x: number, w: number): number {
+  return data?.pivot ? 2 * data.pivot.x - 1 - x : w - 1 - x;
+}
+
+/** The stamp's top-left corners: the one at the cursor plus its mirrors under the current Symmetry. A mirrored square
+ *  of `size` px starts at the mirror of its far edge, so it covers exactly the mirrored pixels. */
+function stampOrigins(x0: number, y0: number, size: number, w: number, h: number): { x: number; y: number }[] {
+  const out = [{ x: x0, y: y0 }];
+  const sym = prefs.symmetry;
+  const mx = mirrorX(x0 + size - 1, w), my = h - 1 - (y0 + size - 1);
+  if (sym === 'h' || sym === 'hv') out.push({ x: mx, y: y0 });
+  if (sym === 'v' || sym === 'hv') out.push({ x: x0, y: my });
+  if (sym === 'hv') out.push({ x: mx, y: my });
+  return out;
+}
+
+/** Paints a pencil-size square (top-left aligned around the cursor pixel), and its mirrors under the current
+ *  Symmetry, in every target frame. */
 function paintStamp(d: { rects: Rect[]; useSel: boolean }, cx: number, cy: number): void {
   if (!pix) return;
   const { w, h } = frameSize();
   const size = prefs.pencilSize;
-  const x0 = cx - Math.floor((size - 1) / 2), y0 = cy - Math.floor((size - 1) / 2);
   const c = prefs.palette[prefs.activeColor];
   const img = surfacePix();
   const px = img.data;
+  const origins = stampOrigins(cx - Math.floor((size - 1) / 2), cy - Math.floor((size - 1) / 2), size, w, h);
   for (const r of d.rects) {
-    for (let y = Math.max(0, y0); y < Math.min(h, y0 + size); y++) {
-      for (let x = Math.max(0, x0); x < Math.min(w, x0 + size); x++) {
-        if (d.useSel && !sel![y * w + x]) continue;
-        const i = ((r.y + y) * img.width + r.x + x) * 4;
-        px[i] = c[0];
-        px[i + 1] = c[1];
-        px[i + 2] = c[2];
-        px[i + 3] = c[3];
+    for (const { x: x0, y: y0 } of origins) {
+      for (let y = Math.max(0, y0); y < Math.min(h, y0 + size); y++) {
+        for (let x = Math.max(0, x0); x < Math.min(w, x0 + size); x++) {
+          if (d.useSel && !sel![y * w + x]) continue;
+          const i = ((r.y + y) * img.width + r.x + x) * 4;
+          px[i] = c[0];
+          px[i + 1] = c[1];
+          px[i + 2] = c[2];
+          px[i + 3] = c[3];
+        }
       }
+      const dx = Math.max(0, x0), dy = Math.max(0, y0);
+      const dw = Math.min(w, x0 + size) - dx, dh = Math.min(h, y0 + size) - dy;
+      if (dw > 0 && dh > 0) surfaceCtx().putImageData(img, 0, 0, r.x + dx, r.y + dy, dw, dh);
     }
-    const dx = Math.max(0, x0), dy = Math.max(0, y0);
-    const dw = Math.min(w, x0 + size) - dx, dh = Math.min(h, y0 + size) - dy;
-    if (dw > 0 && dh > 0) surfaceCtx().putImageData(img, 0, 0, r.x + dx, r.y + dy, dw, dh);
   }
+}
+
+/** Symmetry axes of the Pencil / Line over the frame view: dashed lines through the mirror centre. */
+function drawSymmetryAxes(ctx: CanvasRenderingContext2D, dpr: number, ox: number, oy: number, scale: number, w: number, h: number): void {
+  if (!isPaintTool(tool) || prefs.symmetry === 'off') return;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(120, 200, 255, 0.75)';
+  ctx.lineWidth = Math.max(1, dpr);
+  ctx.setLineDash([4 * dpr, 4 * dpr]);
+  ctx.beginPath();
+  if (prefs.symmetry !== 'v') {
+    // mirrorX(x) = 2a - 1 - x: the axis is the line between columns a - 1 and a (a = pivot, or w / 2)
+    const ax = ox + (data?.pivot ? data.pivot.x : w / 2) * scale;
+    ctx.moveTo(ax, oy); ctx.lineTo(ax, oy + h * scale);
+  }
+  if (prefs.symmetry !== 'h') {
+    const ay = oy + (h / 2) * scale;
+    ctx.moveTo(ox, ay); ctx.lineTo(ox + w * scale, ay);
+  }
+  ctx.stroke();
+  ctx.restore();
 }
 
 /** Pixel-perfect line (Bresenham) of stamps from `a` (already painted) to `b`. */
@@ -1715,6 +2061,7 @@ function select(clip: SpriteClip | null): void {
   if (clip === selected) return;
   stop();
   placeFloating();
+  flushAnchorNudge();
   selected = clip;
   frame = 0;
   if (editLayer && editLayer.clip !== clip) editLayer = null;  // a layer belongs to its strip
@@ -1731,7 +2078,9 @@ function setFrame(i: number): void {
   const n = frameCount();
   if (!n) return;
   placeFloating();
+  flushAnchorNudge();
   frame = ((i % n) + n) % n;
+  if (tool === 'anchor') renderOptions();
   drawFrame();
   drawSheet();
   renderReadout();
@@ -1801,7 +2150,9 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (drag) return;
-  const tools: Record<string, Tool> = { KeyM: 'rect', KeyB: 'mask', KeyL: 'lasso', KeyP: 'pencil', KeyU: 'line', KeyV: 'move' };
+  const tools: Record<string, Tool> = {
+    KeyM: 'rect', KeyB: 'mask', KeyL: 'lasso', KeyP: 'pencil', KeyU: 'line', KeyV: 'move', KeyA: 'anchor',
+  };
   if (tools[e.code] && !e.altKey) return run(() => setTool(tools[e.code]));
   if (e.code === 'Escape') return run(() => (floating ? cancelFloating() : clearSelection()));
   if ((e.code === 'Enter' || e.code === 'NumpadEnter') && floating) return run(placeFloating);
@@ -1816,8 +2167,22 @@ window.addEventListener('keydown', (e) => {
       drawFrame();
     });
   }
+  if (isPaintTool(tool) && e.code === 'KeyX' && !e.altKey) {
+    return run(() => {
+      const order: Symmetry[] = ['off', 'h', 'v', 'hv'];
+      prefs.symmetry = order[(order.indexOf(prefs.symmetry) + 1) % order.length];
+      savePrefs();
+      renderOptions();
+      drawFrame();
+    });
+  }
   if (!selected) return;
   const arrows: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+  if (tool === 'anchor' && arrows[e.code] && canAnchor() && stripAnchor(selected.strip, prefs.anchorName, frame)) {
+    const k = e.shiftKey ? 10 : 1;
+    const [ax, ay] = arrows[e.code];
+    return run(() => nudgeAnchor(ax * k, ay * k));
+  }
   if (tool === 'move' && arrows[e.code]) {
     const k = e.shiftKey ? 10 : 1;
     const [ax, ay] = arrows[e.code];
@@ -2295,7 +2660,11 @@ function cloneSheetData(d: SpriteSheetData): SpriteSheetData {
       ...a,
       frameMs: Array.isArray(a.frameMs) ? [...a.frameMs] : a.frameMs,
       directions: Object.fromEntries(Object.entries(a.directions).map(([k, s]) =>
-        [k, { ...s!, ...(s!.layers ? { layers: [...s!.layers] } : {}) }])) as SpriteAnimation['directions'],
+        [k, {
+          ...s!,
+          ...(s!.layers ? { layers: [...s!.layers] } : {}),
+          ...(s!.anchors ? { anchors: { ...s!.anchors } } : {}),
+        }])) as SpriteAnimation['directions'],
     })),
   };
 }
@@ -2722,8 +3091,7 @@ function mirrorFromOtherSide(): void {
     `Replace the ${b.frames} frames of "${to.anim.name}" · ${to.dir} with a mirrored copy of ${srcClip.dir}?${extra}\n\nYou can undo it (Ctrl+Z).`);
   if (!ok) return;
   stop();
-  // Mirror around the pivot column (feet stay on the pivot) or the frame centre without one
-  const px = data?.pivot ? data.pivot.x : null;
+  // Mirror around the pivot line (the engine's centre line: feet stay on it) or the frame centre without one
   const befores: { r: Rect; before: Uint8ClampedArray }[] = [];
   for (let i = 0; i < n; i++) {
     const sr = frameRect(a, i);
@@ -2733,7 +3101,7 @@ function mirrorFromOtherSide(): void {
     const out = new Uint8ClampedArray(dr.w * dr.h * 4);
     for (let y = 0; y < h; y++) {
       for (let x = 0; x < w; x++) {
-        const tx = px === null ? w - 1 - x : 2 * px - x;
+        const tx = mirrorX(x, w);
         if (tx < 0 || tx >= dr.w) continue;
         const si = (y * sr.w + x) * 4;
         out.set(srcBuf.subarray(si, si + 4), (y * dr.w + tx) * 4);
@@ -2762,14 +3130,13 @@ function renderFlipButton(): void {
 
 /**
  * Mirrors every frame of the selected strip in place on the edited surface (one undo step): `h` left-right around the
- * pivot column (feet stay on it) or the frame centre without one, `v` upside down around the frame centre.
+ * line x = pivot.x (feet stay on it, see mirrorX()) or the frame centre without one, `v` upside down around the frame centre.
  */
 function flipStrip(axis: 'h' | 'v'): void {
   if (!selected || !pix || drag || (editLayer && !editLayer.pix)) return;
   stop();
   placeFloating();
   const strip = selected.strip;
-  const px = axis === 'h' && data?.pivot ? data.pivot.x : null;
   const befores: { r: Rect; before: Uint8ClampedArray }[] = [];
   for (let i = 0; i < strip.frames; i++) {
     const r = editFrameRect(i);
@@ -2778,7 +3145,7 @@ function flipStrip(axis: 'h' | 'v'): void {
     const out = new Uint8ClampedArray(before.length);
     for (let y = 0; y < r.h; y++) {
       for (let x = 0; x < r.w; x++) {
-        const tx = axis === 'v' ? x : px === null ? r.w - 1 - x : 2 * px - x;
+        const tx = axis === 'v' ? x : mirrorX(x, r.w);
         const ty = axis === 'v' ? r.h - 1 - y : y;
         if (tx < 0 || tx >= r.w) continue;
         const si = (y * r.w + x) * 4;
@@ -3028,6 +3395,8 @@ function drawFrame(): void {
     ctx.moveTo(px, py - 6 * dpr); ctx.lineTo(px, py + 6 * dpr);
     ctx.stroke();
   }
+  if (tool === 'anchor') drawAnchors(ctx, dpr);
+  drawSymmetryAxes(ctx, dpr, ox, oy, scale, f.w, f.h);
   drawSelectionOverlay(ctx, dpr);
   drawPencilCursor(ctx, dpr);
   frameTitle.textContent = selected.anim.name;
@@ -3156,6 +3525,7 @@ function redrawPixels(): void {
 }
 
 function refreshAll(): void {
+  if (tool === 'anchor') renderOptions();
   renderPalette();
   drawSheet();
   renderInfo();

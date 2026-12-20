@@ -93,7 +93,7 @@
       .palette-grid .sw:hover { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45); }
       .palette-grid .sw.active { box-shadow: 0 0 0 2px #ffffff; }
       .palette-win input[type="color"] { position: absolute; left: 7px; bottom: 7px; width: 1px; height: 1px; opacity: 0; pointer-events: none; border: 0; padding: 0; }
-      #frame-canvas.tool-pencil, #frame-canvas.tool-line { cursor: crosshair; }
+      #frame-canvas.tool-pencil, #frame-canvas.tool-line, #frame-canvas.tool-anchor { cursor: crosshair; }
       .opt-hint { color: var(--dim); font-size: 10.5px; margin-left: auto; white-space: nowrap; }
       .frame-empty {
         position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -307,6 +307,9 @@
       <div class="tool-cat">Edit</div>
       <button class="tool-btn" data-tool="move" title="Move the selection (V)">
         <svg viewBox="0 0 16 16"><path d="M8 1l2.3 2.5H8.8v3.7h3.7V5.7L15 8l-2.5 2.3V8.8H8.8v3.7h1.5L8 15l-2.3-2.5h1.5V8.8H3.5v1.5L1 8l2.5-2.3v1.5h3.7V3.5H5.7z" fill="currentColor"/></svg>
+      </button>
+      <button class="tool-btn" data-tool="anchor" title="Anchor (A): per-frame points, e.g. where the head sprite goes (head) or a head's neck (neck)">
+        <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="3.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 1v4M8 11v4M1 8h4M11 8h4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
       </button>
     </nav>
 

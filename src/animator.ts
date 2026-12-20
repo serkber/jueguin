@@ -7,8 +7,11 @@
 //   animation; while carrying, the upper body holds its `hold` pose over the walking legs;
 // - one-shot actions (strike, throw, dig, the build jump / cheer): one whole-body frame from the actions sheet.
 // An animation a part lacks falls back to the albedo's sheet, so single-sheet entities go through the same code.
+// A `head` part (a sheet with the head on its own) is drawn over the topmost frame that has a `head` anchor, its own
+// `neck` anchor on that point (`head()`): the head keeps the same hand-drawn pixels whatever the body does.
 
 import { Attack, Builder, CarryThrow, Locomotion, type Actor } from './actor';
+import { HEAD_ANCHOR, NECK_ANCHOR } from './spriteAnimations';
 import {
   entitySheetAnimMs,
   entitySheetFrame,
@@ -34,6 +37,15 @@ export function actionFrameStartMs(def: EntityDef, role: string, dir: FacingDir,
   const t = entitySheetFrameStartMs(def, role, dir, frame, 'actions');
   if (t >= 0 && entitySheetAnimMs(def, role, dir, 'actions') > 0) return t;
   return Math.max(0, entitySheetFrameStartMs(def, role, dir, frame));
+}
+
+/** Where the head sprite goes: its frame, and its top-left relative to the top-left of the frame it sits on. */
+export interface HeadPlacement {
+  frame: SheetFrame;
+  /** The frame (one of `frames()`) whose `head` anchor it sits on. */
+  on: SheetFrame;
+  dx: number;
+  dy: number;
 }
 
 export class Animator {
@@ -97,6 +109,28 @@ export class Animator {
     // While carrying, the upper body (the whole body without parts) holds its `hold` pose
     const body = (a.get(CarryThrow)?.carried ? entitySheetFrame(def, 'hold', dir, nowMs) : null) ?? firstOf('body');
     return [legs, body].filter((f): f is SheetFrame => !!f);
+  }
+
+  /**
+   * The head sprite over `frames` (what `frames(time)` returned): the entity's head sheet frame facing its way, its
+   * `neck` anchor (bottom centre when it has none) on the topmost frame's `head` anchor. Null when the entity has no
+   * head part, no frame has a `head` anchor (e.g. a whole-body action drawn with its head) or the sheet isn't loaded.
+   */
+  head(frames: SheetFrame[], time: number): HeadPlacement | null {
+    const def = this.actor.def;
+    if (!def.sprite?.parts?.head) return null;
+    const on = [...frames].reverse().find((f) => f.anchors?.[HEAD_ANCHOR]);
+    if (!on) return null;
+    const ms = time * 1000;
+    const frame = entitySheetFrame(def, 'idle', this.actor.dir, ms, undefined, 'head')
+      ?? entitySheetFrame(def, 'head', this.actor.dir, ms, undefined, 'head');
+    if (!frame) return null;
+    // Anchors name a pixel; a mirrored frame puts it at w - 1 - x
+    const a = on.anchors![HEAD_ANCHOR];
+    const n = frame.anchors?.[NECK_ANCHOR] ?? { x: Math.floor(frame.w / 2), y: frame.h - 1 };
+    const ax = on.mirror ? on.w - 1 - a.x : a.x;
+    const nx = frame.mirror ? frame.w - 1 - n.x : n.x;
+    return { frame, on, dx: ax - nx, dy: a.y - n.y };
   }
 
   /** Starts, repeats or ends the action animation; the one playing now, or null. */

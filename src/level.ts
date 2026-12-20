@@ -10,6 +10,7 @@
 import { loadTextureInfo, type TextureInfo } from './gpu';
 import { loadDecoSet, type DecoSet } from './decoSets';
 import type { SpriteBatcher, SpriteCommand } from './spriteBatcher';
+import type { HeadPlacement } from './animator';
 import { Actor, EnemyChase, Health, Attack, Builder, CarryThrow, Firefly, Locomotion, needsActor, PlayerInput, SeekPlayer, Wander, type ActorWorld, type WorldBox } from './actor';
 import { getBehaviourParams, hasBehaviour, isPlayerEntity } from './behaviours';
 import { COLLISION_BUILD, COLLISION_SOLID, TileCollisionGrid, type TileCell } from './collision';
@@ -1765,11 +1766,20 @@ export class VillageLevel implements ActorWorld {
       batcher.submit(heroCmd(ptex, uv, fw, fh, pl.y));
     } else {
       // Each part just in front of the one under it
+      const cmds = new Map<SheetFrame, SpriteCommand>();
       for (const [i, fr] of drawn.entries()) {
         const tex = this.sheetTexture(fr.image)!;
         const cmd = heroCmd(tex, sheetFrameUv(tex, fr), fr.w, fr.h, pl.y + i * 0.1);
+        cmds.set(fr, cmd);
         batcher.submit(cmd);
         this.submitSheetLayers(batcher, fr, cmd);
+      }
+      // The head part over them, its neck on the topmost frame's head anchor (src/animator.ts)
+      const head = pl.animator.head(drawn, time);
+      const htex = head ? this.sheetTexture(head.frame.image) : null;
+      const onCmd = head ? cmds.get(head.on) : undefined;
+      if (head && htex && onCmd) {
+        batcher.submit(this.headCmd(onCmd, head, htex, pl.y + drawn.length * 0.1));
       }
     }
 
@@ -1907,6 +1917,35 @@ export class VillageLevel implements ActorWorld {
 
   /** Layer images already asked for (each is loaded once; one that fails isn't retried every frame). */
   private readonly requestedLayerTextures = new Set<string>();
+
+  /**
+   * The head sprite of a character drawn in parts, placed on the frame drawn with `on` (`head.dx` / `dy` from that
+   * frame's top-left), sorted at `sortY`. It casts its part of the character's shadow from the same footprint: the
+   * shadow base and span are moved into the head quad's own frame.
+   */
+  private headCmd(on: SpriteCommand, head: HeadPlacement, tex: TextureInfo, sortY: number): SpriteCommand {
+    const { frame: fr, on: onFrame } = head;
+    const left = on.x - onFrame.w * 0.5;
+    const top = on.y - onFrame.h;
+    const hx = left + head.dx;
+    const hy = top + head.dy;
+    const span = on.shadowSpanX ?? [0, 1];
+    const toHead = (f: number) => Math.max(0, Math.min(1, (left + f * onFrame.w - hx) / fr.w));
+    return {
+      ...on,
+      texture: tex,
+      uv: sheetFrameUv(tex, fr),
+      x: hx + fr.w * 0.5,
+      y: hy + fr.h,
+      width: fr.w,
+      height: fr.h,
+      sortY,
+      // Same footprint as the body: its base measured from the head quad's bottom, its depth in the same world px
+      shadowBase: Math.max(0, (on.shadowBase ?? 0) - (on.y - (hy + fr.h))),
+      shadowSpanX: [toHead(span[0]), toHead(span[1])],
+      volumeDepth: Math.min(0.78, ((on.volumeDepth ?? 0.32) * onFrame.h) / fr.h),
+    };
+  }
 
   /**
    * Draws the layers of a generic-sheet frame (the Sprite editor's Layers, e.g. a pickaxe over the
