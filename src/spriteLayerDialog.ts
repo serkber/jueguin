@@ -1,4 +1,4 @@
-// Sprite editor (__DEBUG__) "Draw on Top" dialog: asks whether to create a new layer image for the selected strip
+// Sprite editor (__DEBUG__) add-layer dialog (Layers' + button): asks whether to create a new layer image for the selected strip
 // (name field, the file it will be shown live) or to use an existing image of the catalog. Same look and key handling
 // as the Scene editor's dialogs (src/sceneDialogs.ts): Enter creates, Esc cancels, every other key stays away from the
 // editor's shortcuts.

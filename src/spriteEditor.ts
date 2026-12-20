@@ -10,14 +10,15 @@
 //     its layer intensity...).
 //   - Right dock (F1, Spritesheet): the whole sheet with one labelled box per animation / direction strip; click a box
 //     to select it, a second click picks the frame under the cursor.
-//   - Same dock, lower half (Animation): the selected strip's data; for a left / right strip, a button that replaces it
-//     with a mirrored copy of the other side (around the pivot), and Flip frames, which mirrors every frame of the
-//     strip in place (on the layer being painted, if one is).
+//   - Same dock, lower half: the selected strip's animation name and direction, its controls (See previous frame with
+//     its opacity, Mirror from <other side> on a left / right strip, Mirror V / H all frames, in place, on the layer
+//     being painted if one is), then Layers: the strip's layers topmost first and Base sheet at the bottom (always
+//     shown), other images of the strip's size drawn over its frames. Click a row to paint on it, drag one to reorder
+//     (the strip's `layers` order in the sheet's JSON, also the game's drawing order), + adds one (a new image, or one
+//     of the catalog of that size); each layer has its own Save, and removing one only drops the link. The i button
+//     shows all the data (strip, layers, sheet).
 //   - Copy / Cut / Paste (Ctrl+C / X / V): the selected pixels of the current frame; a paste floats where it was
 //     copied from (Move tool drags it, arrows nudge it) until Enter or any other edit places it, Esc drops it.
-//   - Draw on Top (same panel): layers, other images of the strip's size drawn over its frames (a new one, or one of
-//     the catalog of that size). The Layers list picks what the tools paint on (Base sheet or one layer); each layer
-//     has its own Save, and removing one only drops the link (the strip's `layers` in the sheet's JSON).
 //   - Centre: the selected strip's current frame, large; frame stepping and playback below it. With "All frames" on,
 //     every frame of the strip is drawn on top of the others (additive, each at the chosen intensity) and selecting,
 //     moving and deleting act on the same pixels of every frame.
@@ -78,6 +79,8 @@ interface Prefs {
   layerIntensity: number;
   /** Onion skin: the previous frame (on the first one, the last) drawn faded over the current one. */
   onion: boolean;
+  /** Onion skin opacity (0.05..1). */
+  onionAlpha: number;
   pencilSize: number;
   /** The palette's colour slots; alpha 0 = paints transparent (erases). */
   palette: Rgba[];
@@ -93,7 +96,7 @@ const DEFAULT_PALETTE: Rgba[] = [
 
 const prefs: Prefs = {
   zoom: 0, boxes: true, cells: false, tool: 'rect', selMode: 'new', brushSize: 3, brushShape: 'square',
-  brushErase: false, allFrames: false, layerIntensity: 0.45, onion: false,
+  brushErase: false, allFrames: false, layerIntensity: 0.45, onion: false, onionAlpha: 0.35,
   pencilSize: 1,
   palette: DEFAULT_PALETTE.map((c) => [...c] as Rgba),
   activeColor: 0,
@@ -105,6 +108,7 @@ try {
 if (!Array.isArray(prefs.palette)) prefs.palette = [];
 // Older prefs had 4 colours: keep them, fill the new slots with the defaults
 prefs.palette = DEFAULT_PALETTE.map((c, i) => [...(prefs.palette[i] ?? c)] as Rgba);
+prefs.onionAlpha = Math.min(1, Math.max(0.05, Number(prefs.onionAlpha) || 0.35));
 prefs.activeColor = Math.min(PALETTE_SLOTS - 1, Math.max(0, Math.round(prefs.activeColor) || 0));
 const savePrefs = () => localStorage.setItem(VIEW_KEY, JSON.stringify(prefs));
 
@@ -139,7 +143,7 @@ let sel: Uint8Array | null = null;
 let selW = 0, selH = 0;
 
 /**
- * A layer of a strip (Draw on Top): another image of the strip's size, drawn over its frames. `link` is the entry in
+ * A layer of a strip: another image of the strip's size, drawn over its frames. `link` is the entry in
  * the strip's `layers` (part of the sheet's JSON); the pixels live in their own canvas, like the sheet's.
  */
 interface Layer {
@@ -215,10 +219,16 @@ const viewZoomEl = $('view-zoom');
 const viewFitBtn = $<HTMLButtonElement>('view-fit');
 const mirrorBtn = $<HTMLButtonElement>('btn-mirror');
 const flipBtn = $<HTMLButtonElement>('btn-flip');
-const drawTopBtn = $<HTMLButtonElement>('btn-draw-top');
+const flipVBtn = $<HTMLButtonElement>('btn-flip-v');
+const animTitle = $('anim-title');
+const animControls = $('anim-controls');
+const onionAlphaEl = $<HTMLInputElement>('onion-alpha');
+const infoBtn = $<HTMLButtonElement>('btn-info');
+const drawTopBtn = $<HTMLButtonElement>('btn-add-layer');
 const DRAW_TOP_TITLE = drawTopBtn.title;
 const onionBtn = $<HTMLButtonElement>('btn-onion');
-const layersEl = $('layers');
+const layersSection = $('layers');
+const layersEl = $('layer-rows');
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 const noFocus = (b: HTMLElement) => b.addEventListener('mousedown', (e) => e.preventDefault());
@@ -1838,10 +1848,12 @@ function drawSheet(): void {
     }
   }
   ctx.drawImage(src, 0, 0, cssW, cssH);
-  for (const l of layers) {
-    if (!l.pix || !l.visible) continue;
-    const s0 = l.clip.strip;
-    ctx.drawImage(l.canvas, s0.x * z, s0.y * z, l.canvas.width * z, l.canvas.height * z);
+  for (const clip of clips) {
+    for (const l of stripLayers(clip)) {
+      if (!l.pix || !l.visible) continue;
+      const s0 = l.clip.strip;
+      ctx.drawImage(l.canvas, s0.x * z, s0.y * z, l.canvas.width * z, l.canvas.height * z);
+    }
   }
   if (!prefs.boxes && !prefs.cells && !selected) return;
 
@@ -1981,7 +1993,7 @@ showCells.addEventListener('change', () => { prefs.cells = showCells.checked; sa
 
 // ---------- Bottom dock: the selected strip's data ----------
 
-// ---------- Layers (Draw on Top) ----------
+// ---------- Layers (images drawn over a strip) ----------
 
 const fileOf = (url: string) => decodeURIComponent(url.split('/').pop() ?? url);
 
@@ -1990,41 +2002,109 @@ const EYE_SHUT = '<svg viewBox="0 0 16 16"><path d="M1.5 8s2.4-4.5 6.5-4.5S14.5 
 const eyeButton = (visible: boolean, act: string, what: string) =>
   `<button class="layer-eye${visible ? '' : ' off'}" data-act="${act}" title="${visible ? 'Hide' : 'Show'} ${what}">${visible ? EYE_OPEN : EYE_SHUT}</button>`;
 
+/** The layers of `clip` in drawing order (bottom first), as its strip lists them. */
+function stripLayers(clip: SpriteClip): Layer[] {
+  const order = clip.strip.layers ?? [];
+  return layers.filter((l) => l.clip === clip).sort((a, b) => order.indexOf(a.link) - order.indexOf(b.link));
+}
+
 function renderLayers(): void {
-  drawTopBtn.hidden = !pix || !selected;
+  const show = !!pix && !!selected;
+  layersSection.hidden = !show;
   drawTopBtn.disabled = saving || !data || wholeImage;
   drawTopBtn.title = wholeImage ? 'Layers belong to an animation strip: this image has no animation data.' : DRAW_TOP_TITLE;
-  const list = selected ? layers.filter((l) => l.clip === selected) : [];
-  if (!pix || !selected || !list.length) {
+  if (!show) {
     layersEl.innerHTML = '';
-    layersEl.hidden = true;
     return;
   }
-  layersEl.hidden = false;
-  const statusText = (l: Layer) => l.status === 'loading' ? 'loading…'
+  const problem = (l: Layer) => l.status === 'loading' ? 'loading…'
     : l.status === 'missing' ? 'image not found'
-    : l.status === 'size' ? `not ${l.canvas.width} × ${l.canvas.height} px`
-    : !l.onDisk ? 'new, not saved' : layerDirty(l) ? 'unsaved' : '';
-  const rows = list.map((l) => {
+    : l.status === 'size' ? `not ${l.canvas.width} × ${l.canvas.height} px` : '';
+  // Topmost first (drawn last), like an image editor's layer list; Base sheet at the bottom
+  const rows = stripLayers(selected!).reverse().map((l) => {
     const i = layers.indexOf(l);
     const dirty = l.pix && layerDirty(l);
-    const status = statusText(l);
-    return `<div class="layer-row${l === editLayer ? ' active' : ''}${l.pix ? '' : ' broken'}" data-layer="${i}"
-        title="${l.pix ? 'Click to paint on this layer' : 'This layer can\'t be edited'} · ${esc(l.link.image)}">
+    const status = problem(l);
+    return `<div class="layer-row${l === editLayer ? ' active' : ''}${l.pix ? '' : ' broken'}" data-layer="${i}" draggable="true"
+        title="${l.pix ? 'Click to paint on this layer, drag to reorder' : 'This layer can\'t be edited'} · ${esc(fileOf(l.link.image))}">
       ${eyeButton(l.visible, 'eye', 'this layer')}
-      <span class="layer-text"><span class="layer-name">${esc(l.link.name)}${dirty ? ' *' : ''}${l.visible ? '' : ' <span class="layer-hidden">hidden</span>'}</span>
-        <span class="layer-file">${esc(fileOf(l.link.image))}${status ? ` · <span class="${l.pix ? '' : 'layer-err'}">${esc(status)}</span>` : ''}</span></span>
+      <span class="layer-text"><span class="layer-name">${esc(l.link.name)}${dirty ? ' *' : ''}${l.visible ? '' : ' <span class="layer-hidden">hidden</span>'}${status ? ` <span class="layer-hidden${l.pix ? '' : ' layer-err'}">${esc(status)}</span>` : ''}</span></span>
       <button class="dbg-btn mini${dirty ? ' dirty' : ''}" data-act="save" ${dirty && !saving ? '' : 'disabled'}
         title="Save this layer's image (and the link in the sheet's JSON when it is new)">Save</button>
       <button class="dbg-btn mini layer-del" data-act="delete" title="Remove this layer from the strip (a saved image stays on disk)">&#10005;</button>
     </div>`;
   }).join('');
-  layersEl.innerHTML = `<div class="layers-head">Layers <span class="layers-hint">click one to paint on it</span></div>
-    <div class="layer-row base${editLayer ? '' : ' active'}" data-layer="-1" title="Paint on the sheet itself">
+  layersEl.innerHTML = `${rows}
+    <div class="layer-row base${editLayer ? '' : ' active'}" data-layer="-1" title="Paint on the sheet itself · ${esc(fileOf(sheetUrl))}">
       ${eyeButton(baseVisible, 'eye-base', 'the sheet\'s own pixels (the frame view only)')}
-      <span class="layer-text"><span class="layer-name">Base sheet${baseVisible ? '' : ' <span class="layer-hidden">hidden</span>'}</span><span class="layer-file">${esc(fileOf(sheetUrl))}</span></span>
-    </div>${rows}`;
+      <span class="layer-text"><span class="layer-name">Base sheet${baseVisible ? '' : ' <span class="layer-hidden">hidden</span>'}</span></span>
+    </div>`;
 }
+
+// ---------- Layer drag and drop (reorder) ----------
+
+let dragLayer: Layer | null = null;
+
+function clearDropMarks(): void {
+  for (const r of layersEl.querySelectorAll('.drop-above, .drop-below, .dragging')) r.classList.remove('drop-above', 'drop-below', 'dragging');
+}
+
+/** Where a drop over `row` puts the dragged layer: above or below it in the list (Base sheet: always above it). */
+function dropSide(row: HTMLElement, e: DragEvent): 'above' | 'below' {
+  if (row.dataset.layer === '-1') return 'above';
+  const r = row.getBoundingClientRect();
+  return e.clientY < r.top + r.height / 2 ? 'above' : 'below';
+}
+
+layersEl.addEventListener('dragstart', (e) => {
+  const row = (e.target as HTMLElement).closest<HTMLElement>('.layer-row');
+  const l = row ? layers[Number(row.dataset.layer)] : undefined;
+  if (!row || !l || drag || saving) {
+    e.preventDefault();
+    return;
+  }
+  dragLayer = l;
+  row.classList.add('dragging');
+  e.dataTransfer?.setData('text/plain', l.link.name);
+  if (e.dataTransfer) e.dataTransfer.effectAllowed = 'move';
+});
+layersEl.addEventListener('dragover', (e) => {
+  if (!dragLayer) return;
+  const row = (e.target as HTMLElement).closest<HTMLElement>('.layer-row');
+  if (!row) return;
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+  const side = dropSide(row, e);
+  for (const r of layersEl.querySelectorAll('.drop-above, .drop-below')) if (r !== row) r.classList.remove('drop-above', 'drop-below');
+  row.classList.toggle('drop-above', side === 'above');
+  row.classList.toggle('drop-below', side === 'below');
+});
+layersEl.addEventListener('drop', (e) => {
+  const moving = dragLayer;
+  const row = (e.target as HTMLElement).closest<HTMLElement>('.layer-row');
+  if (!moving || !row || !selected) return;
+  e.preventDefault();
+  const side = dropSide(row, e);
+  // The list shows the layers topmost first; the strip keeps them bottom first (the game draws them in that order)
+  const shown = stripLayers(selected).reverse().filter((l) => l !== moving);
+  const target = layers[Number(row.dataset.layer)];
+  let at = target ? shown.indexOf(target) : shown.length;
+  if (target && at < 0) return;
+  if (target && side === 'below') at++;
+  shown.splice(at, 0, moving);
+  const next = shown.reverse().map((l) => l.link);
+  const strip = selected.strip;
+  if (next.length === (strip.layers?.length ?? 0) && next.every((link, i) => strip.layers?.[i] === link)) return;
+  placeFloating();
+  strip.layers = next;
+  refreshAll();
+  refreshDirty();
+  scheduleDraft();
+});
+layersEl.addEventListener('dragend', () => {
+  dragLayer = null;
+  clearDropMarks();
+});
 
 function setEditLayer(l: Layer | null): void {
   if (drag || l === editLayer || (l && !l.pix)) return;
@@ -2062,7 +2142,7 @@ function deleteLayer(l: Layer): void {
   refreshAll();
 }
 
-/** Draw on Top: a new layer image for the selected strip, or an existing one of its size from the catalog. */
+/** Layers' +: a new layer image for the selected strip, or an existing one of its size from the catalog. */
 async function drawOnTop(): Promise<void> {
   if (!selected || !pix || !data || wholeImage || saving) return;
   placeFloating();
@@ -2170,7 +2250,7 @@ function renderMirrorButton(): void {
   if (!isSide || !selected) return;
   const from = selected.dir === 'left' ? 'right' : 'left';
   const srcClip = mirrorSource();
-  mirrorBtn.textContent = `⇋ Mirror ${from} → ${selected.dir}`;
+  mirrorBtn.textContent = `⇋ Mirror from ${from}`;
   mirrorBtn.disabled = !srcClip || !!editLayer;
   mirrorBtn.title = editLayer ? 'Mirrors the sheet\'s frames: select Base sheet in Layers first.' : srcClip
     ? `Replace every frame of ${selected.anim.name} · ${selected.dir} with ${from}'s frames flipped left-right` +
@@ -2222,22 +2302,25 @@ mirrorBtn.addEventListener('click', mirrorFromOtherSide);
 // ---------- Flip the selected strip in place ----------
 
 function renderFlipButton(): void {
-  flipBtn.hidden = !pix || !selected;
   if (!selected) return;
   const surface = editLayer ? `layer "${editLayer.link.name}"` : 'the sheet';
-  flipBtn.disabled = !!editLayer && !editLayer.pix;
-  flipBtn.title = `Flip every frame of ${selected.anim.name} · ${selected.dir} left-right, in place, on ${surface}` +
+  const target = `every frame of ${selected.anim.name} · ${selected.dir}`;
+  flipBtn.disabled = flipVBtn.disabled = !pix || (!!editLayer && !editLayer.pix);
+  flipBtn.title = `Mirror ${target} left-right, in place, on ${surface}` +
     (data?.pivot ? ' (around the pivot, so the feet stay put)' : ' (around the frame centre)') + '. Undoable.';
+  flipVBtn.title = `Mirror ${target} upside down, in place, on ${surface} (around the frame centre). Undoable.`;
 }
 
-/** Mirrors every frame of the selected strip horizontally on the edited surface (one undo step). */
-function flipStrip(): void {
+/**
+ * Mirrors every frame of the selected strip in place on the edited surface (one undo step): `h` left-right around the
+ * pivot column (feet stay on it) or the frame centre without one, `v` upside down around the frame centre.
+ */
+function flipStrip(axis: 'h' | 'v'): void {
   if (!selected || !pix || drag || (editLayer && !editLayer.pix)) return;
   stop();
   placeFloating();
   const strip = selected.strip;
-  // Around the pivot column (feet stay on the pivot) or the frame centre without one
-  const px = data?.pivot ? data.pivot.x : null;
+  const px = axis === 'h' && data?.pivot ? data.pivot.x : null;
   const befores: { r: Rect; before: Uint8ClampedArray }[] = [];
   for (let i = 0; i < strip.frames; i++) {
     const r = editFrameRect(i);
@@ -2246,29 +2329,36 @@ function flipStrip(): void {
     const out = new Uint8ClampedArray(before.length);
     for (let y = 0; y < r.h; y++) {
       for (let x = 0; x < r.w; x++) {
-        const tx = px === null ? r.w - 1 - x : 2 * px - x;
+        const tx = axis === 'v' ? x : px === null ? r.w - 1 - x : 2 * px - x;
+        const ty = axis === 'v' ? r.h - 1 - y : y;
         if (tx < 0 || tx >= r.w) continue;
         const si = (y * r.w + x) * 4;
-        out.set(before.subarray(si, si + 4), (y * r.w + tx) * 4);
+        out.set(before.subarray(si, si + 4), (ty * r.w + tx) * 4);
       }
     }
     writeRect(r, out);
   }
-  pushPatch(`Flip ${selected.anim.name} · ${selected.dir}`, befores);
+  pushPatch(`Mirror ${axis === 'h' ? 'H' : 'V'} ${selected.anim.name} · ${selected.dir}`, befores);
   redrawPixels();
 }
 
 flipBtn.addEventListener('mousedown', (e) => e.preventDefault());
-flipBtn.addEventListener('click', flipStrip);
-
-/** Opacity of the onion skin (the previous frame over the current one). */
-const ONION_ALPHA = 0.35;
+flipBtn.addEventListener('click', () => flipStrip('h'));
+flipVBtn.addEventListener('mousedown', (e) => e.preventDefault());
+flipVBtn.addEventListener('click', () => flipStrip('v'));
 
 function renderOnionButton(): void {
-  onionBtn.hidden = !pix || !selected;
   onionBtn.classList.toggle('active', prefs.onion);
   onionBtn.disabled = !selected || selected.strip.frames < 2;
+  onionAlphaEl.disabled = onionBtn.disabled || !prefs.onion;
+  if (document.activeElement !== onionAlphaEl) onionAlphaEl.value = String(prefs.onionAlpha);
 }
+
+onionAlphaEl.addEventListener('input', () => {
+  prefs.onionAlpha = Math.min(1, Math.max(0.05, Number(onionAlphaEl.value) || 0.35));
+  savePrefs();
+  drawFrame();
+});
 
 onionBtn.addEventListener('mousedown', (e) => e.preventDefault());
 onionBtn.addEventListener('click', () => {
@@ -2282,12 +2372,25 @@ function renderInfo(): void {
   renderMirrorButton();
   renderFlipButton();
   renderOnionButton();
+  animControls.hidden = !pix || !selected;
+  infoBtn.disabled = !pix;
   if (!pix) {
-    infoEl.innerHTML = `<div class="info-empty">${sheetUrl ? 'Loading…' : 'No spritesheet open.'}</div>`;
+    animTitle.textContent = sheetUrl ? 'Loading…' : 'No spritesheet open.';
+    infoEl.hidden = true;
     return;
   }
+  animTitle.innerHTML = selected
+    ? `<b>${esc(selected.anim.name)}</b>${wholeImage ? '' : `, ${esc(selected.dir)}`}`
+    : 'Click a box in the Spritesheet to pick an animation.';
+  renderInfoPanel();
+}
+
+/** The i panel: every piece of data of the selected strip, its layers and the sheet (rarely needed, hidden). */
+function renderInfoPanel(): void {
+  if (infoEl.hidden || !pix) return;
   const sheetItems: [string, string][] = [
     ['Image', `${pix.width} × ${pix.height} px`],
+    ['File', fileOf(sheetUrl)],
     ['Cell', data ? `${data.cell.w} × ${data.cell.h} px` : '—'],
     ['Animations', data ? `${data.animations.length} (${clips.length} strips)` : '—'],
     ['Pivot', data?.pivot ? `${data.pivot.x}, ${data.pivot.y}` : '—'],
@@ -2295,9 +2398,10 @@ function renderInfo(): void {
   ];
   const item = (k: string, v: string, small = false) =>
     `<div class="info-item"><span class="info-k">${esc(k)}</span><span class="info-v${small ? ' small' : ''}" title="${esc(v)}">${esc(v)}</span></div>`;
+  const head = `<div class="info-pop-head"><span>Data</span><span class="grow"></span>
+    <button class="dbg-btn mini" data-act="close-info" title="Close">&#10005;</button></div>`;
   if (!selected) {
-    infoEl.innerHTML = `<div class="info-grid">${sheetItems.map(([k, v]) => item(k, v)).join('')}</div>` +
-      (data ? '<div class="info-empty" style="margin-top:10px;">Click a box in the Spritesheet to see its animation.</div>' : '');
+    infoEl.innerHTML = `${head}<div class="info-grid">${sheetItems.map(([k, v]) => item(k, v)).join('')}</div>`;
     return;
   }
   const { anim, dir, strip } = selected;
@@ -2321,15 +2425,35 @@ function renderInfo(): void {
   ];
   const note = data?.meta && typeof data.meta.animations === 'object' && data.meta.animations
     ? (data.meta.animations as Record<string, unknown>)[anim.name] : undefined;
-  infoEl.innerHTML = `<div class="info-grid">` +
+  const layerItems = stripLayers(selected).reverse().map((l) => {
+    const status = l.status === 'loading' ? 'loading…' : l.status === 'missing' ? 'image not found'
+      : l.status === 'size' ? `not ${l.canvas.width} × ${l.canvas.height} px`
+      : !l.onDisk ? 'new, not saved' : l.pix && layerDirty(l) ? 'unsaved' : 'saved';
+    return item(`Layer · ${l.link.name}`, `${l.link.image} · ${status}`, true);
+  });
+  infoEl.innerHTML = `${head}<div class="info-grid">` +
     animItems.map(([k, v, small]) => item(k, v, small)).join('') +
     (typeof note === 'string'
       ? `<div class="info-item" style="grid-column: 1 / -1;"><span class="info-k">Notes</span><span class="info-v small">${esc(note)}</span></div>`
       : '') +
+    (layerItems.length ? `<div class="info-sep"></div>${layerItems.join('')}` : '') +
     `<div class="info-sep"></div>` +
     sheetItems.map(([k, v]) => item(k, v)).join('') +
     `</div>`;
 }
+
+infoBtn.addEventListener('mousedown', (e) => e.preventDefault());
+infoBtn.addEventListener('click', () => {
+  infoEl.hidden = !infoEl.hidden;
+  infoBtn.classList.toggle('active', !infoEl.hidden);
+  renderInfoPanel();
+});
+infoEl.addEventListener('click', (e) => {
+  if ((e.target as HTMLElement).closest('[data-act="close-info"]')) {
+    infoEl.hidden = true;
+    infoBtn.classList.remove('active');
+  }
+});
 
 // ---------- Centre: the current frame (or all of them), large ----------
 
@@ -2339,7 +2463,7 @@ let antsOffset = 0;
 
 /** Layers of the selected strip drawn over it (the visible ones, the one being painted included only when visible). */
 function shownLayers(): Layer[] {
-  return layers.filter((l) => l.clip === selected && l.pix && l.visible);
+  return selected ? stripLayers(selected).filter((l) => l.pix && l.visible) : [];
 }
 
 /** Rect of frame `i` inside a layer's image. */
@@ -2437,7 +2561,7 @@ function drawFrame(): void {
     if (prefs.onion && selected.strip.frames > 1) {
       // Onion skin: the previous frame (the last one from the first) with its layers, faded, over the current one
       const prev = (frame - 1 + selected.strip.frames) % selected.strip.frames;
-      ctx.globalAlpha = ONION_ALPHA;
+      ctx.globalAlpha = prefs.onionAlpha;
       ctx.drawImage(composeFrame(prev, shown), 0, 0, f.w, f.h, ox, oy, dw, dh);
       ctx.globalAlpha = 1;
     }

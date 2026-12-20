@@ -467,7 +467,7 @@ export interface SheetFrame {
   w: number;
   h: number;
   mirror: boolean;
-  /** The strip's layers (Sprite editor's Draw on Top, e.g. a pickaxe over the strike): the same frame's rect in each
+  /** The strip's layers (Sprite editor's Layers, bottom first, e.g. a pickaxe over the strike): the same frame's rect in each
    *  layer image (root URL), drawn over the sprite in the same place. */
   layers?: { image: string; x: number; y: number; w: number; h: number }[];
 }

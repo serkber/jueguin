@@ -1927,13 +1927,13 @@ export class VillageLevel implements ActorWorld {
   private readonly requestedLayerTextures = new Set<string>();
 
   /**
-   * Draws the layers of a generic-sheet frame (the Sprite editor's Draw on Top images, e.g. a pickaxe over the
+   * Draws the layers of a generic-sheet frame (the Sprite editor's Layers, e.g. a pickaxe over the
    * strike) over the sprite drawn with `cmd`: same place, size and mirroring, sorted just in front of it, no shadow of
    * their own. A layer image is loaded the first time it's needed and shows from then on.
    */
   private submitSheetLayers(batcher: SpriteBatcher, fr: SheetFrame | null, cmd: SpriteCommand): void {
     if (!fr?.layers) return;
-    for (const l of fr.layers) {
+    for (const [i, l] of fr.layers.entries()) {
       const tex = this.entityTextures.get(l.image);
       if (!tex) {
         if (!this.requestedLayerTextures.has(l.image)) {
@@ -1946,7 +1946,8 @@ export class VillageLevel implements ActorWorld {
         ...cmd,
         texture: tex,
         castShadow: false,
-        sortY: (cmd.sortY ?? 0) + 0.25,
+        // In the strip's order (the Sprite editor's layer list, bottom first), each just in front of the one before
+        sortY: (cmd.sortY ?? 0) + 0.25 + i * 0.01,
         uv: sheetFrameUv(tex, { ...l, mirror: fr.mirror }),
       });
     }

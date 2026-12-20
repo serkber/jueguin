@@ -16,7 +16,7 @@
 // A strip starts at (x, y) px and its frames go across (axis "row", default) or down (axis "col"); "w" / "h" override
 // the cell size for that strip. "layers" (optional): other images of the strip's size drawn on top of it, e.g. a
 // pickaxe painted over the hero's dig frames (`[{ "name": "pickaxe", "image": "/library/.../hero_dig_down_pickaxe.png" }]`;
-// the Sprite editor's Draw on Top; the game draws them over the entity's frame).
+// the Sprite editor's Layers; the game draws them over the entity's frame, in this order).
 //
 // Also read: the PixelLab-style export (`spritesheet.cell_size` + `spritesheet.rows[]` of `type: "rotations"` /
 // `type: "animation"` rows, e.g. public/library/custom/animals/boar/boar.json), turned into the same model.
@@ -43,7 +43,7 @@ export interface SpriteStrip {
   frames: number;
   /** Frames go across (`row`) or down (`col`). */
   axis: 'row' | 'col';
-  /** Images of the strip's size drawn on top of it (Draw on Top in the Sprite editor). */
+  /** Images of the strip's size drawn on top of it (the Sprite editor's Layers, bottom first). */
   layers?: SpriteLayerLink[];
 }
 
