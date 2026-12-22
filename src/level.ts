@@ -9,7 +9,8 @@
 
 import { loadTextureInfo, type TextureInfo } from './gpu';
 import { loadDecoSet, type DecoSet } from './decoSets';
-import type { SpriteBatcher } from './spriteBatcher';
+import type { SpriteBatcher, SpriteCommand } from './spriteBatcher';
+import type { HeadPlacement } from './animator';
 import { Actor, EnemyChase, Health, Attack, Builder, CarryThrow, Firefly, Locomotion, needsActor, PlayerInput, SeekPlayer, Wander, type ActorWorld, type WorldBox } from './actor';
 import { getBehaviourParams, hasBehaviour, isPlayerEntity } from './behaviours';
 import { COLLISION_BUILD, COLLISION_SOLID, TileCollisionGrid, type TileCell } from './collision';
@@ -23,8 +24,8 @@ import {
   ENTITY_CELL_PX,
   ENTITY_SUBDIV,
   ENTITY_TILE,
-  entitySheetAnimMs,
   entitySheetFrame,
+  entitySheetUrls,
   getDirShadow,
   isCollisionFlipped,
   isSpriteFlipped,
@@ -746,6 +747,8 @@ export class VillageLevel implements ActorWorld {
       }
     }
     const level = new VillageLevel(device, texVillage, texFloor, texHero, texShadow, texSmoke, entityDefs, entityTextures);
+    // Sheets of entities drawn in parts (legs, actions)
+    await Promise.all([...entityDefs.values()].map((d) => level.ensureEntityTexture(d)));
     if (__DEBUG__) {
       level.texFacingArrows = await loadTextureInfo(device, FACING_ARROWS_URL, 'facing_arrows.png').catch(() => null);
     }
@@ -766,9 +769,11 @@ export class VillageLevel implements ActorWorld {
     }
   }
 
-  /** Makes sure an entity's spritesheet is loaded (e.g. after an instance's albedo URL was edited). */
+  /** Makes sure an entity's spritesheet (and its parts' sheets) is loaded (e.g. after an instance's albedo URL was edited). */
   ensureEntityTexture(def: EntityDef): Promise<void> {
-    return this.ensureTexture(def.albedoUrl, def.normalUrl);
+    const parts = entitySheetUrls(def).filter((u) => u !== def.albedoUrl);
+    return Promise.all([this.ensureTexture(def.albedoUrl, def.normalUrl), ...parts.map((u) => this.ensureTexture(u))])
+      .then(() => undefined);
   }
 
   // ---------------------------------------------------------------------------
@@ -1699,9 +1704,6 @@ export class VillageLevel implements ActorWorld {
    * Draws an instance that moves with Locomotion (the player) from its entity's sheet and behaviour state: walk cycle,
    * swing / throw pose, build celebration, and the object it carries. Does NOT receive vertical Sprite AO.
    */
-  /** Generic sheets: the one-shot action animation (strike / throw) each character is playing, at its own speed. */
-  private readonly actionAnims = new WeakMap<Actor, { role: string; start: number }>();
-
   private submitCharacter(batcher: SpriteBatcher, pl: Actor, useYSort: boolean, time: number): void {
     const pdef = pl.def;
     const ps = pdef.sprite;
@@ -1731,51 +1733,13 @@ export class VillageLevel implements ActorWorld {
         heroCol = PLAYER_CHEER_COL;
       }
     }
-    let uv = this.mirrorUvIf(frameUv(ptex, heroCol, heroRow, fw, fh), isSpriteFlipped(pdef, pl.dir));
-    let drawW = fw;
-    let drawH = fh;
-    if (ps?.sheet) {
-      // Generic sheet: animations by name (see SHEET_ROLES); a missing one falls back to walk / idle
-      const nowMs = time * 1000;
-      const swinging = (pl.get(Attack)?.swingTimer ?? 0) > 0;
-      const throwing = (carry?.throwPoseTimer ?? 0) > 0;
-      // A strike / throw starts its animation once and plays it whole at its own timings (holding Space repeats it);
-      // walking cuts it
-      let act = this.actionAnims.get(pl);
-      if (pl.moving || (act && nowMs < act.start)) act = undefined;  // walking cuts it; a clock reset drops it
-      else if (!act && (swinging || throwing)) act = { role: swinging ? 'strike' : 'throw', start: nowMs };
-      if (act) {
-        const len = entitySheetAnimMs(pdef, act.role, pl.dir);
-        if (len <= 0) act = undefined;
-        else if (nowMs - act.start >= len) act = act.role === 'strike' && swinging ? { role: 'strike', start: nowMs } : undefined;
-      }
-      if (act) this.actionAnims.set(pl, act);
-      else this.actionAnims.delete(pl);
-      const loco = pl.get(Locomotion);
-      let fr: SheetFrame | null = null;
-      if (builder?.busy) {
-        const t = builder.celebrateElapsed;
-        fr = t < builder.params.jumpTime
-          ? entitySheetFrame(pdef, 'jump', pl.dir, t * 1000)
-          : entitySheetFrame(pdef, 'cheer', 'down', (t - builder.params.jumpTime) * 1000);
-      } else if (act) {
-        fr = entitySheetFrame(pdef, act.role, pl.dir, nowMs - act.start);
-      } else if (carry?.carried) {
-        fr = entitySheetFrame(pdef, 'hold', pl.dir, nowMs);
-      }
-      if (!fr && pl.moving && loco?.running) fr = entitySheetFrame(pdef, 'run', pl.dir, pl.animTime * 1000);
-      if (!fr && pl.moving) fr = entitySheetFrame(pdef, 'walk', pl.dir, pl.animTime * 1000);
-      if (!fr) fr = entitySheetFrame(pdef, 'idle', pl.dir, time * 1000);
-      if (fr) {
-        uv = sheetFrameUv(ptex, fr);
-        drawW = fr.w;
-        drawH = fr.h;
-      }
-    }
-
+    const uv = this.mirrorUvIf(frameUv(ptex, heroCol, heroRow, fw, fh), isSpriteFlipped(pdef, pl.dir));
+    // Generic sheets: the frames the actor's Animator picks (src/animator.ts), bottom first (legs, then upper body)
+    const frames = ps?.sheet ? pl.animator.frames(time) : [];
     const charShadow = getDirShadow(pdef, pl.dir);
-    batcher.submit({
-      texture: ptex,
+    const shadowSpan = shadowSpanXFromMask(charShadow.cells, pdef.w, pdef.h);
+    const heroCmd = (tex: TextureInfo, frUv: [number, number, number, number], w: number, h: number, sortY: number): SpriteCommand => ({
+      texture: tex,
       layer: 3,
       layerName: '3 · Y-Sorted World',
       castShadow: pdef.castShadow,
@@ -1784,19 +1748,40 @@ export class VillageLevel implements ActorWorld {
       volumeShape: pdef.shadowShape,
       volumeDepth: charShadow.depth,
       // Mask authored at w x h tiles, scaled to the drawn frame (as for animated props and the Inspector preview)
-      shadowBase: shadowBaseFromMask(charShadow.cells, pdef.w, pdef.h) * (drawH / (pdef.h * TILE)),
-      shadowSpanX: mirrorSpanIf(shadowSpanXFromMask(charShadow.cells, pdef.w, pdef.h), uv[0] > uv[2]),
+      shadowBase: shadowBaseFromMask(charShadow.cells, pdef.w, pdef.h) * (h / (pdef.h * TILE)),
+      shadowSpanX: mirrorSpanIf(shadowSpan, frUv[0] > frUv[2]),
       ySort: useYSort,
-      sortY: pl.y,
+      sortY,
       x: pl.x,
       y: pl.y - heroLift + (ps?.footOffset ?? 0),
-      width: drawW,
-      height: drawH,
+      width: w,
+      height: h,
       pivotX: 0.5,
       pivotY: 1.0,
       tint: combatTint(pl),
-      uv,
+      uv: frUv,
     });
+    const drawn = frames.filter((fr) => this.sheetTexture(fr.image));
+    if (drawn.length === 0) {
+      batcher.submit(heroCmd(ptex, uv, fw, fh, pl.y));
+    } else {
+      // Each part just in front of the one under it
+      const cmds = new Map<SheetFrame, SpriteCommand>();
+      for (const [i, fr] of drawn.entries()) {
+        const tex = this.sheetTexture(fr.image)!;
+        const cmd = heroCmd(tex, sheetFrameUv(tex, fr), fr.w, fr.h, pl.y + i * 0.1);
+        cmds.set(fr, cmd);
+        batcher.submit(cmd);
+        this.submitSheetLayers(batcher, fr, cmd);
+      }
+      // The head part over them, its neck on the topmost frame's head anchor (src/animator.ts)
+      const head = pl.animator.head(drawn, time);
+      const htex = head ? this.sheetTexture(head.frame.image) : null;
+      const onCmd = head ? cmds.get(head.on) : undefined;
+      if (head && htex && onCmd) {
+        batcher.submit(this.headCmd(onCmd, head, htex, pl.y + drawn.length * 0.1));
+      }
+    }
 
     // Lifted object held over the player's head (sorted just in front of the player)
     const carried = carry?.carried;
@@ -1875,6 +1860,7 @@ export class VillageLevel implements ActorWorld {
     let drawW = s.frameW;
     let drawH = s.frameH;
     let sheetMirror = mirrored;
+    let sheetFrame: SheetFrame | null = null;
     if (s.sheet) {
       // Generic sheet: walk while moving, jump while hopping, else idle (per-prop phase so twins don't sync)
       const hopping = this.scriptedJumps.has(p) || (!!seek && seek.hopTimer > 0);
@@ -1888,8 +1874,9 @@ export class VillageLevel implements ActorWorld {
         drawH = fr.h;
         sheetMirror = fr.mirror;
       }
+      sheetFrame = fr;
     }
-    batcher.submit({
+    const cmd: SpriteCommand = {
       texture: tex,
       layer: 3,
       layerName: '3 · Y-Sorted World',
@@ -1912,7 +1899,79 @@ export class VillageLevel implements ActorWorld {
       pivotY: 1.0,
       tint: a ? combatTint(a) : undefined,
       uv,
-    });
+    };
+    batcher.submit(cmd);
+    this.submitSheetLayers(batcher, sheetFrame, cmd);
+  }
+
+  /** Texture of a sheet image (an entity's albedo or a part's sheet), or null while it loads (it starts loading). */
+  private sheetTexture(url: string): TextureInfo | null {
+    const tex = this.entityTextures.get(url);
+    if (tex) return tex;
+    if (!this.requestedLayerTextures.has(url)) {
+      this.requestedLayerTextures.add(url);
+      void this.ensureTexture(url);
+    }
+    return null;
+  }
+
+  /** Layer images already asked for (each is loaded once; one that fails isn't retried every frame). */
+  private readonly requestedLayerTextures = new Set<string>();
+
+  /**
+   * The head sprite of a character drawn in parts, placed on the frame drawn with `on` (`head.dx` / `dy` from that
+   * frame's top-left), sorted at `sortY`. It casts its part of the character's shadow from the same footprint: the
+   * shadow base and span are moved into the head quad's own frame.
+   */
+  private headCmd(on: SpriteCommand, head: HeadPlacement, tex: TextureInfo, sortY: number): SpriteCommand {
+    const { frame: fr, on: onFrame } = head;
+    const left = on.x - onFrame.w * 0.5;
+    const top = on.y - onFrame.h;
+    const hx = left + head.dx;
+    const hy = top + head.dy;
+    const span = on.shadowSpanX ?? [0, 1];
+    const toHead = (f: number) => Math.max(0, Math.min(1, (left + f * onFrame.w - hx) / fr.w));
+    return {
+      ...on,
+      texture: tex,
+      uv: sheetFrameUv(tex, fr),
+      x: hx + fr.w * 0.5,
+      y: hy + fr.h,
+      width: fr.w,
+      height: fr.h,
+      sortY,
+      // Same footprint as the body: its base measured from the head quad's bottom, its depth in the same world px
+      shadowBase: Math.max(0, (on.shadowBase ?? 0) - (on.y - (hy + fr.h))),
+      shadowSpanX: [toHead(span[0]), toHead(span[1])],
+      volumeDepth: Math.min(0.78, ((on.volumeDepth ?? 0.32) * onFrame.h) / fr.h),
+    };
+  }
+
+  /**
+   * Draws the layers of a generic-sheet frame (the Sprite editor's Layers, e.g. a pickaxe over the
+   * strike) over the sprite drawn with `cmd`: same place, size and mirroring, sorted just in front of it, no shadow of
+   * their own. A layer image is loaded the first time it's needed and shows from then on.
+   */
+  private submitSheetLayers(batcher: SpriteBatcher, fr: SheetFrame | null, cmd: SpriteCommand): void {
+    if (!fr?.layers) return;
+    for (const [i, l] of fr.layers.entries()) {
+      const tex = this.entityTextures.get(l.image);
+      if (!tex) {
+        if (!this.requestedLayerTextures.has(l.image)) {
+          this.requestedLayerTextures.add(l.image);
+          void this.ensureTexture(l.image);
+        }
+        continue;
+      }
+      batcher.submit({
+        ...cmd,
+        texture: tex,
+        castShadow: false,
+        // In the strip's order (the Sprite editor's layer list, bottom first), each just in front of the one before
+        sortY: (cmd.sortY ?? 0) + 0.25 + i * 0.01,
+        uv: sheetFrameUv(tex, { ...l, mirror: fr.mirror }),
+      });
+    }
   }
 
   render(batcher: SpriteBatcher, time: number): void {

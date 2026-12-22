@@ -189,8 +189,9 @@ export async function handleProjectApi(
       }
 
       // POST { path: 'library/<...>.png', png: base64, data: object, register?: { fromUrl } }: a spritesheet and its
-      // animation sidecar (<name>.json, src/spriteAnimations.ts) from the Sprite editor. `register` (Save as) adds the
-      // new image to public/library/catalog.json, copying the catalog entry of the sheet it was made from.
+      // animation sidecar (<name>.json, src/spriteAnimations.ts) from the Sprite editor. `register` (Save as, a new
+      // layer) adds the new image to public/library/catalog.json, copying the catalog entry of the sheet it was made
+      // from. `dataOnly: true` (no png) writes only the sidecar JSON.
       case 'sprite-sheet': {
         if (method !== 'POST') return fail(405, 'Use POST.');
         const parsed = JSON.parse(body);
@@ -198,12 +199,20 @@ export async function handleProjectApi(
         if (!/^library\/[A-Za-z0-9_\-./ ]+\.png$/.test(path) || path.split('/').some((p) => p === '..' || p === '.' || !p)) {
           return fail(400, `Invalid sheet path '${path}' (expected library/<folders>/<name>.png).`);
         }
-        if (typeof parsed.png !== 'string' || !parsed.data || typeof parsed.data !== 'object') {
-          return fail(400, 'Expected { path, png: base64, data: object }.');
+        // `data` null: a plain image with no animation data, only the PNG is written
+        const hasData = !!parsed.data && typeof parsed.data === 'object';
+        if (!hasData && (parsed.data !== null || parsed.dataOnly === true)) {
+          return fail(400, 'Expected { path, png: base64, data: object | null }.');
         }
+        if (parsed.dataOnly === true) {
+          // Only the animation JSON (e.g. the sheet's layer links changed, its pixels are left as they are on disk)
+          await pfs.writeText(`public/${path.replace(/\.png$/, '.json')}`, `${formatJson(parsed.data)}\n`);
+          return ok({ path: `public/${path.replace(/\.png$/, '.json')}` });
+        }
+        if (typeof parsed.png !== 'string') return fail(400, 'Expected { path, png: base64, data: object }.');
         const bytes = base64ToBytes(parsed.png);
         await pfs.writeBytes(`public/${path}`, bytes);
-        await pfs.writeText(`public/${path.replace(/\.png$/, '.json')}`, `${formatJson(parsed.data)}\n`);
+        if (hasData) await pfs.writeText(`public/${path.replace(/\.png$/, '.json')}`, `${formatJson(parsed.data)}\n`);
         const fromUrl = typeof parsed.register?.fromUrl === 'string' ? parsed.register.fromUrl as string : null;
         if (fromUrl) {
           const catRel = 'public/library/catalog.json';
@@ -214,7 +223,7 @@ export async function handleProjectApi(
             const id = path.slice('library/'.length);
             const from = items.find((i) => i.url === fromUrl);
             if (from && !items.some((i) => i.id === id)) {
-              const cell = parsed.data.cell as { w?: number; h?: number } | undefined;
+              const cell = parsed.data?.cell as { w?: number; h?: number } | undefined;
               const w = Number(parsed.width) || Number(from.width), h = Number(parsed.height) || Number(from.height);
               const fw = Number(cell?.w), fh = Number(cell?.h);
               const grid = fw > 0 && fh > 0 && w % fw === 0 && h % fh === 0

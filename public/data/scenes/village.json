@@ -529,10 +529,14 @@
           "mirrorRight": true
         },
         "behaviours": [
+          {
+            "type": "wander",
+            "params": { "radius": 40, "speed": 12, "pauseMin": 1.5, "pauseMax": 4.5 }
+          },
           { "type": "throwable", "params": {  } },
           {
             "type": "followEntity",
-            "params": { "target": "player", "startDist": 3, "stopDist": 1.5, "speed": 50 }
+            "params": { "target": "player", "startDist": 3, "stopDist": 0, "speed": 50 }
           }
         ],
         "flipH": { "left": true, "right": true }

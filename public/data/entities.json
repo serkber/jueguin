@@ -3,7 +3,7 @@
     "id": "player",
     "name": "Player",
     "category": "character",
-    "albedoUrl": "/library/jueguin/characters/hero/hero.png",
+    "albedoUrl": "/library/jueguin/characters/hero/hero_composite_torso.png",
     "normalUrl": "",
     "col": 0,
     "row": 0,
@@ -230,7 +230,11 @@
         }
       },
       "sheet": true,
-      "footOffset": 10
+      "footOffset": 10,
+      "parts": {
+        "legs": "/library/jueguin/characters/hero/hero_composite_legs.png",
+        "actions": "/library/jueguin/characters/hero/hero_actions.png"
+      }
     },
     "behaviours": [
       {
@@ -263,7 +267,7 @@
         "params": {
           "liftReach": 10,
           "liftBoxHalf": 6,
-          "carryHeight": 12,
+          "carryHeight": 37,
           "carrySpeedScale": 0.75,
           "throwSpeed": 150,
           "throwUpSpeed": 70,

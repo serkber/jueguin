@@ -163,6 +163,8 @@ export class AssetBrowser {
   private query = '';
   private pinned: string | null = null;
   private selectedId: string | null = null;
+  /** Extra filter of one opening (e.g. only images of one size), on top of the user's filters; null = none. */
+  private itemFilter: ((item: AssetItem) => boolean) | null = null;
   private prefs: Prefs;
 
   constructor(private readonly catalog: CatalogData, private readonly opts: AssetBrowserOptions) {
@@ -266,6 +268,12 @@ export class AssetBrowser {
     if (reveal && card) card.scrollIntoView({ block: 'center' });
   }
 
+  /** Lists only the assets `test` accepts (null: all of them again). */
+  setItemFilter(test: ((item: AssetItem) => boolean) | null): void {
+    this.itemFilter = test;
+    this.renderGrid();
+  }
+
   /** Rebuilds the filter list and the grid (counts / badges changed). */
   refresh(): void {
     this.renderFilters();
@@ -294,6 +302,7 @@ export class AssetBrowser {
       const f = this.opts.pinnedFilters?.find((p) => p.id === this.pinned);
       if (f && !f.test(item)) return false;
     }
+    if (this.itemFilter && !this.itemFilter(item)) return false;
     if (this.category !== 'ALL' && item.category !== this.category) return false;
     if (this.pack !== 'ALL' && item.packId !== this.pack) return false;
     return matchesQuery(item, this.query, this.opts.extraSearch?.(item) ?? '');

@@ -74,7 +74,8 @@ const CSS = `
 .sd-btn.primary:hover { background: rgba(74, 185, 118, 0.34); }
 `;
 
-function installStyle(): void {
+/** Installs the dialog styles (`sd-overlay`, `sd-window`, `sd-field`, `sd-btn`...), also used by other editors' dialogs. */
+export function installDialogStyle(): void {
   if (document.getElementById(STYLE_ID)) return;
   const style = document.createElement('style');
   style.id = STYLE_ID;
@@ -109,7 +110,7 @@ export function askSceneSize(opts: {
   okLabel: string;
   note?: string;
 }): Promise<SceneSizeResult | null> {
-  installStyle();
+  installDialogStyle();
   const overlay = document.createElement('div');
   overlay.className = 'sd-overlay';
   overlay.innerHTML = `
@@ -214,7 +215,7 @@ export class ScenePicker {
   private disabled = false;
 
   constructor(private readonly hooks: ScenePickerHooks, signal: AbortSignal) {
-    installStyle();
+    installDialogStyle();
     this.el = document.createElement('div');
     this.el.className = 'sp-wrap';
     this.el.innerHTML = `

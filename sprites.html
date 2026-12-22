@@ -72,28 +72,28 @@
       .seg .dbg-btn { border-radius: 0; margin-left: -1px; }
       .seg .dbg-btn:first-child { border-radius: 3px 0 0 3px; margin-left: 0; }
       .seg .dbg-btn:last-child { border-radius: 0 3px 3px 0; }
-      /* Pencil palette: 4 round swatches in a rhombus, bottom left of the frame view */
-      .palette {
-        position: absolute; left: calc(var(--dock-gap) + 6px); bottom: calc(var(--dock-gap) + 6px); z-index: 3;
-        width: 118px; height: 118px;
+      /* Floating palette window: dragged by its title, 6 colour slots */
+      .palette-win {
+        position: absolute; z-index: 4; left: 0; top: 0;
+        background: var(--bg-panel); border: 1px solid var(--line-outer); border-radius: 4px;
+        box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45); user-select: none;
       }
-      .palette.hidden { display: none; }
-      .palette .sw {
-        position: absolute; width: 42px; height: 42px; border-radius: 50%; padding: 0; cursor: pointer;
-        border: 2px solid rgba(10, 10, 12, 0.9); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.16), 0 2px 6px rgba(0, 0, 0, 0.45);
-        transition: transform 0.08s ease, box-shadow 0.08s ease;
+      .palette-win.hidden { display: none; }
+      .palette-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 8px;
+        padding: 3px 7px; border-bottom: 1px solid var(--line); cursor: grab;
+        font-size: 10px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted);
       }
-      .palette .sw[data-i="0"] { left: 38px; top: 0; }
-      .palette .sw[data-i="1"] { left: 76px; top: 38px; }
-      .palette .sw[data-i="2"] { left: 38px; top: 76px; }
-      .palette .sw[data-i="3"] { left: 0; top: 38px; }
-      .palette .sw:hover { transform: scale(1.06); }
-      .palette .sw.active {
-        transform: scale(1.16); z-index: 1;
-        box-shadow: 0 0 0 2px #ffffff, 0 0 0 4px rgba(122, 180, 255, 0.75), 0 2px 8px rgba(0, 0, 0, 0.6);
+      .palette-win.dragging .palette-head { cursor: grabbing; }
+      .palette-grid { display: grid; grid-template-columns: repeat(3, 26px); gap: 5px; padding: 7px; }
+      .palette-grid .sw {
+        width: 26px; height: 26px; padding: 0; border-radius: 3px; cursor: pointer;
+        border: 1px solid rgba(10, 10, 12, 0.9); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.12);
       }
-      .palette input[type="color"] { position: absolute; left: 38px; top: 38px; width: 1px; height: 1px; opacity: 0; pointer-events: none; border: 0; padding: 0; }
-      #frame-canvas.tool-pencil { cursor: crosshair; }
+      .palette-grid .sw:hover { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.45); }
+      .palette-grid .sw.active { box-shadow: 0 0 0 2px #ffffff; }
+      .palette-win input[type="color"] { position: absolute; left: 7px; bottom: 7px; width: 1px; height: 1px; opacity: 0; pointer-events: none; border: 0; padding: 0; }
+      #frame-canvas.tool-pencil, #frame-canvas.tool-line, #frame-canvas.tool-anchor { cursor: crosshair; }
       .opt-hint { color: var(--dim); font-size: 10.5px; margin-left: auto; white-space: nowrap; }
       .frame-empty {
         position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -178,14 +178,69 @@
       .dock.collapsed .dock-header { border-bottom: none; }
 
       /* Right dock, lower half: the selected strip's data */
-      .info-pane { flex: 1 1 50%; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line-outer); }
-      .info-head {
-        display: flex; align-items: center; gap: 6px; padding: 6px 10px; border-bottom: 1px solid var(--line);
-        font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted);
+      .info-pane {
+        flex: 1 1 50%; min-height: 0; display: flex; flex-direction: column; border-top: 1px solid var(--line-outer);
+        position: relative;
       }
-      .info-head .grow { flex: 1; }
-      .info-head .dbg-btn { text-transform: none; letter-spacing: 0; font-weight: 400; }
-      .info-body { flex: 1; min-height: 0; overflow: auto; padding: 10px 12px; }
+      /* The selected strip: animation name and direction, then its controls */
+      .anim-head { padding: 7px 10px 6px; flex-shrink: 0; display: flex; align-items: center; gap: 6px; }
+      .anim-head[data-empty] .anim-name, .anim-head[data-empty] .anim-dir { display: none; }
+      .anim-name { flex: 1; min-width: 0; font-size: 12.5px !important; font-weight: 600; color: #fff !important; padding: 3px 6px !important; }
+      .anim-dir { width: 104px; }
+      .anim-title { font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .anim-title:empty { display: none; }
+      .ctl-frames { display: flex; align-items: center; gap: 4px; font-size: 11px; color: #d4d4d8; }
+      .ctl-frames input { width: 44px; }
+      .dbg-btn.danger:hover:not(:disabled) { color: #ffb4b4; border-color: rgba(220, 70, 70, 0.5); }
+      .anim-controls { padding: 0 10px 8px; display: flex; flex-direction: column; gap: 5px; flex-shrink: 0; border-bottom: 1px solid var(--line); }
+      .anim-controls[hidden] { display: none; }
+      .ctl-row { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+      .ctl-slider { flex: 1; min-width: 50px; }
+      /* Layers of the selected strip, topmost first, Base sheet at the bottom: click a row to paint on it */
+      .layers { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 6px 8px; }
+      .layers[hidden] { display: none; }
+      .layer-rows { flex: 1; min-height: 0; overflow-y: auto; }
+      .layers-foot { display: flex; align-items: center; gap: 4px; padding-top: 6px; flex-shrink: 0; }
+      .layers-foot .grow { flex: 1; }
+      .info-btn { font-style: italic; font-family: Georgia, serif; width: 22px; padding: 1px 0; }
+      .add-btn { width: 24px; padding: 1px 0; font-size: 13px; line-height: 15px; }
+      .layers-head { font-size: 10px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--muted); padding: 0 4px 4px; flex-shrink: 0; }
+      .layers-hint { text-transform: none; letter-spacing: 0; font-weight: 400; color: var(--dim); margin-left: 4px; }
+      .layer-row {
+        display: flex; align-items: center; gap: 6px; padding: 3px 4px; border-radius: 3px; cursor: pointer;
+        border: 1px solid transparent; position: relative;
+      }
+      .layer-row[draggable="true"] { cursor: grab; }
+      .layer-row.dragging { opacity: 0.4; }
+      .layer-row.drop-above::before, .layer-row.drop-below::after {
+        content: ''; position: absolute; left: 2px; right: 2px; height: 2px; background: #3b82f6; border-radius: 1px;
+      }
+      .layer-row.drop-above::before { top: -2px; }
+      .layer-row.drop-below::after { bottom: -2px; }
+      /* All the data (the i button): over the whole pane */
+      .info-pop {
+        position: absolute; inset: 0; z-index: 3; background: #161618; overflow: auto; padding: 8px 12px 12px;
+      }
+      .info-pop[hidden] { display: none; }
+      .info-pop-head { display: flex; align-items: center; margin-bottom: 8px; font-size: 10.5px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+      .info-pop-head .grow { flex: 1; }
+      .layer-row:hover { background: var(--bg-hover); }
+      .layer-row.active { background: #2f3a4a; border-color: rgba(122, 180, 255, 0.6); }
+      .layer-row.broken { cursor: default; }
+      .layer-eye {
+        width: 22px; height: 20px; flex-shrink: 0; padding: 0; background: none; border: 1px solid transparent; border-radius: 3px;
+        color: #d4d4d8; cursor: pointer; display: flex; align-items: center; justify-content: center;
+      }
+      .layer-eye svg { width: 15px; height: 15px; }
+      .layer-eye:hover { background: #34343b; color: #fff; }
+      .layer-eye.off { color: var(--dim); }
+      .layer-hidden { color: var(--dim); font-size: 10px; font-weight: 400; margin-left: 3px; }
+      .layer-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+      .layer-name { color: #fff; font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .layer-file { color: var(--muted); font: 10px ui-monospace, Consolas, monospace; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .layer-err { color: var(--err); }
+      .layer-row .dbg-btn.dirty:not(:disabled) { background: rgba(74, 185, 118, 0.24); border-color: rgba(96, 214, 142, 0.65); color: #d7ffe7; }
+      .layer-del:hover:not(:disabled) { color: #ffb4b4; border-color: rgba(220, 70, 70, 0.5); }
       .info-empty { color: var(--muted); font-size: 11.5px; }
       .info-grid {
         display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px 18px;
@@ -246,20 +301,27 @@
       <button class="tool-btn" data-tool="pencil" title="Pencil (P): left button paints, right button picks a colour">
         <svg viewBox="0 0 16 16"><path d="M11.3 1.6a1.3 1.3 0 0 1 1.8 0l1.3 1.3a1.3 1.3 0 0 1 0 1.8L5.6 13.5 1.8 14.2l.7-3.8zM10.4 4l1.6 1.6" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>
       </button>
+      <button class="tool-btn" data-tool="line" title="Line (U): drag from start to end, Shift snaps to 45°; right button picks a colour">
+        <svg viewBox="0 0 16 16"><path d="M3.5 12.5l9-9" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/><circle cx="3.2" cy="12.8" r="1.6" fill="currentColor"/><circle cx="12.8" cy="3.2" r="1.6" fill="currentColor"/></svg>
+      </button>
       <div class="tool-cat">Edit</div>
       <button class="tool-btn" data-tool="move" title="Move the selection (V)">
         <svg viewBox="0 0 16 16"><path d="M8 1l2.3 2.5H8.8v3.7h3.7V5.7L15 8l-2.5 2.3V8.8H8.8v3.7h1.5L8 15l-2.3-2.5h1.5V8.8H3.5v1.5L1 8l2.5-2.3v1.5h3.7V3.5H5.7z" fill="currentColor"/></svg>
+      </button>
+      <button class="tool-btn" data-tool="anchor" title="Anchor (A): per-frame points, e.g. where the head sprite goes (head) or a head's neck (neck)">
+        <svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="3.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M8 1v4M8 11v4M1 8h4M11 8h4" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>
       </button>
     </nav>
 
     <div id="frame-view" class="dock-viewport">
       <canvas id="frame-canvas"></canvas>
       <div id="tool-options" class="opt-bar"></div>
-      <div id="palette" class="palette hidden" title="Pencil colours: click picks, double-click edits, mouse wheel cycles (Pencil), right button on the frame picks a colour into the active one">
-        <button class="sw" data-i="0"></button>
-        <button class="sw" data-i="1"></button>
-        <button class="sw" data-i="2"></button>
-        <button class="sw" data-i="3"></button>
+      <div id="palette" class="palette-win hidden">
+        <div class="palette-head" title="Drag to move the palette">Palette</div>
+        <div class="palette-grid" title="Left click: paint with this colour · right click: change it">
+          <button class="sw" data-i="0"></button><button class="sw" data-i="1"></button><button class="sw" data-i="2"></button>
+          <button class="sw" data-i="3"></button><button class="sw" data-i="4"></button><button class="sw" data-i="5"></button>
+        </div>
         <input id="palette-input" type="color" tabindex="-1" />
       </div>
       <div id="frame-empty" class="frame-empty"></div>
@@ -267,7 +329,7 @@
         <span id="frame-title" class="frame-title"></span>
         <span id="frame-dir" class="frame-dir"></span>
         <span class="opt-sep"></span>
-        <span id="view-zoom" class="zoom-readout" title="Frame zoom (Ctrl + mouse wheel; middle button or Space + drag pans)"></span>
+        <span id="view-zoom" class="zoom-readout" title="Frame zoom (mouse wheel; middle button or Space + drag pans)"></span>
         <button id="view-fit" class="dbg-btn mini" title="Fit the frame in the view (double-click with the middle button, or Ctrl+0)">Fit</button>
       </div>
       <div id="frame-bar" class="frame-bar hidden">
@@ -309,18 +371,45 @@
           <span class="grow"></span>
           <label class="chk" title="Outline every animation strip"><input id="show-boxes" type="checkbox" checked /> Boxes</label>
           <label class="chk" title="Show every frame's cell inside the strips"><input id="show-cells" type="checkbox" /> Frames</label>
+          <button id="btn-compact" class="dbg-btn mini" title="Remove the empty rows between and after the strips (everything below moves up) and the empty columns on the right: the sheet shrinks. Undoable">Remove Empty Space</button>
         </div>
         <div id="sheet-scroll" class="sheet-scroll">
           <canvas id="sheet-canvas"></canvas>
           <div id="sheet-empty" class="sheet-empty"></div>
         </div>
         <div class="info-pane">
-          <div class="info-head">
-            <span>Animation</span>
-            <span class="grow"></span>
-            <button id="btn-mirror" class="dbg-btn mini" hidden></button>
+          <div class="anim-head">
+            <input id="anim-name" class="anim-name" type="text" spellcheck="false" title="Animation name: Enter applies, Esc reverts. Another animation's name moves this strip into it" />
+            <select id="anim-dir" class="anim-dir" title="Direction of this strip"></select>
+            <span id="anim-title" class="anim-title"></span>
           </div>
-          <div id="info" class="info-body"></div>
+          <div id="anim-controls" class="anim-controls" hidden>
+            <div class="ctl-row">
+              <label class="ctl-frames" title="Frames of this strip: Enter applies (fewer frames asks first)">Frames <input id="anim-frames" type="number" min="1" max="64" /></label>
+              <button id="btn-anim-dup" class="dbg-btn mini" title="Copy this strip as a new animation, beside it when there is room, else on a new row just below (everything under it moves down)">&#10697; Duplicate animation</button>
+              <button id="btn-anim-new" class="dbg-btn mini" title="A new empty strip: name, direction and frame count">+ New animation&hellip;</button>
+              <button id="btn-anim-del" class="dbg-btn mini danger" title="Delete this strip and clear its pixels (asks first)">Delete</button>
+            </div>
+            <div class="ctl-row">
+              <button id="btn-onion" class="dbg-btn mini" title="Onion skin: show the previous frame faded over the current one (on the first frame, the last one)">&#9680; See previous frame</button>
+              <input id="onion-alpha" class="ctl-slider" type="range" min="0.05" max="1" step="0.05" title="Opacity of the previous frame" />
+            </div>
+            <div class="ctl-row">
+              <button id="btn-mirror" class="dbg-btn mini" hidden></button>
+              <button id="btn-flip-v" class="dbg-btn mini">&#8645; Mirror V all frames</button>
+              <button id="btn-flip" class="dbg-btn mini">&#8646; Mirror H all frames</button>
+            </div>
+          </div>
+          <div id="layers" class="layers" hidden>
+            <div class="layers-head">Layers <span class="layers-hint">click one to paint on it · drag to reorder</span></div>
+            <div id="layer-rows" class="layer-rows"></div>
+            <div class="layers-foot">
+              <button id="btn-info" class="dbg-btn mini info-btn" title="All the data of the strip, its layers and the sheet">i</button>
+              <span class="grow"></span>
+              <button id="btn-add-layer" class="dbg-btn mini add-btn" title="Add a layer: a new image of this strip's size, or an existing one from the catalog">+</button>
+            </div>
+          </div>
+          <div id="info" class="info-pop" hidden></div>
         </div>
       </div>
     </aside>
