@@ -88,7 +88,7 @@
           "textStyle": "dialogue",
           "next": ["n3"],
           "choices": [],
-          "move": { "entity": "master-1", "target": { "x": 264, "y": 128 }, "duration": 1, "wait": true }
+          "move": { "entity": "master-1", "target": { "x": 264, "y": 128 }, "speed": 3, "wait": true }
         },
         {
           "id": "n8",
@@ -112,7 +112,7 @@
           "textStyle": "dialogue",
           "next": ["n3"],
           "choices": [],
-          "move": { "entity": "player-1", "target": { "x": 280, "y": 128 }, "duration": 1, "wait": true }
+          "move": { "entity": "player-1", "target": { "x": 280, "y": 128 }, "speed": 3, "wait": true }
         }
       ],
       "groups": []
@@ -472,6 +472,343 @@
         }
       ],
       "groups": [{ "id": "g1", "name": "Primer Dialogo", "x": -228, "y": 46 }]
+    },
+    {
+      "id": "sequence_2",
+      "name": "Tutorial_1",
+      "notes": "",
+      "participants": [],
+      "scene": "preview",
+      "lockPlayer": true,
+      "nodes": [
+        {
+          "id": "n1",
+          "type": "line",
+          "x": -144,
+          "y": -277,
+          "speakerId": "new_entity_7",
+          "text": "Mira, este es el solar donde vamos a construir el rascacielos!",
+          "textStyle": "dialogue",
+          "next": ["n6", "n7"],
+          "choices": []
+        },
+        {
+          "id": "n2",
+          "type": "line",
+          "x": 547,
+          "y": -191,
+          "speakerId": "new_entity_5",
+          "text": "sera un edificio enorme! A ver si me acuerdo de todos los pasos...",
+          "textStyle": "dialogue",
+          "next": ["n14", "n15", "n12", "n13"],
+          "choices": []
+        },
+        {
+          "id": "n3",
+          "type": "line",
+          "x": 2036,
+          "y": -178,
+          "speakerId": "new_entity_7",
+          "text": "Si quieres podemos hacer juntos la casita para el almacén, y así aprendes a hacer todos los pasos para que seas capaz construir hasta el edificio mas alto del mundo!",
+          "textStyle": "dialogue",
+          "next": ["n18"],
+          "choices": []
+        },
+        {
+          "id": "n4",
+          "type": "line",
+          "x": 2038,
+          "y": 360,
+          "speakerId": "new_entity_7",
+          "text": "Después deberás coger la PALA para poder excavar para hacer los cimientos de nuestro edificio.",
+          "textStyle": "dialogue",
+          "next": ["n11"],
+          "choices": []
+        },
+        {
+          "id": "n5",
+          "type": "move",
+          "x": 1717,
+          "y": -279,
+          "speakerId": "",
+          "text": "",
+          "textStyle": "dialogue",
+          "next": ["n3"],
+          "choices": [],
+          "move": { "entity": "new_entity_7-1", "target": { "x": 328, "y": 144 }, "speed": 3, "wait": true }
+        },
+        {
+          "id": "n6",
+          "type": "moveDir",
+          "x": 201,
+          "y": -156,
+          "speakerId": "",
+          "text": "",
+          "textStyle": "dialogue",
+          "next": ["n2"],
+          "choices": [],
+          "moveDir": { "entity": "player-1", "dir": "right", "distance": 5, "speed": 3, "wait": true }
+        },
+        {
+          "id": "n7",
+          "type": "moveDir",
+          "x": 203,
+          "y": -299,
+          "speakerId": "",
+          "text": "",
+          "textStyle": "dialogue",
+          "next": ["n2"],
+          "choices": [],
+          "moveDir": { "entity": "new_entity_7-1", "dir": "right", "distance": 4.5, "speed": 3, "wait": true }
+        },
+        {
+          "id": "n8",
+          "type": "move",
+          "x": 1717,
+          "y": -107,
+          "speakerId": "",
+          "text": "",
+          "textStyle": "dialogue",
+          "next": ["n3"],
+          "choices": [],
+          "move": { "entity": "player-1", "target": { "x": 344, "y": 144 }, "speed": 3, "wait": true }
+        },
+        {
+          "id": "n9",
+          "type": "line",
+          "x": 2039,
+          "y": 64,
+          "speakerId": "new_entity_7",
+          "text": "Primero decidiremos dónde vamos a querer construir, en este caso el almacén irá entre estos cuatro palos clavados en el suelo.",
+          "textStyle": "dialogue",
+          "next": ["n10"],
+          "choices": []
+        },
+        {
+          "id": "n10",
+          "type": "line",
+          "x": 2037,
+          "y": 197,
+          "speakerId": "new_entity_7",
+          "text": "Para empezar a trabajar en el terreno deberás coger el PICO para quitar todos los arbustos y piedras de en medio, y el HACHA para quitar los árboles, y así conseguir que el terreno quede bien limpio.",
+          "textStyle": "dialogue",
+          "next": ["n4"],
+          "choices": []
+        },
+        {
+          "id": "n11",
+          "type": "line",
+          "x": 2035,
+          "y": 474,
+          "speakerId": "new_entity_7",
+          "text": "Ya estará listo el terreno! ahora a empezar a construir el edificio!",
+          "textStyle": "dialogue",
+          "next": ["n19"],
+          "choices": []
+        },
+        {
+          "id": "n16",
+          "type": "line",
+          "x": 1312,
+          "y": -258,
+          "speakerId": "new_entity_7",
+          "text": "Ay esas gallinas!!!!",
+          "textStyle": "dialogue",
+          "next": ["n17"],
+          "choices": []
+        },
+        {
+          "id": "n14",
+          "type": "move",
+          "x": 877,
+          "y": -285,
+          "speakerId": "",
+          "text": "",
+          "textStyle": "dialogue",
+          "next": [],
+          "choices": [],
+          "move": {
+            "entity": "new_entity_8-1",
+            "target": { "x": 216, "y": 240 },
+            "speed": 5.9,
+            "wait": true
+          }
+        },
+        {
+          "id": "n15",
+          "type": "move",
+          "x": 882,
+          "y": -417,
+          "speakerId": "",
+          "text": "",
+          "textStyle": "dialogue",
+          "next": [],
+          "choices": [],
+          "move": {
+            "entity": "new_entity_8-3",
+            "target": { "x": 232, "y": 272 },
+            "speed": 6.1,
+            "wait": true
+          }
+        },
+        {
+          "id": "n12",
+          "type": "moveDir",
+          "x": 879,
+          "y": 29,
+          "speakerId": "",
+          "text": "",
+          "textStyle": "dialogue",
+          "next": ["n16"],
+          "choices": [],
+          "moveDir": { "entity": "player-1", "dir": "right", "distance": 2, "speed": 3, "wait": true }
+        },
+        {
+          "id": "n13",
+          "type": "moveDir",
+          "x": 876,
+          "y": -120,
+          "speakerId": "",
+          "text": "",
+          "textStyle": "dialogue",
+          "next": ["n16"],
+          "choices": [],
+          "moveDir": { "entity": "new_entity_7-1", "dir": "right", "distance": 2, "speed": 3, "wait": true }
+        },
+        {
+          "id": "n17",
+          "type": "line",
+          "x": 1319,
+          "y": -130,
+          "speakerId": "new_entity_5",
+          "text": "Pobres animales... nos estamos adentrando a construir en su hábitat, y los estamos echando de sus casas!",
+          "textStyle": "dialogue",
+          "next": ["n5", "n8"],
+          "choices": []
+        },
+        {
+          "id": "n18",
+          "type": "line",
+          "x": 2038,
+          "y": -21,
+          "speakerId": "new_entity_5",
+          "text": "Fantástico!",
+          "textStyle": "dialogue",
+          "next": ["n9"],
+          "choices": []
+        },
+        {
+          "id": "n19",
+          "type": "line",
+          "x": 2372,
+          "y": -175,
+          "speakerId": "new_entity_7",
+          "text": "Para  hacer los cimientos necesitarás mezclar un saco de CIMIENTO, AGUA y ARENA. En la caseta de madera encontraremos todo lo que vayamos a necesitar!",
+          "textStyle": "dialogue",
+          "next": ["n20"],
+          "choices": []
+        },
+        {
+          "id": "n20",
+          "type": "line",
+          "x": 2367,
+          "y": -20,
+          "speakerId": "new_entity_5",
+          "text": "Ayyy esos cerdos salvajes!!!!!!!!!!!!!!!!!!! tienes que tener mucho cuidado por aquí....",
+          "textStyle": "dialogue",
+          "next": ["n21"],
+          "choices": []
+        },
+        {
+          "id": "n21",
+          "type": "line",
+          "x": 2374,
+          "y": 83,
+          "speakerId": "new_entity_7",
+          "text": "Una vez seco, pondremos la estructura de madera, de los árboles que cortamos.",
+          "textStyle": "dialogue",
+          "next": ["n22"],
+          "choices": []
+        },
+        {
+          "id": "n22",
+          "type": "line",
+          "x": 2373,
+          "y": 182,
+          "speakerId": "new_entity_7",
+          "text": "Ojo! que hay dos tipos de madera! La mas amarillenta será mas resistente, y sera la que necesitemos para la estructura! ",
+          "textStyle": "dialogue",
+          "next": ["n23"],
+          "choices": []
+        },
+        {
+          "id": "n23",
+          "type": "line",
+          "x": 2378,
+          "y": 300,
+          "speakerId": "new_entity_7",
+          "text": "Con la estructura puesta, cogeremos el otro tipo de madera, y haremos una base, donde finalmente podremos poner el pavimento.",
+          "textStyle": "dialogue",
+          "next": ["n24"],
+          "choices": []
+        },
+        {
+          "id": "n24",
+          "type": "line",
+          "x": 2377,
+          "y": 431,
+          "speakerId": "",
+          "text": "Y poquito mas... repetiremos la colocación de la madera estructural para la cubierta, y un poco de ramas de arbol para protejerla y listo!",
+          "textStyle": "dialogue",
+          "next": [],
+          "choices": []
+        }
+      ],
+      "groups": []
+    },
+    {
+      "id": "sequence_3",
+      "name": "Intro 1",
+      "notes": "",
+      "participants": [],
+      "scene": "preview",
+      "lockPlayer": true,
+      "nodes": [
+        {
+          "id": "n2",
+          "type": "line",
+          "x": -183,
+          "y": -79,
+          "speakerId": "new_entity_7",
+          "text": "Qué toston no has dado hoy el jefe! Parece que para él nunca trabajemos suficiente!",
+          "textStyle": "dialogue",
+          "next": ["n3"],
+          "choices": []
+        },
+        {
+          "id": "n3",
+          "type": "line",
+          "x": 113,
+          "y": -17,
+          "speakerId": "new_entity_5",
+          "text": "Cierto... sabes, mi abuelo era constructor de joven, y siempre me decía que trabajase por placer, no para complacer... deberíamos aprender a reenfocar la vida...",
+          "textStyle": "dialogue",
+          "next": ["n4"],
+          "choices": []
+        },
+        {
+          "id": "n4",
+          "type": "line",
+          "x": 405,
+          "y": 55,
+          "speakerId": "new_entity_7",
+          "text": "Quizás se avecinan grandes cambios!!!!!",
+          "textStyle": "dialogue",
+          "next": [],
+          "choices": []
+        }
+      ],
+      "groups": []
     }
   ]
 }

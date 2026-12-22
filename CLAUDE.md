@@ -41,6 +41,7 @@ when project-wide facts change, and use this file only for Claude-specific notes
 | `verify-build` | After any code change, to type-check and build-check the project. |
 | `wgsl-shader-change` | Editing or adding any `.wgsl` shader or a pipeline in `spriteBatcher.ts`. |
 | `gpu-struct-layout-change` | Adding/changing fields in `Globals`, `SpriteInstance` or `LightData`. |
+| `no-image-edits-without-asking` | Any generated or existing image: hand it over raw; **never pixelate, crop, recolor or otherwise edit images without asking first.** |
 | `process-spritesheet` | Turning a raw AI-generated spritesheet (magenta background) into an engine atlas. |
 | `editor-dock-layout` | Creating a new in-browser editor/tool page or refactoring an existing tool UI (reuses Scene/Text floating docks). |
 | `visual-check-handoff` | After any change that affects what's drawn. **Don't check visually; tell the user what to look at.** |
