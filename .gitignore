@@ -30,3 +30,6 @@ desktop.ini
 # Blender backups, Python caches
 *.blend1
 __pycache__/
+
+# Windows tray utility build
+tools/tray/*.exe

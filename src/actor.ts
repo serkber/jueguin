@@ -6,12 +6,13 @@
 // Every scene instance (PlacedProp) whose entity has runtime behaviours gets an Actor; the actor's position IS the
 // instance's position. The player is just an instance of an entity with PlayerInput (scenes may have none).
 
-import { actionFrameStartMs, Animator, STRIKE_HIT_FRAME, THROW_RELEASE_FRAME } from './animator';
+import { actionDurationMs, actionFrameStartMs, Animator, DIG_IMPACT_FRAME, STRIKE_HIT_FRAME, THROW_RELEASE_FRAME } from './animator';
 import type { TileCollisionGrid } from './collision';
 import { getBehaviourParams, hasBehaviour, type BehaviourParams, type BehaviourType } from './behaviours';
 import type { EntityDef, FacingDir } from './entities';
 import type { FireflySystem } from './fireflies';
 import { isDown } from './input';
+import { getItemDef, isItemId, type ItemDef, type ItemId } from './items';
 import type { PlacedProp } from './level';
 import { playSfx, playVowelO } from './sfx';
 import { applyVariable, compareVariable, getVariable, type VariableCompareOp, type VariableStores } from './variables';
@@ -122,24 +123,101 @@ function frontBox(a: Actor, reach: number, half: number): WorldBox {
 // Behaviours
 // ---------------------------------------------------------------------------
 
-/** Keyboard controller: feeds Locomotion and triggers Attack / Lift & Throw. */
+export const INVENTORY_SLOTS = 10;
+
+export interface InventorySnapshot {
+  slots: (ItemId | null)[];
+  selected: number;
+}
+
+const SLOT_KEYS: readonly [string, string][] = [
+  ['Digit1', 'Numpad1'],
+  ['Digit2', 'Numpad2'],
+  ['Digit3', 'Numpad3'],
+  ['Digit4', 'Numpad4'],
+  ['Digit5', 'Numpad5'],
+  ['Digit6', 'Numpad6'],
+  ['Digit7', 'Numpad7'],
+  ['Digit8', 'Numpad8'],
+  ['Digit9', 'Numpad9'],
+  ['Digit0', 'Numpad0'],
+];
+
+function readSlotKeyMask(): number {
+  let mask = 0;
+  for (let i = 0; i < SLOT_KEYS.length; i++) {
+    const [d, n] = SLOT_KEYS[i];
+    if (isDown(d) || isDown(n)) mask |= 1 << i;
+  }
+  return mask;
+}
+
+/** Pure simulation state for a 10-slot hotbar inventory (no DOM / UI). */
+export class Inventory extends Behaviour<'inventory'> {
+  readonly type = 'inventory';
+  readonly slots: (ItemId | null)[] = Array(INVENTORY_SLOTS).fill(null);
+  selected = 0;
+
+  reset(): void {
+    const p = this.params;
+    const raw = [p.slot1, p.slot2, p.slot3, p.slot4, p.slot5, p.slot6, p.slot7, p.slot8, p.slot9, p.slot10];
+    for (let i = 0; i < INVENTORY_SLOTS; i++) {
+      const id = raw[i];
+      this.slots[i] = isItemId(id) ? id : null;
+    }
+    this.selected = 0;
+  }
+
+  select(index: number): void {
+    if (index >= 0 && index < INVENTORY_SLOTS) this.selected = index;
+  }
+
+  get selectedId(): ItemId | null {
+    return this.slots[this.selected] ?? null;
+  }
+
+  get selectedItem(): ItemDef | null {
+    return getItemDef(this.selectedId);
+  }
+
+  setSlot(index: number, id: ItemId | null): void {
+    if (index >= 0 && index < INVENTORY_SLOTS) this.slots[index] = id;
+  }
+
+  snapshot(): InventorySnapshot {
+    return { slots: [...this.slots], selected: this.selected };
+  }
+
+  restore(snap: InventorySnapshot): void {
+    for (let i = 0; i < INVENTORY_SLOTS; i++) {
+      this.slots[i] = snap.slots[i] ?? null;
+    }
+    this.select(snap.selected);
+  }
+}
+
+/** Keyboard controller: feeds Locomotion, selects Inventory slots, and triggers Attack / Lift & Throw. */
 export class PlayerInput extends Behaviour<'playerInput'> {
   readonly type = 'playerInput';
   private attackHeld = false;
   private liftHeld = false;
+  private digitHeld = 0;
 
   reset(): void {
     this.attackHeld = false;
     this.liftHeld = false;
+    this.digitHeld = 0;
   }
 
   update(): void {
     const a = this.actor;
+    const digitMask = readSlotKeyMask();
     if (a.world.playerLocked) {
       a.get(Locomotion)?.setInput(0, 0);
       // Keep held flags synced so the E / Space press that ends the sequence doesn't trigger an action right after
       this.attackHeld = isDown('Space');
       this.liftHeld = isDown('KeyE');
+      this.digitHeld = digitMask;
       return;
     }
 
@@ -153,6 +231,18 @@ export class PlayerInput extends Behaviour<'playerInput'> {
     a.get(Locomotion)?.setInput(mx, my, isDown('ShiftLeft') || isDown('ShiftRight'));
 
     const enabled = a.world.attackEnabled;
+    // Select inventory slot on fresh digit press (1-9, 0); disabled during build mode where 1-9 pick build items
+    if (enabled) {
+      const inv = a.get(Inventory);
+      if (inv) {
+        for (let i = 0; i < INVENTORY_SLOTS; i++) {
+          const bit = 1 << i;
+          if ((digitMask & bit) !== 0 && (this.digitHeld & bit) === 0) inv.select(i);
+        }
+      }
+    }
+    this.digitHeld = digitMask;
+
     const attackDown = enabled && isDown('Space');
     const liftDown = enabled && isDown('KeyE');
     const attackPressed = attackDown && !this.attackHeld;
@@ -162,6 +252,8 @@ export class PlayerInput extends Behaviour<'playerInput'> {
 
     const carry = a.get(CarryThrow);
     if (carry?.carried) {
+      // Wait for the lift animation to finish before allowing a throw
+      if (carry.lifting) return;
       // While carrying, E or Space throws (no attacking with a boulder overhead)
       if (attackPressed || liftPressed) carry.throwCarried();
       return;
@@ -189,9 +281,10 @@ export class PlayerInput extends Behaviour<'playerInput'> {
     }
 
     const attack = a.get(Attack);
-    if (attack && attackDown) attack.holdSwing();
+    const role: AttackActionRole = a.get(Inventory)?.selectedItem?.action === 'dig' ? 'dig' : 'strike';
+    if (attack && attackDown) attack.holdSwing(role);
     // Only a fresh press hits (holding Space doesn't keep destroying things)
-    if (attack && attackPressed) attack.strike();
+    if (attack && attackPressed) attack.strike(role);
     if (carry && liftPressed) carry.tryLift();
   }
 }
@@ -273,18 +366,25 @@ export class Locomotion extends Behaviour<'locomotion'> {
   }
 }
 
-/** Melee swing in front of the feet. */
+export type AttackActionRole = 'strike' | 'dig';
+
+/** Melee swing (or tool dig) in front of the feet. */
 export class Attack extends Behaviour<'attack'> {
   readonly type = 'attack';
   /** Seconds left of the swing pose. */
   swingTimer = 0;
-  /** Counts strikes (each press that swings), so the Animator restarts the strike animation on a new one. */
+  /** Which action animation plays for the active swing ('strike' or 'dig'). */
+  swingRole: AttackActionRole = 'strike';
+  /** Counts strikes (each press that swings), so the Animator restarts the action animation on a new one. */
   swingId = 0;
-  /** Seconds until the pending hit lands (the strike animation's hit frame, STRIKE_HIT_FRAME), or -1. */
+  /** Seconds until the pending hit/dig lands, or -1. */
   private hitIn = -1;
+  private pendingRole: AttackActionRole = 'strike';
 
   reset(): void {
     this.swingTimer = 0;
+    this.swingRole = 'strike';
+    this.pendingRole = 'strike';
     this.hitIn = -1;
   }
 
@@ -299,20 +399,30 @@ export class Attack extends Behaviour<'attack'> {
   }
 
   /** Keeps the swing pose up (held Space). */
-  holdSwing(): void {
+  holdSwing(role: AttackActionRole = 'strike'): void {
     this.swingTimer = this.params.swingTime;
+    if (this.hitIn < 0) this.swingRole = role;
   }
 
   /**
-   * Swings: the hit lands when the strike animation reaches its hit frame (STRIKE_HIT_FRAME, at once for entities
-   * without one). One swing at a time: a press while a hit is pending is ignored.
+   * Swings (or digs): the effect lands when the action animation reaches its impact frame (STRIKE_HIT_FRAME /
+   * DIG_IMPACT_FRAME, at once for entities without one). One action at a time: a press while pending is ignored.
    */
-  strike(): void {
+  strike(role: AttackActionRole = 'strike'): void {
     if (this.hitIn >= 0) return;
+    this.swingRole = role;
+    this.pendingRole = role;
     this.swingId++;
-    const delay = actionFrameStartMs(this.actor.def, 'strike', this.actor.dir, STRIKE_HIT_FRAME) / 1000;
+    const frame = role === 'dig' ? DIG_IMPACT_FRAME : STRIKE_HIT_FRAME;
+    const delay = actionFrameStartMs(this.actor.def, role, this.actor.dir, frame) / 1000;
     if (delay > 0) this.hitIn = delay;
+    else if (role === 'dig') this.digImpact();
     else this.hit();
+  }
+
+  /** Ground dig impact (audio feedback without damaging or breaking props). */
+  private digImpact(): void {
+    playSfx('swing');
   }
 
   /**
@@ -345,7 +455,8 @@ export class Attack extends Behaviour<'attack'> {
       this.hitIn -= dt;
       if (this.hitIn <= 0) {
         this.hitIn = -1;
-        this.hit();
+        if (this.pendingRole === 'dig') this.digImpact();
+        else this.hit();
       }
     }
   }
@@ -363,13 +474,30 @@ export class CarryThrow extends Behaviour<'carryThrow'> {
   throwPoseTimer = 0;
   /** Counts throws (each press that throws), so the Animator restarts the throw animation on a new one. */
   throwId = 0;
+  /** Counts lifts, so the Animator restarts the lift animation on a new pickup. */
+  liftId = 0;
+  /** Seconds left in the lift wind-up animation. */
+  liftTimer = 0;
+  private liftDuration = 0;
   /** Seconds until the carried object leaves the hands (the throw animation's release frame), or -1. */
   private throwIn = -1;
 
   reset(): void {
     this.carried = null;
     this.throwPoseTimer = 0;
+    this.liftTimer = 0;
+    this.liftDuration = 0;
     this.throwIn = -1;
+  }
+
+  /** Lifting: playing the pickup animation before the object rests overhead. */
+  get lifting(): boolean {
+    return this.liftTimer > 0;
+  }
+
+  /** Progress (0..1) from ground pickup height to full overhead carry height. */
+  get liftProgress(): number {
+    return this.liftDuration > 0 ? Math.min(1, 1 - this.liftTimer / this.liftDuration) : 1;
   }
 
   /** Throwing: winding up to the release frame, or in the pose right after it. */
@@ -387,6 +515,9 @@ export class CarryThrow extends Behaviour<'carryThrow'> {
     const target = a.world.findPropInBox(this.liftBox, a.x, a.feetCenterY, (p) => p !== a.prop && hasBehaviour(p.stamp, 'throwable'));
     if (!target) return;
     this.carried = a.world.pickUpProp(target);
+    this.liftId++;
+    const ms = actionDurationMs(a.def, 'lift', a.dir);
+    this.liftDuration = this.liftTimer = ms > 0 ? ms / 1000 : 0;
     const attack = a.get(Attack);
     if (attack) {
       attack.swingTimer = 0;
@@ -396,10 +527,10 @@ export class CarryThrow extends Behaviour<'carryThrow'> {
 
   /**
    * Throws the carried object: it leaves the hands when the throw animation reaches its release frame
-   * (THROW_RELEASE_FRAME, at once for entities without one). A press while a throw is pending is ignored.
+   * (THROW_RELEASE_FRAME, at once for entities without one). A press while lifting or throwing is ignored.
    */
   throwCarried(): void {
-    if (!this.carried || this.throwIn >= 0) return;
+    if (!this.carried || this.lifting || this.throwIn >= 0) return;
     this.throwId++;
     const delay = actionFrameStartMs(this.actor.def, 'throw', this.actor.dir, THROW_RELEASE_FRAME) / 1000;
     if (delay > 0) this.throwIn = delay;
@@ -420,6 +551,7 @@ export class CarryThrow extends Behaviour<'carryThrow'> {
   }
 
   update(dt: number): void {
+    if (this.liftTimer > 0) this.liftTimer = Math.max(0, this.liftTimer - dt);
     if (this.throwPoseTimer > 0) this.throwPoseTimer = Math.max(0, this.throwPoseTimer - dt);
     if (this.throwIn >= 0) {
       this.throwIn -= dt;
@@ -429,7 +561,7 @@ export class CarryThrow extends Behaviour<'carryThrow'> {
       }
     }
     const loco = this.actor.get(Locomotion);
-    if (loco) loco.speedScale = this.carried ? this.params.carrySpeedScale : 1;
+    if (loco) loco.speedScale = this.lifting ? 0 : this.carried ? this.params.carrySpeedScale : 1;
   }
 }
 
@@ -1171,6 +1303,7 @@ type BehaviourClass = new (actor: Actor) => AnyBehaviour;
 /** Runtime class per behaviour type, in update order (controllers first, movement last). */
 const BEHAVIOUR_CLASSES: readonly [BehaviourType, BehaviourClass][] = [
   ['playerInput', PlayerInput],
+  ['inventory', Inventory],
   ['enemyChase', EnemyChase],
   ['builder', Builder],
   ['attack', Attack],

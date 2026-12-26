@@ -24,10 +24,17 @@ import {
 
 /**
  * Frames where an action takes effect, hard-coded for now (the hero's sheets; to become per-animation data): the
- * strike's hit lands on frame 7, the throw's object leaves the hands on frame 2 (0-based indices here).
+ * strike's hit lands on frame 7, the dig's impact lands on frame 4, the throw's object leaves the hands on frame 2
+ * (0-based indices here).
  */
 export const STRIKE_HIT_FRAME = 6;
+export const DIG_IMPACT_FRAME = 3;
 export const THROW_RELEASE_FRAME = 1;
+
+/** Length (ms) of action `role` facing `dir`: in the entity's actions sheet if it has it, else its albedo's. */
+export function actionDurationMs(def: EntityDef, role: string, dir: FacingDir): number {
+  return entitySheetAnimMs(def, role, dir, 'actions') || entitySheetAnimMs(def, role, dir);
+}
 
 /**
  * When (ms after it starts) frame `frame` of the action animation `role` begins: in the entity's actions sheet if it
@@ -49,11 +56,12 @@ export interface HeadPlacement {
 }
 
 export class Animator {
-  /** The one-shot action animation playing (strike / throw), started at `start` ms of render time. */
+  /** The one-shot action animation playing (strike / dig / lift / throw), started at `start` ms of render time. */
   private action: { role: string; start: number } | null = null;
-  /** Last swing / throw press seen (Attack.swingId, CarryThrow.throwId): a new one restarts the animation. */
+  /** Last swing / throw / lift press seen: a new one restarts the animation. */
   private seenSwing = 0;
   private seenThrow = 0;
+  private seenLift = 0;
 
   constructor(readonly actor: Actor) {}
 
@@ -106,8 +114,12 @@ export class Animator {
       return null;
     };
     const legs = firstOf('legs');
-    // While carrying, the upper body (the whole body without parts) holds its `hold` pose
-    const body = (a.get(CarryThrow)?.carried ? entitySheetFrame(def, 'hold', dir, nowMs) : null) ?? firstOf('body');
+    // While carrying: whole-sheet entities play carryWalk while moving when available; otherwise hold pose
+    const carry = a.get(CarryThrow);
+    const body = (carry?.carried
+      ? (!legs && a.moving ? entitySheetFrame(def, 'carryWalk', dir, a.animTime * 1000) : null)
+        ?? entitySheetFrame(def, 'hold', dir, nowMs)
+      : null) ?? firstOf('body');
     return [legs, body].filter((f): f is SheetFrame => !!f);
   }
 
@@ -139,30 +151,33 @@ export class Animator {
     const attack = a.get(Attack);
     const carry = a.get(CarryThrow);
     const swinging = (attack?.swingTimer ?? 0) > 0;
+    const swingRole = attack?.swingRole ?? 'strike';
+    const lifting = carry?.lifting ?? false;
     const throwing = carry?.throwing ?? false;
     // A new press starts its animation over, so the hit / release frame lines up with the moment it takes effect
     const freshSwing = (attack?.swingId ?? 0) !== this.seenSwing;
     const freshThrow = (carry?.throwId ?? 0) !== this.seenThrow;
+    const freshLift = (carry?.liftId ?? 0) !== this.seenLift;
     this.seenSwing = attack?.swingId ?? 0;
     this.seenThrow = carry?.throwId ?? 0;
+    this.seenLift = carry?.liftId ?? 0;
     let act = this.action;
-    if (a.moving || (act && nowMs < act.start)) act = null; // walking cuts it; a clock reset drops it
+    if (act && nowMs < act.start) act = null; // a clock reset drops it
+    else if (a.moving && act?.role !== 'lift') act = null; // walking cuts strikes / digs / throws, not lift
+    if (freshLift && lifting) act = { role: 'lift', start: nowMs };
     else if (freshThrow && throwing) act = { role: 'throw', start: nowMs };
-    else if (freshSwing && swinging) act = { role: 'strike', start: nowMs };
-    else if (!act && (swinging || throwing)) act = { role: swinging ? 'strike' : 'throw', start: nowMs };
+    else if (freshSwing && swinging) act = { role: swingRole, start: nowMs };
+    else if (!act && (swinging || throwing)) act = { role: swinging ? swingRole : 'throw', start: nowMs };
     if (act) {
-      const len = this.actionMs(act.role);
+      const len = actionDurationMs(a.def, act.role, a.dir);
       if (len <= 0) act = null;
-      else if (nowMs - act.start >= len) act = act.role === 'strike' && swinging ? { role: 'strike', start: nowMs } : null;
+      else if (nowMs - act.start >= len) {
+        act = (act.role === 'strike' || act.role === 'dig') && swinging && act.role === swingRole
+          ? { role: act.role, start: nowMs }
+          : null;
+      }
     }
     this.action = act;
     return act;
-  }
-
-  /** Length (ms) of action `role` facing the actor's way: in the actions sheet if it has it, else the albedo's. */
-  private actionMs(role: string): number {
-    const def = this.actor.def;
-    const dir = this.actor.dir;
-    return entitySheetAnimMs(def, role, dir, 'actions') || entitySheetAnimMs(def, role, dir);
   }
 }

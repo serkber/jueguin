@@ -457,7 +457,9 @@ export const SHEET_ROLES: Record<string, string[]> = {
   jump: ['jump', 'hop'],
   strike: ['strike', 'attack', 'swing', 'slash'],
   throw: ['throw', 'strike', 'attack'],
-  hold: ['hold', 'carry', 'lift'],
+  hold: ['hold', 'carry'],
+  lift: ['lift', 'pickup'],
+  carryWalk: ['carry_walk', 'carrywalk', 'hold_walk', 'holdwalk'],
   cheer: ['cheer', 'celebrate', 'hold'],
   dig: ['dig', 'shovel'],
 };
@@ -1009,7 +1011,7 @@ const PLAYER_ENTITY: EntityDef = {
     walk: { cols: { down: 0, up: 1, left: 2, right: 3 }, frames: 4, fps: 9 },
     jumpRow: 5,
   },
-  behaviours: (['playerInput', 'locomotion', 'attack', 'carryThrow', 'builder'] as const).map(makeDefaultBehaviour),
+  behaviours: (['playerInput', 'inventory', 'locomotion', 'attack', 'carryThrow', 'builder'] as const).map(makeDefaultBehaviour),
 };
 
 export const DEFAULT_ENTITIES: EntityDef[] = [

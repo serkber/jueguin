@@ -6,6 +6,7 @@
 // Adding a behaviour type: add its schema to BEHAVIOUR_TYPES, then its runtime class to src/actor.ts.
 
 import type { EntityDef } from './entities';
+import { ITEM_SLOT_OPTIONS } from './items';
 
 /** Shows a parameter only while choice parameter `key` of the same behaviour has value `value`. */
 export interface ParamShowIf {
@@ -130,8 +131,24 @@ export interface BehaviourTypeDef {
 export const BEHAVIOUR_TYPES = {
   playerInput: {
     label: 'Player Input',
-    description: 'Drives the entity from the keyboard: WASD / arrows move it, Space attacks, E lifts and throws.',
+    description: 'Drives the entity from the keyboard: WASD / arrows move it, Space attacks (or uses the selected tool), E lifts and throws, 1-9/0 select inventory slots.',
     params: [],
+  },
+  inventory: {
+    label: 'Inventory',
+    description: '10-slot item hotbar (keys 1-9, 0). Selecting a tool changes what Space uses; empty slots can be selected.',
+    params: [
+      { kind: 'choice', key: 'slot1', label: 'Slot 1', default: 'shovel', options: ITEM_SLOT_OPTIONS, hint: 'Key 1' },
+      { kind: 'choice', key: 'slot2', label: 'Slot 2', default: '', options: ITEM_SLOT_OPTIONS, hint: 'Key 2' },
+      { kind: 'choice', key: 'slot3', label: 'Slot 3', default: '', options: ITEM_SLOT_OPTIONS, hint: 'Key 3' },
+      { kind: 'choice', key: 'slot4', label: 'Slot 4', default: '', options: ITEM_SLOT_OPTIONS, hint: 'Key 4' },
+      { kind: 'choice', key: 'slot5', label: 'Slot 5', default: '', options: ITEM_SLOT_OPTIONS, hint: 'Key 5' },
+      { kind: 'choice', key: 'slot6', label: 'Slot 6', default: '', options: ITEM_SLOT_OPTIONS, hint: 'Key 6' },
+      { kind: 'choice', key: 'slot7', label: 'Slot 7', default: '', options: ITEM_SLOT_OPTIONS, hint: 'Key 7' },
+      { kind: 'choice', key: 'slot8', label: 'Slot 8', default: '', options: ITEM_SLOT_OPTIONS, hint: 'Key 8' },
+      { kind: 'choice', key: 'slot9', label: 'Slot 9', default: '', options: ITEM_SLOT_OPTIONS, hint: 'Key 9' },
+      { kind: 'choice', key: 'slot10', label: 'Slot 10', default: '', options: ITEM_SLOT_OPTIONS, hint: 'Key 0' },
+    ],
   },
   locomotion: {
     label: 'Locomotion',

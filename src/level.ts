@@ -1783,10 +1783,11 @@ export class VillageLevel implements ActorWorld {
       }
     }
 
-    // Lifted object held over the player's head (sorted just in front of the player)
+    // Lifted object held over the player's head (interpolates up while playing a lift animation)
     const carried = carry?.carried;
     if (carry && carried) {
       const spr = this.getEntityStaticSprite(carried);
+      const carryH = 4 + (carry.params.carryHeight - 4) * carry.liftProgress;
       batcher.submit({
         texture: spr.tex,
         layer: 3,
@@ -1797,7 +1798,7 @@ export class VillageLevel implements ActorWorld {
         ySort: useYSort,
         sortY: pl.y + 0.5,
         x: pl.x,
-        y: pl.y - heroLift - carry.params.carryHeight + spr.offsetY,
+        y: pl.y - heroLift - carryH + spr.offsetY,
         width: spr.width,
         height: spr.height,
         pivotX: 0.5,

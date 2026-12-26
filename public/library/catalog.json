@@ -5299,6 +5299,45 @@
       }
     },
     {
+      "id": "jueguin/characters/lady/lady.png",
+      "name": "lady / lady",
+      "path": "public/library/jueguin/characters/lady/lady.png",
+      "url": "/library/jueguin/characters/lady/lady.png",
+      "packId": "jueguin",
+      "packName": "Jueguin",
+      "category": "Characters",
+      "license": "Project-owned",
+      "type": "image",
+      "ext": "png",
+      "width": 576,
+      "height": 1872,
+      "sizeBytes": 211934,
+      "gridHint": {
+        "cols": 8,
+        "rows": 26,
+        "frameW": 72,
+        "frameH": 72,
+        "axis": "row",
+        "frameCount": 8,
+        "layout": "8x26 (72x72)"
+      }
+    },
+    {
+      "id": "jueguin/items/shovel.png",
+      "name": "items / shovel",
+      "path": "public/library/jueguin/items/shovel.png",
+      "url": "/library/jueguin/items/shovel.png",
+      "packId": "jueguin",
+      "packName": "Jueguin",
+      "category": "Items",
+      "license": "Project-owned",
+      "type": "image",
+      "ext": "png",
+      "width": 16,
+      "height": 16,
+      "sizeBytes": 258
+    },
+    {
       "id": "medieval-fantasy/characters/0-characters.png",
       "name": "characters / 0-characters",
       "path": "public/library/medieval-fantasy/characters/0-characters.png",

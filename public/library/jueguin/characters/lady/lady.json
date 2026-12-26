@@ -1,0 +1,125 @@
+{
+  "format": "jueguin-sprite",
+  "version": 1,
+  "image": "lady.png",
+  "cell": { "w": 72, "h": 72 },
+  "pivot": { "x": 36, "y": 58 },
+  "animations": [
+    {
+      "name": "idle",
+      "loop": false,
+      "frameMs": 0,
+      "directions": {
+        "down": { "x": 0, "y": 0, "frames": 1 },
+        "up": { "x": 72, "y": 0, "frames": 1 },
+        "left": { "x": 144, "y": 0, "frames": 1 },
+        "right": { "x": 216, "y": 0, "frames": 1 }
+      }
+    },
+    {
+      "name": "walk",
+      "loop": true,
+      "frameMs": 115,
+      "directions": {
+        "down": { "x": 0, "y": 72, "frames": 8 },
+        "up": { "x": 0, "y": 144, "frames": 8 },
+        "left": { "x": 0, "y": 216, "frames": 8 },
+        "right": { "x": 0, "y": 288, "frames": 8 }
+      }
+    },
+    {
+      "name": "strike",
+      "loop": false,
+      "frameMs": [140, 120, 140, 70, 180, 100, 110, 140],
+      "directions": {
+        "down": { "x": 0, "y": 360, "frames": 8 },
+        "up": { "x": 0, "y": 432, "frames": 8 },
+        "left": { "x": 0, "y": 504, "frames": 8 },
+        "right": { "x": 0, "y": 576, "frames": 8 }
+      }
+    },
+    {
+      "name": "dig",
+      "loop": false,
+      "frameMs": [140, 100, 80, 180, 140, 160, 110, 120],
+      "directions": {
+        "down": { "x": 0, "y": 648, "frames": 8 },
+        "up": { "x": 0, "y": 720, "frames": 8 },
+        "left": { "x": 0, "y": 792, "frames": 8 },
+        "right": { "x": 0, "y": 864, "frames": 8 }
+      }
+    },
+    {
+      "name": "hold",
+      "loop": false,
+      "frameMs": 0,
+      "directions": {
+        "down": { "x": 0, "y": 936, "frames": 1 },
+        "up": { "x": 72, "y": 936, "frames": 1 },
+        "left": { "x": 144, "y": 936, "frames": 1 },
+        "right": { "x": 216, "y": 936, "frames": 1 }
+      }
+    },
+    {
+      "name": "lift",
+      "loop": false,
+      "frameMs": [90, 80, 80, 90],
+      "directions": {
+        "down": { "x": 0, "y": 1008, "frames": 4 },
+        "up": { "x": 0, "y": 1080, "frames": 4 },
+        "left": { "x": 0, "y": 1152, "frames": 4 },
+        "right": { "x": 0, "y": 1224, "frames": 4 }
+      }
+    },
+    {
+      "name": "throw",
+      "loop": false,
+      "frameMs": [120, 110, 100, 120],
+      "directions": {
+        "down": { "x": 288, "y": 1008, "frames": 4 },
+        "up": { "x": 288, "y": 1080, "frames": 4 },
+        "left": { "x": 288, "y": 1152, "frames": 4 },
+        "right": { "x": 288, "y": 1224, "frames": 4 }
+      }
+    },
+    {
+      "name": "carry_walk",
+      "loop": true,
+      "frameMs": 115,
+      "directions": {
+        "down": { "x": 0, "y": 1296, "frames": 8 },
+        "up": { "x": 0, "y": 1368, "frames": 8 },
+        "left": { "x": 0, "y": 1440, "frames": 8 },
+        "right": { "x": 0, "y": 1512, "frames": 8 }
+      }
+    },
+    {
+      "name": "run",
+      "loop": true,
+      "frameMs": 90,
+      "directions": {
+        "down": { "x": 0, "y": 1584, "frames": 8 },
+        "up": { "x": 0, "y": 1656, "frames": 8 },
+        "left": { "x": 0, "y": 1728, "frames": 8 },
+        "right": { "x": 0, "y": 1800, "frames": 8 }
+      }
+    }
+  ],
+  "meta": {
+    "name": "Lady",
+    "description": "Woman in a fitted long-sleeved black evening dress with a thigh slit on her left leg, short wavy black hair with a light-blue sheen highlight, pale necklace, red lips, and dark pointed heels.",
+    "mirrored": "none — all 4 directions are authored asymmetrically because of the thigh slit on her left leg and hair highlight",
+    "source": "art_source/ai (lady_walk_video from Scenario walk MP4s, lady_run from Idle_Running_(8_frames).zip, lady_punch Cross_Punch.fbx, lady_shovel Shovel_Dig Blender rig, lady_carry Lift_Throw & Carry_Walk Blender rig; Scenario Nano Banana 3)",
+    "animations": {
+      "idle": "Standing still (original 48x48 sprites centered in 72x72).",
+      "walk": "8-frame looping 2-step walk cycle extracted from Scenario walk videos.",
+      "run": "8-frame looping run cycle from Idle_Running_(8_frames).zip (all 4 asymmetric directions, baked floor shadow removed).",
+      "strike": "8-frame cross punch animation (all 4 asymmetric directions).",
+      "dig": "8-frame horizontal shovel dig cycle (all 4 asymmetric directions).",
+      "hold": "Static overhead carry pose with empty hands (all 4 asymmetric directions).",
+      "lift": "4-frame two-handed squat grab to overhead hold with empty hands (all 4 asymmetric directions).",
+      "throw": "4-frame overhead wind-up, forward release (frame 2), follow-through and recover with empty hands (all 4 asymmetric directions).",
+      "carry_walk": "8-frame looping walk cycle holding empty hands overhead (all 4 asymmetric directions)."
+    }
+  }
+}

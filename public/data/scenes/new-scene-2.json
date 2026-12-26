@@ -36,7 +36,6 @@
   },
   "decos": [],
   "entities": [
-    { "entity": "player", "uid": "player-2", "x": 101.84, "y": 195.25 },
     {
       "entity": "pig_copy",
       "uid": "pig_copy-1",
@@ -70,12 +69,13 @@
           { "type": "throwable", "params": {  } },
           {
             "type": "followEntity",
-            "params": { "target": "player", "startDist": 3, "stopDist": 2, "speed": 22 }
+            "params": { "target": "lady", "startDist": 3, "stopDist": 2, "speed": 40 }
           }
         ],
         "flipH": { "left": true, "right": true }
       }
-    }
+    },
+    { "entity": "lady", "uid": "lady-1", "x": 103.78, "y": 207.75 }
   ],
   "lighting": { "preset": "custom-mxqm4m4l" }
 }

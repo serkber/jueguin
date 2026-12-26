@@ -9,9 +9,10 @@
 // The HUD and the fade are DOM overlays on the game view (.dock-viewport), so they follow the editor docks.
 
 import type { Camera2D } from './camera';
-import { Health } from './actor';
+import { Health, Inventory } from './actor';
 import { getBehaviourParams } from './behaviours';
 import type { EntityDef } from './entities';
+import { InventoryHud } from './inventoryHud';
 import type { FacingDir, VillageLevel } from './level';
 import { sceneLightingSettings } from './lightingPresets';
 import { loadSceneData } from './scene';
@@ -53,6 +54,7 @@ export class GameFlow {
   private readonly root: HTMLDivElement;
   private readonly fadeEl: HTMLDivElement;
   private readonly heartsEl: HTMLDivElement;
+  private readonly inventoryHud: InventoryHud;
   private readonly bossEl: HTMLDivElement;
   private readonly bossNameEl: HTMLDivElement;
   private readonly bossFillEl: HTMLDivElement;
@@ -91,10 +93,12 @@ export class GameFlow {
     this.bossEl.append(this.bossNameEl, bar);
     this.bossEl.style.display = 'none';
     this.root.append(this.heartsEl, this.bossEl, this.fadeEl);
+    this.inventoryHud = new InventoryHud(this.root);
     document.body.append(this.root);
     // HMR / page teardown: no leftover overlay or music
     signal.addEventListener('abort', () => {
       this.stop();
+      this.inventoryHud.dispose();
       this.root.remove();
     });
 
@@ -127,6 +131,7 @@ export class GameFlow {
     this.playMusic('');
     this.heartsEl.replaceChildren();
     this.heartsKey = '';
+    this.inventoryHud.hide();
     this.bossEl.style.display = 'none';
   }
 
@@ -147,6 +152,11 @@ export class GameFlow {
         }
       }
     }
+
+    this.inventoryHud.update(
+      playing ? this.level.player?.get(Inventory) : undefined,
+      playing && this.level.attackEnabled,
+    );
 
     let boss: { name: string; hp: number; max: number } | null = null;
     if (playing) {
@@ -174,6 +184,7 @@ export class GameFlow {
     const pl = this.level.player;
     const def = pl?.def ?? this.playerDef;
     const hp = pl?.get(Health)?.hp ?? null;
+    const invSnap = pl?.get(Inventory)?.snapshot() ?? null;
     const dir = pl?.dir ?? 'down';
 
     await this.fade(1);
@@ -207,6 +218,7 @@ export class GameFlow {
       if (fullHearts || hp === null) h.setHp(h.maxHp);
       else h.setHp(hp);
     }
+    if (invSnap) placed?.get(Inventory)?.restore(invSnap);
     this.checkpoint = { sceneId, spawnId, x, y };
     this.camera.snapImmediate(x, y - 6);
     if (this.level.sceneMusic !== prevMusic || !this.music) this.playMusic(this.level.sceneMusic);
